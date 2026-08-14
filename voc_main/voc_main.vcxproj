@@ -119,7 +119,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp23</LanguageStandard>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>C:\torch\Lib\site-packages\torch\include;C:\torch\Lib\site-packages\torch\include\torch\csrc\api\include;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\include;..\..\shell\.pixi\envs\default\Library\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\Cpp_Libs\libtorch\include;C:\Cpp_Libs\libtorch\include\torch\csrc\api\include;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\include;..\..\shell\.pixi\envs\default\Library\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <BuildStlModules>true</BuildStlModules>
       <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
@@ -127,7 +127,7 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\torch\Lib\site-packages\torch\lib;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\lib;..\..\shell\.pixi\envs\default\Library\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>C:\Cpp_Libs\libtorch\lib;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\lib;..\..\shell\.pixi\envs\default\Library\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>torch.lib;torch_cpu.lib;c10.lib;sentencepiece_import.lib;libboost_locale.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalOptions>/STACK:16777216 %(AdditionalOptions)</AdditionalOptions>
     </Link>
@@ -145,12 +145,12 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>C:\torch\Lib\site-packages\torch\include;C:\torch\Lib\site-packages\torch\include\torch\csrc\api\include;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\include;..\..\shell\.pixi\envs\default\Library\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\Cpp_Libs\libtorch\include;C:\Cpp_Libs\libtorch\include\torch\csrc\api\include;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\include;..\..\shell\.pixi\envs\default\Library\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\torch\Lib\site-packages\torch\lib;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\lib;..\..\shell\.pixi\envs\default\Library\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>C:\Cpp_Libs\libtorch\lib;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\lib;..\..\shell\.pixi\envs\default\Library\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>torch.lib;torch_cpu.lib;c10.lib;sentencepiece_import.lib;libboost_locale.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalOptions>/STACK:16777216 %(AdditionalOptions)</AdditionalOptions>
     </Link>
@@ -171,8 +171,8 @@
   </ImportGroup>
   <Target Name="CopyDlls" AfterTargets="Build">
     <ItemGroup>
-      <TorchDlls Include="C:\torch\Lib\site-packages\torch\lib\*.dll" />
-      <SpmDlls Include="..\..\shell\.pixi\envs\default\Library\bin\sentencepiece*.dll;..\..\shell\.pixi\envs\default\Library\bin\abseil_dll.dll;..\..\shell\.pixi\envs\default\Library\bin\libprotobuf*.dll" />
+      <TorchDlls Include="C:\Cpp_Libs\libtorch\lib\*.dll" />
+      <SpmDlls Include="..\..\shell\.pixi\envs\default\Library\bin\sentencepiece*.dll;..\..\shell\.pixi\envs\default\Library\bin\abseil_dll.dll;..\..\shell\.pixi\envs\default\Library\bin\libprotobuf*.dll;..\..\shell\.pixi\envs\default\Library\bin\utf8_validity.dll;..\..\shell\.pixi\envs\default\Library\bin\zlib.dll" />
     </ItemGroup>
     <Copy SourceFiles="@(TorchDlls)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(SpmDlls)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
