@@ -2,8 +2,6 @@
 // C++23 模块化 | LibTorch | AVX512 CPU inference
 // torch/sentencepiece 已封装进 torch_engine 模块，此处只做 CLI 编排。
 
-#include <cstdio>   // stderr 是宏，模块不传播宏，需单独 include
-
 import std.compat;
 import cli;
 import torch_engine;
@@ -19,7 +17,7 @@ static std::string u8path(const fs::path& p) {
 int main(int argc, char** argv) {
     auto args = parse_args(argc, argv);
     if (args.work.empty()) {
-        std::println(stderr, "usage: voc_main.exe [models] <work> [out.wav] [steps] [cfg] [apg|cfg] [enc.pt] [text.txt]");
+        std::cerr << "usage: voc_main.exe [models] <work> [out.wav] [steps] [cfg] [apg|cfg] [enc.pt] [text.txt]\n";
         return 1;
     }
 
@@ -27,7 +25,7 @@ int main(int argc, char** argv) {
     if (voice_name.empty() || voice_name == ".") voice_name = "unknown";
 
     args.text_file = find_text_file(args.text_file);
-    if (args.text_file.empty()) { std::println(stderr, "ERROR: no text file found"); return 1; }
+    if (args.text_file.empty()) { std::cerr << "ERROR: no text file found\n"; return 1; }
 
     args.out_wav = resolve_out_wav(args.out_wav, args.text_file, voice_name);
 
