@@ -160,7 +160,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\main.cpp" />
-    <ClCompile Include="src\torch_engine.cpp" />
+    <ClCompile Include="src\torch_engine.cppm" />
     <ClCompile Include="src\cli.cppm" />
     <ClCompile Include="src\text_utils.cppm" />
     <ClCompile Include="src\audio_io.cppm" />

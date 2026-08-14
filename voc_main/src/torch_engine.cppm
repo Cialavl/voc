@@ -1,18 +1,19 @@
-// torch_engine.cpp — TorchScript/AOT 模型加载与 ODE 推理
-// 传统翻译单元：torch/sentencepiece 非模块化，必须 include
+module;
+#include <torch/torch.h>
+#include <torch/script.h>
+#include <torch/csrc/inductor/aoti_package/model_package_loader.h>
+#include <torch/csrc/inductor/aoti_runner/model_container_runner_cpu.h>
+#include <sentencepiece_processor.h>
 
-#include "torch_engine.h"
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <filesystem>
-#include <fstream>
-#include <iostream>
-#include <memory>
-#include <print>
-#include <string>
-#include <vector>
+// torch_engine.cppm — TorchScript/AOT 模型加载与 ODE 推理（模块包装）
+// torch / sentencepiece 非模块化，只能在全局模块片段 include，不能 import。
+// 外部通过 `import torch_engine;` 调用 synthesize()，无需再 include 任何 torch/sentencepiece 头。
 
+export module torch_engine;
+
+import std.compat;
+import cli;
+import encoding;
 import text_utils;
 import audio_io;
 
@@ -20,6 +21,8 @@ namespace fs = std::filesystem;
 using Clock = std::chrono::high_resolution_clock;
 
 constexpr double kFrameSec = 2048.0 / 24000.0;
+constexpr int    kSR      = 24000;
+constexpr int64_t kLDim   = 64;
 
 // fs::path::string() 返回 ANSI/GBK；显示统一用 UTF-8
 static std::string u8path(const fs::path& p) {
@@ -31,7 +34,21 @@ static double ms_since(Clock::time_point t0) {
     return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count() / 1000.0;
 }
 
-PkgInfo find_pkg(const std::string& models) {
+struct PkgInfo {
+    std::string dir;
+    int64_t LT = 128, TL = 128;
+};
+
+struct DitRunner {
+    std::unique_ptr<torch::inductor::AOTIModelPackageLoader> pkg;
+    std::unique_ptr<torch::inductor::AOTIModelContainerRunnerCpu> cpu;
+    bool use_8_args = false;
+    std::vector<at::Tensor> run(const std::vector<at::Tensor>& a) {
+        return pkg ? pkg->run(a) : cpu->run(a);
+    }
+};
+
+static PkgInfo find_pkg(const std::string& models) {
     PkgInfo best;
     int count = 0;
     for (auto& e : fs::directory_iterator(models)) {
@@ -54,8 +71,8 @@ PkgInfo find_pkg(const std::string& models) {
     throw std::runtime_error("no dit_lt*_pkg under " + models);
 }
 
-std::unique_ptr<DitRunner> load_dit(const std::string& pkgdir,
-                                    torch::Tensor& tl_t, torch::Tensor& mask_t, torch::Tensor& cm_t) {
+static std::unique_ptr<DitRunner> load_dit(const std::string& pkgdir,
+                                           torch::Tensor& tl_t, torch::Tensor& mask_t, torch::Tensor& cm_t) {
     auto r = std::make_unique<DitRunner>();
     try {
         r->pkg = std::make_unique<torch::inductor::AOTIModelPackageLoader>(pkgdir);
@@ -82,9 +99,9 @@ std::unique_ptr<DitRunner> load_dit(const std::string& pkgdir,
     return r;
 }
 
-std::vector<std::string> split_text_chunks(sentencepiece::SentencePieceProcessor& sp,
-                                           const std::string& prompt_text, const std::string& gen_text,
-                                           int64_t TL, int64_t max_chars) {
+static std::vector<std::string> split_text_chunks(sentencepiece::SentencePieceProcessor& sp,
+                                                  const std::string& prompt_text, const std::string& gen_text,
+                                                  int64_t TL, int64_t max_chars) {
     auto full_ids = sp.EncodeAsIds(prompt_text + " " + gen_text);
     if ((int64_t)full_ids.size() + 1 <= TL && (max_chars == 0 || count_utf8_chars(gen_text) <= max_chars))
         return {gen_text};
@@ -122,14 +139,14 @@ std::vector<std::string> split_text_chunks(sentencepiece::SentencePieceProcessor
     return chunks;
 }
 
-torch::Tensor process_chunk(sentencepiece::SentencePieceProcessor& sp,
-                            const std::string& chunk, const std::string& prompt_text,
-                            const torch::Tensor& prompt_lat, int64_t Tp, double prompt_time,
-                            int64_t LT, int64_t TL, int64_t LDIM,
-                            const torch::Tensor& prompt_noise,
-                            torch::jit::Module& te_mod, torch::jit::Module& vd_mod,
-                            DitRunner& dit, torch::Tensor& tl_t, torch::Tensor& mask_t, torch::Tensor& cm_t,
-                            int steps, float cfg, const std::string& method) {
+static torch::Tensor process_chunk(sentencepiece::SentencePieceProcessor& sp,
+                                   const std::string& chunk, const std::string& prompt_text,
+                                   const torch::Tensor& prompt_lat, int64_t Tp, double prompt_time,
+                                   int64_t LT, int64_t TL, int64_t LDIM,
+                                   const torch::Tensor& prompt_noise,
+                                   torch::jit::Module& te_mod, torch::jit::Module& vd_mod,
+                                   DitRunner& dit, torch::Tensor& tl_t, torch::Tensor& mask_t, torch::Tensor& cm_t,
+                                   int steps, float cfg, const std::string& method) {
     auto t0 = Clock::now();
     std::string txt = prompt_text + " " + chunk;
     auto v = sp.EncodeAsIds(txt);
@@ -216,4 +233,83 @@ torch::Tensor process_chunk(sentencepiece::SentencePieceProcessor& sp,
     std::println("  vae dec wav{} trimmed={:.2f}s ({:.0f}ms)", wav.sizes(),
                  (double)(w1.numel() - cn) / 24000, ms_since(t0));
     return cn > 0 ? w1.slice(0, 0, cn).contiguous() : torch::Tensor{};
+}
+
+// 高层入口：加载模型 → 推理 → 写 wav。返回 0 成功 / 1 失败。
+export int synthesize(const CliArgs& args) {
+    std::println("=== LongCat Voice Clone (C++ / LibTorch {}) ===", TORCH_VERSION);
+
+    try {
+        TORCH_CHECK(fs::exists(fs::path(args.work) / "profile.pt"), "profile.pt not found in {}", voc_enc::Codec::to_console(args.work));
+        TORCH_CHECK(fs::exists(fs::path(args.work) / "source.txt"), "source.txt not found in {}", voc_enc::Codec::to_console(args.work));
+
+        auto pack = torch::jit::load((fs::path(args.work) / "profile.pt").string());
+        auto pwav = pack.attr("prompt_wav").toTensor();
+        int64_t Tp = pack.attr("prompt_dur").toTensor().item<int64_t>();
+        auto prompt_text = read_text_file((fs::path(args.work) / "source.txt").string());
+        auto gen_text = normalize_text(strip(read_text_file(args.text_file)));
+
+        std::println("  prompt_text = \"{}\"", voc_enc::Codec::to_console(prompt_text));
+        std::println("  gen_text    = \"{}\"", voc_enc::Codec::to_console(gen_text));
+        std::println("  prompt_dur  = {} frames ({:.1f}s)", Tp, Tp * kFrameSec);
+
+        sentencepiece::SentencePieceProcessor sp;
+        TORCH_CHECK(sp.Load((fs::path(args.models) / "umt5_spiece.model").string()).ok(), "failed to load spiece model");
+
+        auto PKGI = find_pkg(args.models);
+        int64_t LT = PKGI.LT, TL = PKGI.TL;
+        std::println("  compiled: LT={} TL={}", LT, TL);
+
+        int64_t max_chars = (int64_t)((double)(LT - Tp) * kFrameSec / kZhRate);
+        auto chunks = split_text_chunks(sp, prompt_text, gen_text, TL, max_chars);
+        if (chunks.size() > 1)
+            std::println("  [info] text split into {} chunks (max {} chars/chunk)", chunks.size(), max_chars);
+
+        torch::manual_seed(1024);
+        at::set_num_threads(std::thread::hardware_concurrency());
+        at::set_num_interop_threads(2);
+        torch::NoGradGuard nograd;
+
+        auto t0 = Clock::now();
+        std::print("[1] loading models ...");
+        auto te_mod = torch::jit::load((fs::path(args.models) / "text_encoder.pt").string()); te_mod.eval();
+        auto ve_mod = torch::jit::load((fs::path(args.models) / args.enc).string()); ve_mod.eval();
+        auto vd_mod = torch::jit::load((fs::path(args.models) / "vae_decoder.pt").string()); vd_mod.eval();
+        std::println(" ({:.0f}ms)", ms_since(t0));
+
+        t0 = Clock::now();
+        std::print("[2] vae encode prompt ...");
+        auto lat = ve_mod.forward({pwav}).toTensor().slice(2, 0, -3);
+        TORCH_CHECK(lat.size(2) == Tp, "prompt frames mismatch");
+        auto prompt_lat = lat.permute({0, 2, 1}).contiguous();
+        std::println(" latent{} ({:.0f}ms)", lat.sizes(), ms_since(t0));
+
+        t0 = Clock::now();
+        std::print("[3] AOT DiT: {} ...", u8path(fs::path(PKGI.dir)));
+        torch::Tensor tl_t, mask_t, cm_t;
+        auto dit = load_dit(PKGI.dir, tl_t, mask_t, cm_t);
+        std::println(" OK ({:.1f}s)", ms_since(t0) / 1000.0);
+
+        double prompt_time = Tp * kFrameSec;
+        auto y0 = torch::randn({1, LT, kLDim});
+        auto prompt_noise = y0.slice(1, 0, Tp).clone();
+        std::vector<torch::Tensor> wav_segments;
+        for (auto&& [ci_v, chunk] : std::views::enumerate(chunks)) {
+            if (chunks.size() > 1) std::println("\n--- chunk {}/{} ---", ci_v + 1, chunks.size());
+            auto seg = process_chunk(sp, chunk, prompt_text, prompt_lat, Tp, prompt_time, LT, TL, kLDim,
+                                     prompt_noise, te_mod, vd_mod, *dit, tl_t, mask_t, cm_t,
+                                     args.steps, args.cfg, args.method);
+            if (seg.defined()) wav_segments.push_back(seg);
+        }
+        if (wav_segments.empty()) { std::println(stderr, "ERROR: all chunks trimmed to zero"); return 1; }
+        auto w = (wav_segments.size() == 1) ? wav_segments[0] : torch::cat(wav_segments).contiguous();
+        fs::create_directories(fs::path(args.out_wav).parent_path());
+        write_wav(args.out_wav, w.data_ptr<float>(), w.numel(), kSR);
+        std::println("[7] saved: {} ({:.1f}s)", u8path(fs::path(args.out_wav)), (double)w.numel() / kSR);
+    } catch (const std::exception& e) {
+        std::println(stderr, "\nERROR: {}", e.what());
+        return 1;
+    }
+    std::println("\nDone!");
+    return 0;
 }
