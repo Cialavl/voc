@@ -17,6 +17,10 @@
       <Configuration>Release</Configuration>
       <Platform>x64</Platform>
     </ProjectConfiguration>
+    <ProjectConfiguration Include="ASAN|x64">
+      <Configuration>ASAN</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
@@ -57,6 +61,15 @@
     <OutDir>$(SolutionDir)out\bin\</OutDir>
     <IntDir>$(ProjectDir)obj\</IntDir>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ASAN|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+    <OutDir>$(SolutionDir)out\bin\</OutDir>
+    <IntDir>$(ProjectDir)obj_asan\</IntDir>
+  </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="ExtensionSettings">
   </ImportGroup>
@@ -72,6 +85,9 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='ASAN|x64'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
@@ -119,7 +135,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp23</LanguageStandard>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>C:\Cpp_Libs\libtorch\include;C:\Cpp_Libs\libtorch\include\torch\csrc\api\include;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\include;..\..\shell\.pixi\envs\default\Library\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\Cpp_Libs\libtorch\include;C:\Cpp_Libs\libtorch\include\torch\csrc\api\include;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\include;C:\Cpp_Libs\sentencepiece\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <BuildStlModules>true</BuildStlModules>
       <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
@@ -127,7 +143,7 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\Cpp_Libs\libtorch\lib;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\lib;..\..\shell\.pixi\envs\default\Library\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>C:\Cpp_Libs\libtorch\lib;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\lib;C:\Cpp_Libs\sentencepiece\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>torch.lib;torch_cpu.lib;c10.lib;sentencepiece_import.lib;libboost_locale.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalOptions>/STACK:16777216 %(AdditionalOptions)</AdditionalOptions>
     </Link>
@@ -145,12 +161,37 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>C:\Cpp_Libs\libtorch\include;C:\Cpp_Libs\libtorch\include\torch\csrc\api\include;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\include;..\..\shell\.pixi\envs\default\Library\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\Cpp_Libs\libtorch\include;C:\Cpp_Libs\libtorch\include\torch\csrc\api\include;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\include;C:\Cpp_Libs\sentencepiece\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <EnablePREfast Condition="'$(RunCodeAnalysis)' == 'true'">true</EnablePREfast>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\Cpp_Libs\libtorch\lib;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\lib;..\..\shell\.pixi\envs\default\Library\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>C:\Cpp_Libs\libtorch\lib;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\lib;C:\Cpp_Libs\sentencepiece\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>torch.lib;torch_cpu.lib;c10.lib;sentencepiece_import.lib;libboost_locale.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalOptions>/STACK:16777216 %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+    <Manifest>
+      <EnableSegmentHeap>true</EnableSegmentHeap>
+    </Manifest>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='ASAN|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;_CONSOLE;NOMINMAX;_CRT_SECURE_NO_WARNINGS;_SILENCE_CXX23_DENORM_DEPRECATION_WARNING;_SILENCE_ALL_CXX23_DEPRECATION_WARNINGS;BOOST_ALL_NO_LIB;_DISABLE_STL_ANNOTATION;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpplatest</LanguageStandard>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>C:\Cpp_Libs\libtorch\include;C:\Cpp_Libs\libtorch\include\torch\csrc\api\include;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\include;C:\Cpp_Libs\sentencepiece\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <EnableASAN>true</EnableASAN>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>C:\Cpp_Libs\libtorch\lib;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\lib;C:\Cpp_Libs\sentencepiece\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>torch.lib;torch_cpu.lib;c10.lib;sentencepiece_import.lib;libboost_locale.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalOptions>/STACK:16777216 %(AdditionalOptions)</AdditionalOptions>
     </Link>
@@ -169,12 +210,4 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
-  <Target Name="CopyDlls" AfterTargets="Build">
-    <ItemGroup>
-      <TorchDlls Include="C:\Cpp_Libs\libtorch\lib\*.dll" />
-      <SpmDlls Include="..\..\shell\.pixi\envs\default\Library\bin\sentencepiece*.dll;..\..\shell\.pixi\envs\default\Library\bin\abseil_dll.dll;..\..\shell\.pixi\envs\default\Library\bin\libprotobuf*.dll;..\..\shell\.pixi\envs\default\Library\bin\utf8_validity.dll;..\..\shell\.pixi\envs\default\Library\bin\zlib.dll" />
-    </ItemGroup>
-    <Copy SourceFiles="@(TorchDlls)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(SpmDlls)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-  </Target>
 </Project>
