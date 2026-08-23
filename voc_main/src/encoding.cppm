@@ -4,9 +4,12 @@ module;
 #include <cctype>
 #include <cwctype>
 #include <cwchar>
+#include <cstdlib>
 #include <unordered_map>
 #include <boost/locale.hpp>
-export module encoding;
+export module encoding;    
+
+
 import std.compat;
 
 namespace voc_enc {
@@ -84,7 +87,13 @@ public:
     // 但 GetConsoleOutputCP 仍返回 936。沿父进程链检测宿主。
     static bool is_modern_terminal() {
         static const bool modern = [] {
+            #ifdef _MSC_VER
+            char* _wt_env = nullptr;
+            size_t _wt_env_len = 0;
+            if (_dupenv_s(&_wt_env, &_wt_env_len, "WT_SESSION") == 0 && _wt_env != nullptr) { free(_wt_env); return true; }
+#else
             if (std::getenv("WT_SESSION") != nullptr) return true;
+#endif
             // 父进程链：pwsh / powershell / WindowsTerminal → UTF-8
             HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             if (snap == INVALID_HANDLE_VALUE) return false;
