@@ -4,6 +4,8 @@ module;
 #include <torch/csrc/inductor/aoti_package/model_package_loader.h>
 #include <torch/csrc/inductor/aoti_runner/model_container_runner_cpu.h>
 #include <sentencepiece_processor.h>
+#include <cstdlib>
+#include <windows.h>
 
 // torch_engine.cppm — TorchScript/AOT 模型加载与 ODE 推理（模块包装）
 // torch / sentencepiece 非模块化，只能在全局模块片段 include，不能 import。
@@ -32,6 +34,30 @@ static std::string u8path(const fs::path& p) {
 
 static double ms_since(Clock::time_point t0) {
     return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count() / 1000.0;
+}
+
+// 线程数：VOC_THREADS 覆盖（调参用）。实测 SMT 全开 + 反自旋最优（7.04s/步 vs 8线程 7.52s/步）
+static int tuned_thread_count() {
+    if (const char* s = std::getenv("VOC_THREADS"); s && *s) {
+        int v = std::atoi(s);
+        if (v > 0 && v <= 64) return v;
+    }
+    return static_cast<int>(std::thread::hardware_concurrency());
+}
+
+// OpenMP 反自旋：必须在 libiomp 初始化（首个并行区）前设置；set_env_default 允许外部环境变量覆盖
+static void set_env_default(const char* k, const char* v) {
+    if (!std::getenv(k)) _putenv_s(k, v);
+}
+
+static void tune_openmp() {
+    set_env_default("OMP_WAIT_POLICY", "passive");
+    set_env_default("KMP_BLOCKTIME", "0");
+    if (HMODULE h = GetModuleHandleW(L"libiomp5md.dll"))
+        if (auto set_blocktime = reinterpret_cast<void (*)(int)>(GetProcAddress(h, "kmp_set_blocktime"))) {
+            const char* bt = std::getenv("KMP_BLOCKTIME");
+            set_blocktime(bt ? std::atoi(bt) : 0);
+        }
 }
 
 struct PkgInfo {
@@ -71,25 +97,78 @@ static PkgInfo find_pkg(const std::string& models) {
     throw std::runtime_error("no dit_lt*_pkg under " + models);
 }
 
+// 定位 pkg 内的 .pyd 与 weights blob（AOTI 包内文件名是哈希，须搜索）
+static void find_pyd_and_blob(const std::string& pkgdir, std::string& pyd, std::string& blob) {
+    for (auto& d : fs::recursive_directory_iterator(pkgdir)) {
+        if (d.path().extension() == ".pyd") pyd = d.path().string();
+        else if (d.path().extension() == ".blob" || d.path().filename().string().find("weights") != std::string::npos)
+            if (fs::file_size(d.path()) > 100 * 1024 * 1024) blob = d.path().string();
+    }
+}
+
+// 并行预读：把 blob 拉进 OS 缓存（NVMe 多线程顺序读 ~3GB/s，预热后模型内部 mmap 缺页走内存）
+// 每线程独立句柄：同步句柄被多线程并发 ReadFile 属未定义行为
+static void prefetch_file(const std::string& path, int nthreads = 8) {
+    constexpr size_t kWin = 64ull * 1024 * 1024; // 64MB 窗口
+    auto wpath = fs::path(path).wstring();
+    LARGE_INTEGER sz{};
+    {
+        HANDLE hf = CreateFileW(wpath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        if (hf == INVALID_HANDLE_VALUE) return;
+        GetFileSizeEx(hf, &sz);
+        CloseHandle(hf);
+    }
+    const int64_t total = sz.QuadPart;
+    const int64_t nwins = (total + static_cast<int64_t>(kWin) - 1) / static_cast<int64_t>(kWin);
+    std::atomic<int64_t> next{0};
+    std::vector<std::thread> pool;
+    for (int t = 0; t < nthreads; ++t)
+        pool.emplace_back([&, t] {
+            std::vector<char> sink(kWin); // 读即缓存，数据用后即弃
+            HANDLE hf = CreateFileW(wpath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                    nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+            if (hf == INVALID_HANDLE_VALUE) return;
+            int64_t i;
+            while ((i = next.fetch_add(1)) < nwins) {
+                OVERLAPPED ov{};
+                ov.Offset = static_cast<DWORD>((i * static_cast<int64_t>(kWin)) & 0xFFFFFFFF);
+                ov.OffsetHigh = static_cast<DWORD>((i * static_cast<int64_t>(kWin)) >> 32);
+                DWORD got = 0;
+                ReadFile(hf, sink.data(), kWin, &got, &ov);
+            }
+            CloseHandle(hf);
+        });
+    for (auto& th : pool) th.join();
+}
+
 static std::unique_ptr<DitRunner> load_dit(const std::string& pkgdir,
                                            torch::Tensor& tl_t, torch::Tensor& mask_t, torch::Tensor& cm_t) {
     auto r = std::make_unique<DitRunner>();
+    std::string pyd, blob;
+    find_pyd_and_blob(pkgdir, pyd, blob);
+    auto t_all = Clock::now();
     try {
-        r->pkg = std::make_unique<torch::inductor::AOTIModelPackageLoader>(pkgdir);
-        std::print(" (package-dir mode)");
-    } catch (const std::exception& e) {
-        std::println("\n   package-dir mode failed: {}", e.what());
-        std::print("   trying direct .pyd + weights.blob ...");
-        std::string pyd, blob;
-        for (auto& d : fs::recursive_directory_iterator(pkgdir)) {
-            if (d.path().extension() == ".pyd") pyd = d.path().string();
-            else if (d.path().extension() == ".blob" || d.path().filename().string().find("weights") != std::string::npos)
-                if (fs::file_size(d.path()) > 100 * 1024 * 1024) blob = d.path().string();
-        }
         if (pyd.empty()) throw std::runtime_error("no .pyd under " + pkgdir);
-        std::println("\n   pyd:  {}", u8path(fs::path(pyd)));
-        r->cpu = std::make_unique<torch::inductor::AOTIModelContainerRunnerCpu>(pyd, 0, false);
-        if (!blob.empty()) { r->cpu->update_constant_buffer_from_blob(blob); r->cpu->swap_constant_buffer(); }
+        // 预读与 runner 构造（加载 .pyd/解析符号）并行，互不依赖
+        auto pre = std::thread([&] { if (!blob.empty()) prefetch_file(blob); });
+        auto t0 = Clock::now();
+        r->cpu = std::make_unique<torch::inductor::AOTIModelContainerRunnerCpu>(pyd, 1, false);
+        std::print(" [pyd {}ms]", ms_since(t0));
+        if (!blob.empty()) {
+            pre.join();
+            t0 = Clock::now();
+            r->cpu->update_constant_buffer_from_blob(blob);
+            std::print(" [weights {}ms]", ms_since(t0));
+        } else {
+            pre.join();
+        }
+        std::print(" (direct mode, total {:.1f}s)", ms_since(t_all) / 1000.0);
+    } catch (const std::exception& e) {
+        std::println("\n   direct mode failed: {}; fallback package-dir mode ...", e.what());
+        auto t0 = Clock::now();
+        r->pkg = std::make_unique<torch::inductor::AOTIModelPackageLoader>(pkgdir);
+        std::print(" (package-dir mode, {:.1f}s)", ms_since(t0) / 1000.0);
     }
     try {
         r->run({torch::randn({1, 1, 64}), torch::randn({1, 1, 768}), tl_t, torch::full({1}, 0.0f), mask_t, cm_t,
@@ -240,6 +319,7 @@ export int synthesize(const CliArgs& args) {
     std::println("=== LongCat Voice Clone (C++ / LibTorch {}) ===", TORCH_VERSION);
 
     try {
+        tune_openmp();
         TORCH_CHECK(fs::exists(fs::path(args.work) / "profile.pt"), "profile.pt not found in {}", voc_enc::Codec::to_console(args.work));
         TORCH_CHECK(fs::exists(fs::path(args.work) / "source.txt"), "source.txt not found in {}", voc_enc::Codec::to_console(args.work));
 
@@ -266,9 +346,19 @@ export int synthesize(const CliArgs& args) {
             std::println("  [info] text split into {} chunks (max {} chars/chunk)", chunks.size(), max_chars);
 
         torch::manual_seed(1024);
-        at::set_num_threads(std::thread::hardware_concurrency());
+        at::set_num_threads(tuned_thread_count());
         at::set_num_interop_threads(2);
         torch::NoGradGuard nograd;
+
+        // [3] DiT 加载（预读 + 常量拷贝 ~15s）与 [1][2]（~2s）并行：互不依赖的加载路径
+        torch::Tensor tl_t, mask_t, cm_t;
+        std::unique_ptr<DitRunner> dit;
+        std::exception_ptr dit_err;
+        auto t_dit = Clock::now();
+        std::thread dit_loader([&] {
+            try { dit = load_dit(PKGI.dir, tl_t, mask_t, cm_t); }
+            catch (...) { dit_err = std::current_exception(); }
+        });
 
         auto t0 = Clock::now();
         std::print("[1] loading models ...");
@@ -284,11 +374,10 @@ export int synthesize(const CliArgs& args) {
         auto prompt_lat = lat.permute({0, 2, 1}).contiguous();
         std::println(" latent{} ({:.0f}ms)", lat.sizes(), ms_since(t0));
 
-        t0 = Clock::now();
         std::print("[3] AOT DiT: {} ...", u8path(fs::path(PKGI.dir)));
-        torch::Tensor tl_t, mask_t, cm_t;
-        auto dit = load_dit(PKGI.dir, tl_t, mask_t, cm_t);
-        std::println(" OK ({:.1f}s)", ms_since(t0) / 1000.0);
+        dit_loader.join();
+        if (dit_err) std::rethrow_exception(dit_err);
+        std::println(" OK ({:.1f}s)", ms_since(t_dit) / 1000.0);
 
         double prompt_time = Tp * kFrameSec;
         auto y0 = torch::randn({1, LT, kLDim});
