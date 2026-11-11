@@ -36,10 +36,21 @@ static double ms_since(Clock::time_point t0) {
     return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count() / 1000.0;
 }
 
+// 读环境变量：std::getenv 在 /sdl 下会升级为 C4996 错误（未定义 _CRT_SECURE_NO_WARNINGS 的配置），
+// 统一走 MSVC 推荐的 _dupenv_s。返回 nullopt 表示变量不存在，空串表示存在但为空。
+static std::optional<std::string> env_var(const char* k) {
+    char* buf = nullptr;
+    size_t len = 0;
+    if (_dupenv_s(&buf, &len, k) != 0 || buf == nullptr) return std::nullopt;
+    std::string v(buf);
+    std::free(buf);
+    return v;
+}
+
 // 线程数：VOC_THREADS 覆盖（调参用）。实测 SMT 全开 + 反自旋最优（7.04s/步 vs 8线程 7.52s/步）
 static int tuned_thread_count() {
-    if (const char* s = std::getenv("VOC_THREADS"); s && *s) {
-        int v = std::atoi(s);
+    if (auto s = env_var("VOC_THREADS"); s && !s->empty()) {
+        int v = std::atoi(s->c_str());
         if (v > 0 && v <= 64) return v;
     }
     return static_cast<int>(std::thread::hardware_concurrency());
@@ -47,7 +58,7 @@ static int tuned_thread_count() {
 
 // OpenMP 反自旋：必须在 libiomp 初始化（首个并行区）前设置；set_env_default 允许外部环境变量覆盖
 static void set_env_default(const char* k, const char* v) {
-    if (!std::getenv(k)) _putenv_s(k, v);
+    if (!env_var(k)) _putenv_s(k, v);
 }
 
 static void tune_openmp() {
@@ -55,8 +66,8 @@ static void tune_openmp() {
     set_env_default("KMP_BLOCKTIME", "0");
     if (HMODULE h = GetModuleHandleW(L"libiomp5md.dll"))
         if (auto set_blocktime = reinterpret_cast<void (*)(int)>(GetProcAddress(h, "kmp_set_blocktime"))) {
-            const char* bt = std::getenv("KMP_BLOCKTIME");
-            set_blocktime(bt ? std::atoi(bt) : 0);
+            auto bt = env_var("KMP_BLOCKTIME");
+            set_blocktime(bt && !bt->empty() ? std::atoi(bt->c_str()) : 0);
         }
 }
 
