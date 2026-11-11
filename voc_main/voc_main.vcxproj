@@ -135,17 +135,17 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp23</LanguageStandard>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>C:\Cpp_Libs\libtorch\include;C:\Cpp_Libs\libtorch\include\torch\csrc\api\include;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\include;C:\Cpp_Libs\sentencepiece\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\Cpp_Libs\mt\Release\libtorch\include;C:\Cpp_Libs\mt\Release\libtorch\include\torch\csrc\api\include;C:\Cpp_Libs\mt\Release\Boost\include\boost-1_91;C:\Cpp_Libs\mt\Release\sentencepiece\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <BuildStlModules>true</BuildStlModules>
       <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>
-      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\Cpp_Libs\libtorch\lib;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\lib;C:\Cpp_Libs\sentencepiece\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>torch.lib;torch_cpu.lib;c10.lib;sentencepiece_import.lib;libboost_locale.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalOptions>/STACK:16777216 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalLibraryDirectories>C:\Cpp_Libs\mt\Release\libtorch\lib;C:\Cpp_Libs\mt\Release\libtorch\lib\mimalloc-2.5;C:\Cpp_Libs\mt\Release\Boost\lib;C:\Cpp_Libs\mt\Release\OpenBLAS\lib;C:\Cpp_Libs\mt\Release\sentencepiece\lib;"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.3\lib\x64";"C:\Program Files (x86)\Intel\oneAPI\compiler\latest\lib";%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>torch.lib;torch_cpu.lib;torch_cuda.lib;c10.lib;c10_cuda.lib;dnnl.lib;kineto.lib;libittnotify.lib;libprotobuf.lib;libprotobuf-lite.lib;sleef.lib;cpuinfo.lib;openblas.lib;onnx.lib;onnx_proto.lib;libiomp5md.lib;advapi32.lib;sentencepiece.lib;libboost_locale-vc145-mt-s-x64-1_91.lib;cudart_static.lib;cublas.lib;cublasLt.lib;cudnn.lib;curand.lib;cufft.lib;cusparse.lib;cusolver.lib;nvrtc.lib;cuda.lib;delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalOptions>/STACK:16777216 /GUARD:CF /WHOLEARCHIVE:torch.lib /WHOLEARCHIVE:torch_cpu.lib /WHOLEARCHIVE:torch_cuda.lib %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <Manifest>
       <EnableSegmentHeap>true</EnableSegmentHeap>
@@ -161,15 +161,16 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>C:\Cpp_Libs\libtorch\include;C:\Cpp_Libs\libtorch\include\torch\csrc\api\include;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\include;C:\Cpp_Libs\sentencepiece\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\Cpp_Libs\mt\Release\libtorch\include;C:\Cpp_Libs\mt\Release\libtorch\include\torch\csrc\api\include;C:\Cpp_Libs\mt\Release\Boost\include\boost-1_91;C:\Cpp_Libs\mt\Release\sentencepiece\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <EnablePREfast Condition="'$(RunCodeAnalysis)' == 'true'">true</EnablePREfast>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\Cpp_Libs\libtorch\lib;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\lib;C:\Cpp_Libs\sentencepiece\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>torch.lib;torch_cpu.lib;c10.lib;sentencepiece_import.lib;libboost_locale.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalOptions>/STACK:16777216 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalLibraryDirectories>C:\Cpp_Libs\mt\Release\libtorch\lib;C:\Cpp_Libs\mt\Release\libtorch\lib\mimalloc-2.5;C:\Cpp_Libs\mt\Release\Boost\lib;C:\Cpp_Libs\mt\Release\OpenBLAS\lib;C:\Cpp_Libs\mt\Release\sentencepiece\lib;"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.3\lib\x64";"C:\Program Files (x86)\Intel\oneAPI\compiler\latest\lib";%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>torch.lib;torch_cpu.lib;torch_cuda.lib;c10.lib;c10_cuda.lib;dnnl.lib;kineto.lib;libittnotify.lib;libprotobuf.lib;libprotobuf-lite.lib;sleef.lib;cpuinfo.lib;openblas.lib;onnx.lib;onnx_proto.lib;libiomp5md.lib;advapi32.lib;sentencepiece.lib;libboost_locale-vc145-mt-s-x64-1_91.lib;cudart_static.lib;cublas.lib;cublasLt.lib;cudnn.lib;curand.lib;cufft.lib;cusparse.lib;cusolver.lib;nvrtc.lib;cuda.lib;delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalOptions>/STACK:16777216 /GUARD:CF /WHOLEARCHIVE:torch.lib /WHOLEARCHIVE:torch_cpu.lib /WHOLEARCHIVE:torch_cuda.lib %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <Manifest>
       <EnableSegmentHeap>true</EnableSegmentHeap>
@@ -185,15 +186,16 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>C:\Cpp_Libs\libtorch\include;C:\Cpp_Libs\libtorch\include\torch\csrc\api\include;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\include;C:\Cpp_Libs\sentencepiece\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\Cpp_Libs\mt\Release\libtorch\include;C:\Cpp_Libs\mt\Release\libtorch\include\torch\csrc\api\include;C:\Cpp_Libs\mt\Release\Boost\include\boost-1_91;C:\Cpp_Libs\mt\Release\sentencepiece\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <EnableASAN>true</EnableASAN>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\Cpp_Libs\libtorch\lib;C:\Cpp_Libs\Boost\full_deploy\host\boost\1.91.0\Release\x86_64\lib;C:\Cpp_Libs\sentencepiece\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>torch.lib;torch_cpu.lib;c10.lib;sentencepiece_import.lib;libboost_locale.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalOptions>/STACK:16777216 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalLibraryDirectories>C:\Cpp_Libs\mt\Release\libtorch\lib;C:\Cpp_Libs\mt\Release\libtorch\lib\mimalloc-2.5;C:\Cpp_Libs\mt\Release\Boost\lib;C:\Cpp_Libs\mt\Release\OpenBLAS\lib;C:\Cpp_Libs\mt\Release\sentencepiece\lib;"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.3\lib\x64";"C:\Program Files (x86)\Intel\oneAPI\compiler\latest\lib";%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>torch.lib;torch_cpu.lib;torch_cuda.lib;c10.lib;c10_cuda.lib;dnnl.lib;kineto.lib;libittnotify.lib;libprotobuf.lib;libprotobuf-lite.lib;sleef.lib;cpuinfo.lib;openblas.lib;onnx.lib;onnx_proto.lib;libiomp5md.lib;advapi32.lib;sentencepiece.lib;libboost_locale-vc145-mt-s-x64-1_91.lib;cudart_static.lib;cublas.lib;cublasLt.lib;cudnn.lib;curand.lib;cufft.lib;cusparse.lib;cusolver.lib;nvrtc.lib;cuda.lib;delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalOptions>/STACK:16777216 /GUARD:CF /WHOLEARCHIVE:torch.lib /WHOLEARCHIVE:torch_cpu.lib /WHOLEARCHIVE:torch_cuda.lib %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <Manifest>
       <EnableSegmentHeap>true</EnableSegmentHeap>
@@ -206,6 +208,9 @@
     <ClCompile Include="src\text_utils.cppm" />
     <ClCompile Include="src\audio_io.cppm" />
     <ClCompile Include="src\encoding.cppm" />
+    <ClCompile Include="src\profiler_link_stub.cpp" />
+    <ClCompile Include="src\mimalloc_link_stub.cpp" />
+    <ClCompile Include="src\fmt_windows_error.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
