@@ -1,0 +1,74 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 28, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Visual Studio 18 2026",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/../out/build/voc"
+    },
+    {
+      "name": "cpu-release",
+      "displayName": "Native CPU distribution (x64)",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/../out/build/voc_cpu_clean",
+      "cacheVariables": {
+        "VOC_OUTPUT_ROOT": "${sourceDir}/../out/cpu",
+        "RVC_WITH_CUDA": "OFF",
+        "GSV_CUDA": "OFF",
+        "GSV_ROOT": "${sourceDir}/../gsv_cpp",
+        "TVLIB_WITH_CUDA": "OFF",
+        "TVLIB_BUILD_TOOLS": "OFF",
+        "VOC_GSV_DEPS_ROOT": "",
+        "VOC_WHISPER_CUDA": "OFF"
+      }
+    },
+    {
+      "name": "release",
+      "displayName": "Release (x64, /MT) —— 唯一 voc.exe 基础构建",
+      "inherits": "base",
+      "cacheVariables": {
+        "TVLIB_WITH_CUDA": "OFF",
+        "RVC_WITH_CUDA": "OFF",
+        "GSV_CUDA": "OFF",
+        "VOC_WHISPER_CUDA": "OFF",
+        "VOC_BUILD_GPU_MODULE": "OFF"
+      }
+    },
+    {
+      "name": "reldbg",
+      "displayName": "RelWithDebInfo (x64, /MT) —— 唯一 voc.exe 基础构建",
+      "inherits": "base",
+      "cacheVariables": {
+        "TVLIB_WITH_CUDA": "OFF",
+        "RVC_WITH_CUDA": "OFF",
+        "GSV_CUDA": "OFF",
+        "VOC_WHISPER_CUDA": "OFF",
+        "VOC_BUILD_GPU_MODULE": "OFF"
+      }
+    },
+    {
+      "name": "gpu-modules",
+      "displayName": "GPU runtime modules（只构建模块，不产出第二个 exe）",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/../out/build/voc_modules",
+      "cacheVariables": {
+        "VOC_OUTPUT_ROOT": "${sourceDir}/../out",
+        "TVLIB_WITH_CUDA": "ON",
+        "RVC_WITH_CUDA": "ON",
+        "GSV_CUDA": "OFF",
+        "VOC_BUILD_GPU_MODULE": "ON",
+        "VOC_WHISPER_CUDA": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "cpu-release", "configurePreset": "cpu-release", "configuration": "Release", "targets": ["voc"] },
+    { "name": "release", "configurePreset": "release", "configuration": "Release" },
+    { "name": "gpu-modules", "configurePreset": "gpu-modules", "configuration": "Release",
+      "targets": ["voc_gpu", "rvc_gpu", "rvc_train_gpu", "rvc_realtime_gpu"] },
+    { "name": "reldbg", "configurePreset": "reldbg", "configuration": "RelWithDebInfo" }
+  ]
+}
