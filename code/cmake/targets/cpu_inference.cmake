@@ -1,0 +1,5 @@
+include(lib/inference/backends/ggml/cpu.cmake)
+include(lib/inference/backends/ctranslate2/cpu.cmake)
+include(lib/inference/backends/torch/cpu.cmake)
+include(lib/inference/backends/funasr/cpu.cmake)
+include(lib/inference/backends/sherpa_onnx/cpu.cmake)

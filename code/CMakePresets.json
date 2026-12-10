@@ -1,0 +1,55 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 4,
+    "minor": 2,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "release",
+      "displayName": "Release — 主程序与分引擎 GPU DLL",
+      "generator": "Visual Studio 18 2026",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/../out/build/voc",
+      "cacheVariables": {
+        "VOC_GPU_BUILD_ONLY": "OFF",
+        "VOC_BUNDLE_GPU": "ON",
+        "TVLIB_WITH_CUDA": "OFF",
+        "RVC_WITH_CUDA": "OFF",
+        "VOC_WHISPER_CUDA": "OFF",
+        "VOC_BUILD_CT2_CPU": "ON",
+        "VOC_BUILD_VOC_CT2": "OFF",
+        "VOC_BUILD_ORT_GPU": "OFF",
+        "VOC_BUILD_VOC_GPU": "OFF",
+        "VOC_BUILD_GSV_GPU": "OFF",
+        "VOC_BUILD_RVC_GPU": "OFF",
+        "VOC_BUILD_RVC_TRAIN_GPU": "OFF",
+        "VOC_BUILD_RVC_REALTIME_GPU": "OFF",
+        "RVC_BUILD_CLI": "OFF",
+        "RVC_BUILD_API": "OFF",
+        "RVC_BUILD_WORKER": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "configuration": "Release",
+      "jobs": 16,
+      "targets": [
+        "voc_bundle"
+      ]
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "release",
+      "steps": [
+        { "type": "configure", "name": "release" },
+        { "type": "build", "name": "release" }
+      ]
+    }
+  ]
+}

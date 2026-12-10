@@ -1,0 +1,32 @@
+# Resolve imports from the installed native tools. cuDNN and NVRTC also load
+# version-specific implementation libraries at runtime.
+if(POLICY CMP0207)
+    cmake_policy(SET CMP0207 NEW)
+endif()
+set(CMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM windows+pe)
+set(CMAKE_GET_RUNTIME_DEPENDENCIES_TOOL dumpbin)
+set(CMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND "@rvc_linker_dir@/dumpbin.exe")
+set(programs "@rvc_programs@")
+set(executables)
+foreach(program IN LISTS programs)
+    list(APPEND executables "${CMAKE_INSTALL_PREFIX}/${program}.exe")
+endforeach()
+set(cuda_dirs)
+if("@RVC_WITH_CUDA@" STREQUAL "ON" OR "@TVLIB_WITH_CUDA@" STREQUAL "ON" OR "@VOC_BUILD_GSV_GPU@" STREQUAL "ON")
+    set(cuda_dirs "@rvc_cuda_root@/bin/x64" "@rvc_cuda_root@/bin")
+endif()
+set(plugins)
+foreach(directory IN LISTS cuda_dirs)
+    file(GLOB libraries "${directory}/cudnn_*64_*.dll" "${directory}/nvrtc-builtins64_*.dll"
+                        "${directory}/nvJitLink_*.dll")
+    list(APPEND plugins ${libraries})
+endforeach()
+file(GET_RUNTIME_DEPENDENCIES
+     EXECUTABLES ${executables} LIBRARIES ${plugins}
+     DIRECTORIES "@RVC_OUT_BIN@" ${cuda_dirs}
+     PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-"
+     POST_EXCLUDE_REGEXES "[/\\\\][Ss]ystem32[/\\\\]" "[/\\\\][Ss]ys[Ww][Oo][Ww]64[/\\\\]"
+     RESOLVED_DEPENDENCIES_VAR imports)
+list(APPEND imports ${plugins})
+list(REMOVE_DUPLICATES imports)
+file(INSTALL DESTINATION "${CMAKE_INSTALL_PREFIX}" TYPE FILE FILES ${imports})

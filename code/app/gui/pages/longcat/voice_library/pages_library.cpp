@@ -1,0 +1,662 @@
+#include "app/gui/pages/longcat/voice_library/page_library.h"
+
+#include "lib/audio/buffer/audio_clip.h"
+#include "lib/foundation/paths/fsutil.h"
+#include "lib/foundation/text/text.h"
+#include "app/gui/theme/theme.h"
+#include "app/gui/components/widgets.h"
+
+#include <windows.h>
+#include <shellapi.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+// 音色库页：mkui(wg2) 控件树实现。
+//   - 结构（两张 Card / 标题行 / 搜索框 / 试听进度行 / 详情行）全部走 mkui 控件；
+//   - 动态内容（角色 chips / 音色列表行 / 头像 / 波形 / 台词）只放在 ChildRegion.body 回调里自绘，
+//     复用 widgets.h 的绘制函数；
+//   - 列表滚动沿用 widgets.h 的 ScrollList（app.voice_scroll 持久化，离开页面再回来不丢位置）。
+// 迁移前实现见 out/backup/ui-pre-mkui-20261115/pages_library.cpp
+
+namespace voc::ui {
+namespace {
+
+using namespace Mk::wg2;
+
+// ============ 布局常量：搜索行 / chips 行 / 试听进度行同高，卡片内节奏一致 ============
+
+constexpr float kSearchRowH = 1.90f;    // em：搜索框行高
+constexpr float kChipsRowH = 1.90f;     // em：角色筛选行高
+constexpr float kPlayerRowH = 1.90f;    // em：试听进度行高
+constexpr float kBarH = 0.64f;          // em：进度条高度（行内垂直居中）
+constexpr float kInputPadY = (kSearchRowH - 1.0f) * 0.5f;   // 输入框内边距 y：行高 = 字号 + 2×padding
+
+// ============ 数据筛选（沿用迁移前实现）============
+
+bool contains_icase(const std::string& haystack, const std::string& needle) {
+	if (needle.empty()) return true;
+	auto it = std::search(haystack.begin(), haystack.end(), needle.begin(), needle.end(),
+		[](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
+	return it != haystack.end();
+}
+
+std::vector<std::string> characters(const VoiceLibrary& lib) {
+	std::vector<std::string> out;
+	for (const auto& v : lib.voices) {
+		if (v.character.empty()) continue;
+		if (std::find(out.begin(), out.end(), v.character) == out.end()) out.push_back(v.character);
+	}
+	return out;
+}
+
+std::vector<int> filtered_indices(App& app) {
+	std::vector<int> out;
+	const std::string query = trim_copy(app.search_buf);
+	const std::string filter = (app.char_filter >= 0 && app.char_filter < static_cast<int>(app.library.voices.size()))
+		? app.library.voices[static_cast<std::size_t>(app.char_filter)].character
+		: std::string();
+	for (int i = 0; i < static_cast<int>(app.library.voices.size()); ++i) {
+		const VoiceProfile& v = app.library.voices[static_cast<std::size_t>(i)];
+		if (!filter.empty() && v.character != filter) continue;
+		if (!query.empty()) {
+			const bool hit = contains_icase(v.name, query) || contains_icase(v.source_text, query)
+				|| contains_icase(v.from_text, query);
+			if (!hit) continue;
+		}
+		out.push_back(i);
+	}
+	return out;
+}
+
+// ============ 文本格式 ============
+
+// 播放时间标签：00:03 / 00:09（详情卡与生成记录页保持一致）
+std::string format_mmss(double seconds) {
+	if (!(seconds > 0.0)) seconds = 0.0;
+	const int total = static_cast<int>(seconds + 0.5);
+	char buf[32];
+	std::snprintf(buf, sizeof(buf), "%02d:%02d", total / 60, total % 60);
+	return buf;
+}
+
+// ============ 按钮 / 搜索框 / 进度条样式（每帧取主题色，换肤即时生效）============
+
+void apply_secondary_style(auto& button, float fs) {
+	const Palette& p = pal();
+	const bool light = is_light_theme();
+	WidgetStyle style;
+	style.rounding = fs * 0.45f;
+	style.borderSize = 1.0f;
+	// 暗色主题用白色提亮，亮色主题用深色压低——两种皮肤下都保持"次级按钮"的层次
+	style.background = light ? Vec4(0.10f, 0.12f, 0.18f, 0.055f) : Vec4(1.0f, 1.0f, 1.0f, 0.045f);
+	style.hovered = light ? Vec4(0.10f, 0.12f, 0.18f, 0.10f) : Vec4(1.0f, 1.0f, 1.0f, 0.10f);
+	style.active = light ? Vec4(0.10f, 0.12f, 0.18f, 0.14f) : Vec4(1.0f, 1.0f, 1.0f, 0.14f);
+	style.border = p.border;
+	style.text = p.text;
+	apply_button_style(button, style, fs);
+}
+
+void apply_primary_style(auto& button, float fs) {
+	const Palette& p = pal();
+	WidgetStyle style;
+	style.rounding = fs * 0.45f;
+	style.borderSize = 1.0f;
+	style.background = p.accent;
+	style.hovered = Vec4(std::min(1.0f, p.accent.x * 1.12f), std::min(1.0f, p.accent.y * 1.10f),
+		std::min(1.0f, p.accent.z * 1.02f), 1.0f);
+	style.active = Vec4(p.accent.x * 0.84f, p.accent.y * 0.84f, p.accent.z * 0.94f, 1.0f);
+	style.border = Vec4(p.accent.x, p.accent.y, p.accent.z, 0.0f);
+	style.text = Vec4(1.0f, 1.0f, 1.0f, 1.0f);
+	apply_button_style(button, style, fs);
+}
+
+// 搜索框：铺满整行、边框/圆角随主题；内边距把行高定到与 chips 行一致
+void apply_search_style(auto& input, float fs) {
+	const Palette& p = pal();
+	WidgetStyle style;
+	style.rounding = fs * 0.50f;
+	style.borderSize = 1.0f;
+	style.border = p.border;
+	style.text = p.text;
+	style.padding = Vec2(fs * 0.85f, fs * kInputPadY);
+	styleOf(input) = style;
+	sizeOf(input).fixedHEm = kSearchRowH;
+}
+
+// 试听进度条：胶囊、轨道用卡片内次级底色（亮/暗主题都有一点层次）
+void apply_progress_style(auto& bar, float fs) {
+	const Palette& p = pal();
+	WidgetStyle style;
+	style.rounding = fs * kBarH * 0.5f;
+	style.background = p.card_alt;
+	styleOf(bar) = style;
+}
+
+// ============ ChildRegion 渲染回调（自绘集中在这里）============
+
+void draw_chips(App& app);
+void draw_voice_list(App& app);
+void draw_detail_empty(App& app);
+void draw_detail_head(App& app);
+void draw_detail_wave(App& app);
+void draw_detail_text(App& app);
+
+} // namespace
+
+// ============ 构造：一次性搭好静态控件树 + 绑定回调 ============
+
+LibraryPage::LibraryPage(App& a) : app(&a) {
+	const float fs = metrics::fontSize();
+	const int regionFlags = mk::WinNoBackground | mk::WinNoScrollbar | mk::WinNoScrollWithMouse;
+
+	// —— 外层两列：卡片样式统一走 style_card（内外边距 / 圆角 / 底色）——
+	root.marginX = 0.0f;
+	root.marginY = 0.0f;
+	root.spacing = fs * 0.9f;
+	setStretch(root.at<Id("libListCard")>(), 1.28f);
+	setStretch(root.at<Id("libDetailCard")>(), 1.0f);
+
+	// —— 左：音色列表卡片 ——
+	auto& listCard = root.at<Id("libListCard")>();
+	style_card(listCard, fs);
+
+	auto& listCol = listCard.child;
+	listCol.spacing = fs * 0.55f;
+
+	auto& head = listCol.at<Id("libHead")>();
+	head.spacing = fs * 0.45f;
+	head.at<Id("libTitle")>().title = "音色库";
+	setStretch(head.at<Id("libHeadGrow")>(), 1.0f);
+
+	auto& rescan = head.at<Id("libRescan")>();
+	rescan.label = "重新扫描";
+	rescan.onClick = [&a] {
+		a.rescan_library();
+		a.toast("音色库已重新扫描 · " + std::to_string(a.library.voices.size()) + " 个音色");
+	};
+
+	// 搜索行：去掉左侧「搜索」标签，输入框铺满卡片宽度（placeholder 自解释）
+	// margin 归零 → 行内不再叠加 WindowPadding，输入框正好铺满卡片内容宽度与行高
+	auto& searchRow = listCol.at<Id("libSearchRow")>();
+	searchRow.marginX = 0.0f;
+	searchRow.marginY = 0.0f;
+	searchRow.spacing = 0.0f;
+	sizeOf(searchRow).fixedHEm = kSearchRowH;
+
+	// InputText 持内部缓冲：用户编辑经 onChange 事件式写回 app.search_buf，
+	// 外部改动则在 draw 里反向 setName（不再每帧比对内部缓冲）
+	auto& search = listCol.at<Id("libSearchRow"), Id("libSearch")>();
+	search.placeholder = "搜索音色 / 台词";
+	search.setName(a.search_buf);
+	search.onChange = [&a](const std::string& text) {
+		std::snprintf(a.search_buf, sizeof(a.search_buf), "%s", text.c_str());
+	};
+	setStretch(search, 1.0f);
+	apply_search_style(search, fs);
+
+	// 角色筛选 chips：角色列表是动态数据，无法编译期建模 → ChildRegion 里自绘（含命中）
+	auto& chips = listCol.at<Id("libChips")>();
+	chips.idname = "vocLibChips";
+	chips.padding = Vec2(0.0f, 0.0f);
+	chips.border = false;
+	chips.flags = regionFlags;
+	chips.body = [&a](const Vec2&) { draw_chips(a); };
+	sizeOf(chips).fixedHEm = kChipsRowH;
+
+	// 音色列表：行是动态数据（头像 / 名称 / 状态 chip）→ ChildRegion 里自绘 + ScrollList 滚动
+	auto& list = listCol.at<Id("libList")>();
+	list.idname = "vocLibList";
+	list.padding = Vec2(0.0f, 0.0f);
+	list.border = false;
+	list.flags = regionFlags;
+	list.body = [&a](const Vec2&) { draw_voice_list(a); };
+	setStretch(list, 1.0f);
+
+	// —— 右：详情卡片 ——
+	auto& detailCard = root.at<Id("libDetailCard")>();
+	style_card(detailCard, fs);
+
+	auto& detailCol = detailCard.child;
+	detailCol.spacing = fs * 0.55f;
+
+	// 空状态：未选中音色时占满详情区
+	auto& empty = detailCol.at<Id("libEmpty")>();
+	empty.idname = "vocLibEmpty";
+	empty.padding = Vec2(0.0f, 0.0f);
+	empty.border = false;
+	empty.flags = regionFlags;
+	empty.body = [&a](const Vec2&) { draw_detail_empty(a); };
+	setStretch(empty, 1.0f);
+
+	// 详情头：头像 + 名称 + 元信息（自绘）
+	auto& headInfo = detailCol.at<Id("libHeadInfo")>();
+	headInfo.idname = "vocLibHeadInfo";
+	headInfo.padding = Vec2(0.0f, 0.0f);
+	headInfo.border = false;
+	headInfo.flags = regionFlags;
+	headInfo.body = [&a](const Vec2&) { draw_detail_head(a); };
+	sizeOf(headInfo).fixedHEm = 3.4f;
+
+	// 参考音波形（自绘）
+	auto& wave = detailCol.at<Id("libWave")>();
+	wave.idname = "vocLibWave";
+	wave.padding = Vec2(0.0f, 0.0f);
+	wave.border = false;
+	wave.flags = regionFlags;
+	wave.body = [&a](const Vec2&) { draw_detail_wave(a); };
+	sizeOf(wave).fixedHEm = 4.2f;
+
+	// 试听进度行：播放中 = 左「00:03」+ ProgressBar + 右「00:09」；未播放 = 时长 / 采样率信息行
+	// margin 归零 → 进度行与上方波形同宽，左右时间贴齐卡片内容区
+	auto& player = detailCol.at<Id("libPlayer")>();
+	player.marginX = 0.0f;
+	player.marginY = 0.0f;
+	player.spacing = fs * 0.45f;
+	sizeOf(player).fixedHEm = kPlayerRowH;
+
+	auto& played = player.at<Id("libPlayed")>();
+	played.textColor = mk::Col::TextDisabled;
+	sizeOf(played).fixedHEm = 1.0f;
+
+	auto& total = player.at<Id("libTotal")>();
+	total.textColor = mk::Col::TextDisabled;
+	sizeOf(total).fixedHEm = 1.0f;
+
+	auto& bar = player.at<Id("libProgress")>();
+	bar.fractionFn = [&a] { return playback_progress(); };
+	setStretch(bar, 1.0f);
+	sizeOf(bar).fixedHEm = kBarH;
+	// 细条（0.64em）放不下 ImGui 自带的百分比文字（上下会被裁掉）；左右已有「00:03 / 00:09」时间标签，
+	// 用一个空格覆盖 overlay 把默认文字顶掉（不能传空串：mkui 把空串当 nullptr，反而画默认百分比）。
+	bar.overlay = " ";
+
+	auto& audioInfo = player.at<Id("libAudioInfo")>();
+	audioInfo.textColor = mk::Col::TextDisabled;
+	sizeOf(audioInfo).fixedHEm = 1.0f;
+
+	// 试听 / 设为当前音色
+	auto& actions = detailCol.at<Id("libActions")>();
+	actions.spacing = fs * 0.55f;
+	setStretch(actions.at<Id("libActionsGrow")>(), 1.0f);
+
+	auto& play = actions.at<Id("libPlay")>();
+	play.label = "试听参考";
+	play.onClick = [&a] {
+		const VoiceProfile* v = a.voice();
+		if (!v) return;
+		const std::string src = path_join(v->dir, "source.wav");
+		const bool playing = a.clip_playing && a.clip_path == src;
+		if (playing) {
+			stop_playback();
+			a.clip_playing = false;
+		} else if (start_playback(src, v->seconds)) {
+			a.clip_playing = true;
+			a.clip_path = src;
+		} else {
+			a.toast("无法播放参考音频");
+		}
+	};
+
+	auto& use = actions.at<Id("libUse")>();
+	use.label = "设为当前音色";
+	use.onClick = [&a] {
+		const VoiceProfile* v = a.voice();
+		if (!v) return;
+		a.select_voice(v->dir);
+		a.page = 0;
+		a.toast("已设为当前音色 · " + v->name);
+	};
+
+	// 台词 / 来源（自绘，高度吃掉详情卡剩余空间）
+	auto& detailText = detailCol.at<Id("libText")>();
+	detailText.idname = "vocLibText";
+	detailText.padding = Vec2(0.0f, 0.0f);
+	detailText.border = false;
+	detailText.flags = regionFlags;
+	detailText.body = [&a](const Vec2&) { draw_detail_text(a); };
+	setStretch(detailText, 1.0f);
+
+	// 底部：音色目录（省略号 + 悬停提示）+ 打开所在目录
+	auto& bottom = detailCol.at<Id("libBottom")>();
+	bottom.spacing = fs * 0.55f;
+	setStretch(bottom.at<Id("libBottomGrow")>(), 1.0f);
+
+	auto& dirTip = bottom.at<Id("libDirTip")>();
+	dirTip.at<Id("libDir")>().valueFn = [&a] {
+		const VoiceProfile* v = a.voice();
+		return v ? v->dir : std::string();
+	};
+
+	auto& openDir = bottom.at<Id("libOpenDir")>();
+	openDir.label = "打开所在目录";
+	openDir.onClick = [&a] {
+		const VoiceProfile* v = a.voice();
+		if (!v) return;
+		open_path(a, v->dir);
+	};
+	sizeOf(openDir).fixedWEm = 7.6f;
+}
+
+// ============ 每帧：同步状态 → 布局 ============
+
+void LibraryPage::draw(const Rect& r) {
+	if (!app) return;
+	App& a = *app;
+	const float fs = metrics::fontSize();
+
+	// —— 逐帧同步：字号相关几何（字体缩放后跟随）；卡片内外边距统一走 style_card ——
+	root.spacing = fs * 0.9f;
+
+	auto& listCard = root.at<Id("libListCard")>();
+	style_card(listCard, fs);
+	listCard.child.spacing = fs * 0.55f;
+
+	auto& detailCard = root.at<Id("libDetailCard")>();
+	style_card(detailCard, fs);
+	detailCard.child.spacing = fs * 0.55f;
+
+	auto& listCol = listCard.child;
+	auto& detailCol = detailCard.child;
+	listCol.at<Id("libHead")>().spacing = fs * 0.45f;
+	detailCol.at<Id("libActions")>().spacing = fs * 0.55f;
+	detailCol.at<Id("libBottom")>().spacing = fs * 0.55f;
+
+	// —— 标题行：音色数量随扫描结果变化 ——
+	int usable = 0;
+	for (const auto& v : a.library.voices)
+		if (v.usable()) ++usable;
+	// 标题行宽度有限：只放总数/可用数；缺参考音的数量在列表里用徽章体现
+	std::string lib_subtitle = std::to_string(a.library.voices.size()) + " 个音色 · 可用 " + std::to_string(usable);
+	listCol.at<Id("libHead"), Id("libTitle")>().subtitle = lib_subtitle;
+	apply_secondary_style(listCol.at<Id("libHead"), Id("libRescan")>(), fs);
+
+	// —— 搜索框：控件编辑已由 onChange 写回 app.search_buf；这里只把外部改动反向灌回控件 ——
+	{
+		auto& search = listCol.at<Id("libSearchRow"), Id("libSearch")>();
+		apply_search_style(search, fs);
+		if (std::strcmp(search.c_str(), a.search_buf) != 0) search.setName(a.search_buf);
+	}
+
+	// —— 角色筛选行：库里有角色才显示 ——
+	setVisible(listCol.at<Id("libChips")>(), !characters(a.library).empty());
+
+	// —— 右侧详情：有选中音色才显示详情区，否则显示空状态 ——
+	const VoiceProfile* v = a.voice();
+	const bool hasVoice = v != nullptr;
+	setVisible(detailCol.at<Id("libEmpty")>(), !hasVoice);
+	setVisible(detailCol.at<Id("libHeadInfo")>(), hasVoice);
+	setVisible(detailCol.at<Id("libWave")>(), hasVoice);
+	setVisible(detailCol.at<Id("libPlayer")>(), hasVoice);
+	setVisible(detailCol.at<Id("libActions")>(), hasVoice);
+	setVisible(detailCol.at<Id("libText")>(), hasVoice);
+	setVisible(detailCol.at<Id("libBottom")>(), hasVoice);
+
+	// 试听按钮：文案随播放状态切换；「设为当前音色」在音色不可用时禁用
+	const std::string src = hasVoice ? path_join(v->dir, "source.wav") : std::string();
+	const bool playing = hasVoice && a.clip_playing && a.clip_path == src;
+
+	// —— 试听进度行：播放中显示进度条 + 左右时间；未播放显示时长 / 采样率信息行 ——
+	auto& player = detailCol.at<Id("libPlayer")>();
+	auto& played = player.at<Id("libPlayed")>();
+	auto& total = player.at<Id("libTotal")>();
+	auto& bar = player.at<Id("libProgress")>();
+	auto& audioInfo = player.at<Id("libAudioInfo")>();
+	setVisible(played, playing);
+	setVisible(bar, playing);
+	setVisible(total, playing);
+	setVisible(audioInfo, !playing);
+	if (hasVoice) {
+		if (playing) {
+			// 左右时间标签等宽，进度数字变化时进度条宽度不抖
+			const float clock_w = std::max(mk::metrics::textSizeAt(fs, "88:88").x,
+				mk::metrics::textSizeAt(fs, "00:00").x) + fs * 0.25f;
+			sizeOf(played).fixedW = clock_w;
+			sizeOf(total).fixedW = clock_w;
+			played.text = format_mmss(static_cast<double>(playback_progress()) * v->seconds);
+			total.text = format_mmss(v->seconds);
+			apply_progress_style(bar, fs);
+		} else {
+			char info[96];
+			if (!v->has_audio) std::snprintf(info, sizeof(info), "缺少参考音频");
+			else std::snprintf(info, sizeof(info), "时长 %.1f 秒 · 24 kHz 单声道", v->seconds);
+			audioInfo.text = info;
+		}
+	}
+
+	auto& play = detailCol.at<Id("libActions"), Id("libPlay")>();
+	play.label = playing ? "停止试听" : "试听参考";
+	apply_secondary_style(play, fs);
+
+	auto& use = detailCol.at<Id("libActions"), Id("libUse")>();
+	setEnabled(use, hasVoice && v->usable());
+	apply_primary_style(use, fs);
+
+	detailCol.at<Id("libBottom"), Id("libDirTip")>().text = hasVoice ? v->dir : std::string();
+	apply_secondary_style(detailCol.at<Id("libBottom"), Id("libOpenDir")>(), fs);
+
+	layout(root, r);
+}
+
+// ============ 角色筛选 chips（自绘 + 命中）============
+
+namespace {
+
+using namespace Mk::wg2;
+
+void draw_chips(App& app) {
+	const Palette& p = pal();
+	Canvas dl = Canvas::window();
+	const float fs = metrics::fontSize();
+	const Rect box = metrics::screenContentRect();
+	const std::vector<std::string> chars = characters(app.library);
+
+	const float chip_h = fs * 1.60f;
+	const float chip_font = fs * 0.76f;
+	float x = box.x;
+	auto push_chip = [&](const std::string& label, int value) {
+		const float w = chip_width(label, chip_font);   // chip() 的左右内边距已对称，直接取宽度
+		if (x + w > box.x + box.w) return;
+		const Rect chip_rect{x, box.y + (box.h - chip_h) * 0.5f, w, chip_h};
+		const mk::Hit hit = mk::hitTest(value + 100, "##chip", chip_rect);
+		const bool pressed = hit.pressed;
+		const bool hovered = hit.hovered;
+
+		const bool selected = app.char_filter == value;
+		const float rounding = chip_rect.h * 0.5f;
+		dl.rectFilled(tl(chip_rect), br(chip_rect), rgba(p.card_alt), rounding);
+		if (selected) dl.rectFilled(tl(chip_rect), br(chip_rect), rgba(p.accent_soft), rounding);
+		else if (hovered) dl.rectFilled(tl(chip_rect), br(chip_rect), rgba(p.hover, 2.2f), rounding);
+		dl.rect(tl(chip_rect), br(chip_rect),
+			selected ? rgba(p.accent, 0.60f) : (hovered ? rgba(p.border, 1.8f) : rgba(p.border, 1.1f)),
+			rounding, 1.0f);
+		text_center(dl, chip_rect, label, selected ? rgba(p.accent) : rgba(p.text_muted), chip_font);
+		if (hovered) mk::setCursor(mk::Cursor::Hand);
+		if (pressed) app.char_filter = (app.char_filter == value) ? -1 : value;
+		x += w + fs * 0.40f;
+	};
+
+	push_chip("全部", -1);
+	for (int i = 0; i < static_cast<int>(chars.size()) && i < 6; ++i) {
+		int first_index = -1;
+		for (int k = 0; k < static_cast<int>(app.library.voices.size()); ++k) {
+			if (app.library.voices[static_cast<std::size_t>(k)].character == chars[static_cast<std::size_t>(i)]) {
+				first_index = k;
+				break;
+			}
+		}
+		push_chip(chars[static_cast<std::size_t>(i)], first_index);
+	}
+}
+
+// ============ 音色列表（自绘行 + ScrollList 滚动）============
+
+void draw_voice_list(App& app) {
+	const Palette& p = pal();
+	Canvas dl = Canvas::window();
+	const float fs = metrics::fontSize();
+	const Rect view = metrics::screenContentRect();
+
+	const std::vector<int> idx = filtered_indices(app);
+	if (idx.empty()) {
+		if (app.library.voices.empty())
+			empty_state(view, static_cast<int>(Icon::Mic), "音色库还是空的", "用「音色工厂」从 raw 音频生成音色包");
+		else
+			empty_state(view, static_cast<int>(Icon::Mic), "没有匹配的音色", "换个关键词，或清除筛选条件");
+		return;
+	}
+
+	const float row_h = fs * 3.60f;
+	const float total_h = row_h * static_cast<float>(idx.size());
+	static ScrollList list;   // 持久化：滚动条拖拽状态跨帧保持
+	list.scroll = app.voice_scroll;
+	const Rect content = scroll_begin("##voiceList", view, total_h, list, dl);
+
+	for (int k = 0; k < static_cast<int>(idx.size()); ++k) {
+		const VoiceProfile& v = app.library.voices[static_cast<std::size_t>(idx[static_cast<std::size_t>(k)])];
+		Rect row = scroll_row(content, list, static_cast<float>(k) * row_h, row_h);
+		if (!scroll_visible(view, row)) continue;
+		row = inset(row, 0.0f, 1.0f, 0.0f, 1.0f);
+
+		const mk::Hit hit = mk::hitTest(k, "##voice", row);
+		const bool pressed = hit.pressed;
+		const bool hovered = hit.hovered && mk::metrics::mouseHoveringRect(view);
+
+		const bool selected = v.dir == app.selected_voice;
+		const float rounding = fs * 0.5f;
+		if (selected) {
+			dl.rectFilled(tl(row), br(row), rgba(p.accent_soft), rounding);
+			dl.rectFilled(Vec2(row.x, row.y + fs * 0.55f), Vec2(row.x + fs * 0.18f, row.y + row.h - fs * 0.55f),
+				rgba(p.accent), fs * 0.09f);
+		} else if (hovered) {
+			dl.rectFilled(tl(row), br(row), rgba(p.hover, 1.4f), rounding);
+		}
+
+		const Rect av{row.x + fs * 0.75f, row.y + (row.h - fs * 2.1f) * 0.5f, fs * 2.1f, fs * 2.1f};
+		avatar(dl, av, v.character);
+
+		Rect body = row;
+		cut_left(body, fs * 3.45f);
+		body = inset(body, 0.0f, fs * 0.55f, fs * 0.4f, fs * 0.55f);
+
+		text_clipped(dl, Rect{body.x, body.y, body.w, body.h * 0.5f}, v.name, rgba(p.text), fs * 0.95f);
+		char sub[160];
+		if (v.scene.empty()) std::snprintf(sub, sizeof(sub), "%.1f 秒", v.seconds);
+		else std::snprintf(sub, sizeof(sub), "%s · %.1f 秒", v.scene.c_str(), v.seconds);
+		text_clipped(dl, Rect{body.x, body.y + body.h * 0.5f, body.w, body.h * 0.5f}, sub, rgba(p.text_dim), fs * 0.76f);
+
+		const char* state = v.usable() ? "可用" : (v.has_profile ? "缺音频" : "缺 profile");
+		const float cw = chip_width(state, fs * 0.72f);
+		chip(dl, Rect{row.x + row.w - cw - fs * 0.55f, row.y + (row.h - fs * 1.32f) * 0.5f, cw, fs * 1.32f}, state,
+			v.usable() ? rgba(p.success) : rgba(p.warning),
+			v.usable() ? rgba(Vec4(p.success.x, p.success.y, p.success.z, 0.12f))
+				: rgba(Vec4(p.warning.x, p.warning.y, p.warning.z, 0.12f)),
+			fs * 0.72f);
+
+		if (hovered) mk::setCursor(mk::Cursor::Hand);
+		if (pressed) app.select_voice(v.dir);
+	}
+
+	scroll_end(dl);
+	app.voice_scroll = list.scroll;
+}
+
+// ============ 详情：空状态 ============
+
+void draw_detail_empty(App&) {
+	empty_state(metrics::screenContentRect(), static_cast<int>(Icon::Mic), "选择一个音色", "左侧列表点击任意音色查看详情");
+}
+
+// ============ 详情：头像 + 名称 + 元信息 ============
+
+void draw_detail_head(App& app) {
+	const Palette& p = pal();
+	Canvas dl = Canvas::window();
+	const float fs = metrics::fontSize();
+	const VoiceProfile* v = app.voice();
+	if (!v) return;
+
+	Rect head = metrics::screenContentRect();
+	const float avatar_size = fs * 3.0f;
+	const Rect avatar_rect{head.x, head.y + (head.h - avatar_size) * 0.5f, avatar_size, avatar_size};
+	avatar(dl, avatar_rect, v->character);
+	cut_left(head, fs * 3.8f);
+
+	text_clipped(dl, Rect{head.x, head.y + fs * 0.35f, head.w, fs * 1.35f}, v->name, rgba(p.text), fs * 1.15f);
+	char meta[192];
+	if (v->scene.empty())
+		std::snprintf(meta, sizeof(meta), "%.1f 秒 · %s", v->seconds, v->usable() ? "可生成" : "不可用");
+	else
+		std::snprintf(meta, sizeof(meta), "%s · %.1f 秒 · %s", v->scene.c_str(), v->seconds,
+			v->usable() ? "可生成" : "不可用");
+	text_clipped(dl, Rect{head.x, head.y + fs * 1.85f, head.w, fs * 1.2f}, meta, rgba(p.text_dim), fs * 0.8f);
+}
+
+// ============ 详情：参考音波形 ============
+
+void draw_detail_wave(App& app) {
+	const Palette& p = pal();
+	Canvas dl = Canvas::window();
+	const float fs = metrics::fontSize();
+	const VoiceProfile* v = app.voice();
+	if (!v) return;
+
+	const Rect box = metrics::screenContentRect();
+	dl.rectFilled(tl(box), br(box), rgba(p.card_alt), fs * 0.5f);
+
+	const std::string src = path_join(v->dir, "source.wav");
+	if (!app.clip_playing && app.clip_path != src) app.load_clip(src);   // 进入/切换音色时补齐参考音波形
+	const bool playing = app.clip_playing && app.clip_path == src;
+	static const Peaks kNoPeaks;
+	const Peaks& peaks = (app.clip_path == src) ? app.clip_peaks : kNoPeaks;
+	waveform(dl, inset(box, fs * 0.6f, fs * 0.55f), peaks, rgba(p.accent, playing ? 0.95f : 0.75f),
+		playing ? playback_progress() : -1.0f);
+	if (peaks.values.empty()) {
+		text_center(dl, box, v->has_audio ? "无法解析参考音频" : "缺少 source.wav", rgba(p.text_dim), fs * 0.85f);
+	}
+}
+
+// ============ 详情：参考台词 + 来源 ============
+
+void draw_detail_text(App& app) {
+	const Palette& p = pal();
+	Canvas dl = Canvas::window();
+	const float fs = metrics::fontSize();
+	const VoiceProfile* v = app.voice();
+	if (!v) return;
+
+	Rect detail = metrics::screenContentRect();
+	const Rect label_row = cut_top(detail, fs * 1.35f, fs * 0.25f);
+	text(dl, Vec2(label_row.x, label_row.y + (label_row.h - fs * 0.82f) * 0.5f), "参考台词",
+		rgba(p.text_muted), fs * 0.82f);
+
+	// 台词按实际换行高度推进光标（不留大块空白，最多 6 行）
+	const float used = text_wrapped(dl, Rect{detail.x, detail.y, detail.w, std::max(0.0f, detail.h - fs * 0.6f)},
+		v->source_text.empty() ? "（无 source.txt）" : v->source_text, rgba(p.text), fs * 0.88f, 6);
+	detail.y += used + fs * 0.9f;
+	detail.h = std::max(0.0f, detail.h - used - fs * 0.9f);
+
+	// 来源信息：from.txt 每行一条（源 / 时间 / 情绪 / 场景）
+	if (!v->from_text.empty() && detail.h > fs * 2.4f) {
+		const Rect src_label = cut_top(detail, fs * 1.3f, fs * 0.15f);
+		text(dl, Vec2(src_label.x, src_label.y + (src_label.h - fs * 0.78f) * 0.5f), "来源",
+			rgba(p.text_muted), fs * 0.78f);
+		const float line_h = fs * 1.35f;
+		std::size_t start = 0;
+		while (start <= v->from_text.size() && detail.h > fs * 1.2f) {
+			const std::size_t nl = v->from_text.find('\n', start);
+			const std::string line = v->from_text.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+			start = (nl == std::string::npos) ? v->from_text.size() + 1 : nl + 1;
+			if (line.empty()) continue;
+			const Rect row = cut_top(detail, line_h, 0.0f);
+			text_clipped(dl, row, line, rgba(p.text_dim), fs * 0.78f);
+		}
+	}
+}
+
+} // namespace
+
+} // namespace voc::ui
