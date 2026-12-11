@@ -1,5 +1,8 @@
-#include "app/gui/shell/pages_all.h"
-#include "app/gui/components/widgets.h"
+import std;
+import mkui;
+import voc.gui.components;
+import voc.gui.shell;
+
 import voc.ui.page_registry;
 
 namespace voc::ui {
@@ -7,12 +10,12 @@ namespace {
 struct TabColors {
     TabColors() {
         const bool light = is_light_theme();
-        ImGui::PushStyleColor(ImGuiCol_TabSelected,
-                              light ? ImVec4{.79f, .90f, .86f, 1.f} : ImVec4{.16f, .33f, .30f, 1.f});
-        ImGui::PushStyleColor(ImGuiCol_TabHovered,
-                              light ? ImVec4{.85f, .94f, .91f, 1.f} : ImVec4{.21f, .41f, .37f, 1.f});
+        mk::backend::PushStyleColor(mk::ColorSlot::TabActive,
+            light ? Vec4{.79f, .90f, .86f, 1.f} : Vec4{.16f, .33f, .30f, 1.f});
+        mk::backend::PushStyleColor(mk::ColorSlot::TabHovered,
+            light ? Vec4{.85f, .94f, .91f, 1.f} : Vec4{.21f, .41f, .37f, 1.f});
     }
-    ~TabColors() { ImGui::PopStyleColor(2); }
+    ~TabColors() { mk::backend::PopStyleColor(2); }
 };
 } // namespace
 

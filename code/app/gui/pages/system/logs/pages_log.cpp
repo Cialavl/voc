@@ -1,15 +1,5 @@
-#include "app/gui/pages/system/logs/page.h"
-#include "app/gui/components/pages.h"
-
-#include "app/gui/theme/theme.h"
-#include "app/gui/components/widgets.h"
-
-#include <imgui_mk/ui/wg2/font.h>
-
-#include <algorithm>
+module;
 #include <cstdio>
-#include <string>
-#include <vector>
 
 // 运行日志页：mkui 控件树（Card + 行 + 按钮 + ChildRegion）
 // 日志行是流式文本（时间戳 + 按级别着色 + 自动滚到底）：
@@ -18,6 +8,15 @@
 //     需要跟随到底部时用 mkui::metrics::scrollHereY。
 // 迁移前实现见 out/backup/ui-pre-mkui-20261115/pages_log.cpp
 
+module voc.gui.application;
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.gui.components;
+import voc.gui.pages.system.logs.page;
+import voc.gui.theme;
+
+extern "C++" {
 namespace voc::ui {
 namespace {
 
@@ -40,7 +39,7 @@ bool log_matches(const LogLine& line, int filter) {
 	return line.level >= filter;
 }
 
-void copy_all(const App& app) {
+void copy_all(const DesktopApp& app) {
 	std::string all;
 	for (const auto& l : app.log_lines) {
 		all += l.text;
@@ -68,7 +67,7 @@ void style_toolbar_button(auto& button, float fs, bool active) {
 
 // ChildRegion 渲染回调：日志行（流式排版，滚动由 ChildRegion 托管）。
 // 画布绘制用屏幕坐标：area = 子窗口当前内容区（屏幕坐标）。
-void draw_log_body(App& app, const Vec2& origin) {
+void draw_log_body(DesktopApp& app, const Vec2& origin) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const Rect area = metrics::screenContentRect();
@@ -127,7 +126,7 @@ void draw_log_body(App& app, const Vec2& origin) {
 
 } // namespace
 
-LogPage::LogPage(App& a) : app(&a) {
+LogPage::LogPage(DesktopApp& a) : app(&a) {
 	const float fs = metrics::fontSize();
 
 	style_card(root, fs);   // 统一卡片样式（pages.h）：内外边距 / 圆角 / 底色
@@ -207,3 +206,4 @@ void LogPage::draw(const Rect& r) {
 }
 
 } // namespace voc::ui
+} // extern "C++"

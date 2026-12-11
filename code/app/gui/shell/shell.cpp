@@ -1,29 +1,18 @@
-#include "app/gui/shell/shell.h"
-
-#include "lib/foundation/paths/fsutil.h"
-#include "lib/foundation/text/text.h"
-#include "app/gui/platform/dialog_service.h"
-#include "app/gui/pages/gsv/gsv_i18n.h"
-#include "app/gui/platform/native_theme.h"
-#include "app/gui/theme/theme.h"
-#include "app/gui/components/widgets.h"
-
-#include <imgui_mk/ui/wg2/canvas.h>
-#include <imgui_mk/ui/wg2/style.h>
-#include <imgui_mk/ui_context.h>
-
-#include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
-#include <string>
-#include <string_view>
-#include <thread>
-#include <utility>
-#include <vector>
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.gui.components;
+import voc.gui.pages.gsv.gsv_i18n;
+import voc.gui.platform;
+import voc.gui.shell;
+import voc.gui.theme;
 
 import voc.gui.ui_dispatcher;
+import voc.foundation.paths;
+import voc.foundation.text;
 
 namespace voc::ui {
 namespace {
@@ -78,7 +67,7 @@ constexpr NavGroup kNavGroups[] = {
 	{"系统", kSystemNav, static_cast<int>(sizeof(kSystemNav) / sizeof(kSystemNav[0]))},
 };
 
-bool nav_active(const App& a, const NavItem& nav) {
+bool nav_active(const DesktopApp& a, const NavItem& nav) {
 	const int page = a.page == 10 ? 5 : a.page;   // 旧 page10 兼容到音色工坊
 	if (page != nav.page) return false;
 	if (nav.view >= 0) {
@@ -89,7 +78,7 @@ bool nav_active(const App& a, const NavItem& nav) {
 	return true;
 }
 
-void nav_click(App& a, const NavItem& nav) {
+void nav_click(DesktopApp& a, const NavItem& nav) {
 	a.page = nav.page;
 	if (nav.view >= 0) {
 		if (nav.page == 8) a.gsv_view_request = nav.view;
@@ -108,7 +97,7 @@ int results_count_for(const std::vector<ResultItem>& results, const char* filter
 	return count;
 }
 
-std::string current_crumb(const App& a) {
+std::string current_crumb(const DesktopApp& a) {
 	if (a.page == 5 || a.page == 10) return "龙猫 › 音色工坊";
 	for (const NavGroup& group : kNavGroups) {
 		for (int i = 0; i < group.count; ++i) {
@@ -215,7 +204,7 @@ bool header_icon_button(const char* id, const Rect& rect, Icon kind, const char*
 
 // ============ 顶栏绘制（ChildRegion.body 渲染回调：屏幕坐标） ============
 
-void draw_header_body(App& a, const Rect& r) {
+void draw_header_body(DesktopApp& a, const Rect& r) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = mk::metrics::fontSize();
@@ -314,8 +303,7 @@ void draw_header_body(App& a, const Rect& r) {
 	}
 }
 
-
-void draw_sidebar_body(App& a, const Rect& r) {
+void draw_sidebar_body(DesktopApp& a, const Rect& r) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = mk::metrics::fontSize();
@@ -437,7 +425,7 @@ void draw_sidebar_body(App& a, const Rect& r) {
 
 // ============ 状态栏绘制（ChildRegion.body 渲染回调：屏幕坐标） ============
 
-void draw_status_body(App& a, const Rect& r) {
+void draw_status_body(DesktopApp& a, const Rect& r) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = mk::metrics::fontSize();
@@ -935,12 +923,16 @@ mk::Size PageHost::hint(const mk::Size& avail) const {
 
 void PageHost::draw(const Rect& r) {
 	if (!app) return;
-	App& a = *app;
+	DesktopApp& a = *app;
 
 	dialogs().poll_files();
 	dispatch_task_updates(a, mk::metrics::deltaTime());
 	if (toasts) {
-		if (std::string msg = a.take_toast(); !msg.empty()) toasts->toast(msg, 2.6f);
+		if (std::string msg = a.take_toast(); !msg.empty()) {
+			// ToastHost 在本帧推进计时，窗口恢复前经过的时间不计入新提示的显示时长。
+			toasts->toast(std::move(msg), 2.6f + mk::metrics::deltaTime());
+			mk::requestFrame();
+		}
 	}
 
 	if (pages) pages->draw(a.page, r);
@@ -949,11 +941,11 @@ void PageHost::draw(const Rect& r) {
 
 // ============ 组合 ============
 
-Shell::Shell(App& app) : pages(app), app_(&app) {}
+Shell::Shell(DesktopApp& app) : pages(app), app_(&app) {}
 
 void Shell::setup(Mk::UiContext& ctx) {
 	// 组合控件 setup(ctx) 由 setContent 的 setupTree 沿控件树调用（顶栏 / 侧栏 / 状态栏）；
-	// 这里先注入它们引用的 App / 页面集合 / Toast 宿主，再配置外壳自身的几何。
+	// 这里先注入它们引用的 DesktopApp / 页面集合 / Toast 宿主，再配置外壳自身的几何。
 	Column& column = root.at<mk::Id("vocColumn")>();
 	column.marginX = 0.0f;
 	column.marginY = 0.0f;
@@ -979,7 +971,7 @@ void Shell::setup(Mk::UiContext& ctx) {
 	card.marginY = 0.0f;
 	card.rounding = 0.0f;
 	card.border = false;
-	card.background = mk::col(mk::Col::WindowBg);
+	card.background = mk::ColorSlot::WindowBg;
 
 	PageHost& host = card.child;
 	host.app = app_;
@@ -1008,7 +1000,7 @@ void Shell::setup(Mk::UiContext& ctx) {
 	// —— 窗口级注册（原 main.cpp 的启动装配，收进控件树初始化阶段）——
 	if (!ctx.window) return;
 	Mk::window* window = ctx.window;
-	App* app = app_;
+	DesktopApp* app = app_;
 
 	// 主题 / 字号钩子：页面不持有窗口，经这里改整窗皮肤与缩放
 	Mk::EventBus* bus = ctx.bus;

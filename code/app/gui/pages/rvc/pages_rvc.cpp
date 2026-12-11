@@ -1,108 +1,47 @@
-#include "app/gui/pages/rvc/page_rvc.h"
-#include "rvc_faq.hpp"
-
-#include "lib/audio/buffer/audio_clip.h"
-#include "lib/foundation/paths/fsutil.h"
-#include "lib/foundation/text/text.h"
-#include "app/gui/platform/dialog_service.h"
-#include "app/gui/theme/theme.h"
-#include "app/gui/components/widgets.h"
-
-#include <algorithm>
+module;
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
-#include <format>
-#include <filesystem>
-#include <fstream>
-#include <optional>
-#include <regex>
-#include <string>
-#include <vector>
 
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 lib/rvc（合并自 rvc_cpp），转换在 App::start_rvc() 的后台线程里跑。
+// 引擎在 backend/inference/models/rvc/common（合并自 rvc_cpp），转换在 DesktopApp::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
+module voc.gui.pages.rvc.page_rvc;
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.audio.buffer.audio_clip;
+import voc.gui.components;
+import voc.gui.platform;
+import voc.gui.theme;
 
+import voc.foundation.paths;
+import voc.foundation.text;
+
+extern "C++" {
 namespace voc::ui {
 
 using namespace Mk::wg2;
 
+namespace rvc_page {
+WidgetStyle path_button_style(float fs) {
+	const Palette& p = pal();
+	WidgetStyle style;
+	style.rounding = fs * 0.45f;
+	style.borderSize = 1.0f;
+	style.padding = Vec2{fs * 1.30f, fs * 0.50f};
+	style.background = p.hover;
+	style.hovered = Vec4{p.hover.x, p.hover.y, p.hover.z, p.hover.w * 1.9f};
+	style.active = Vec4{p.hover.x, p.hover.y, p.hover.z, p.hover.w * 2.6f};
+	style.border = p.border;
+	style.text = p.text_muted;
+	return style;
+}
+
+}
+using rvc_page::path_button_style;
+
 namespace {
-
-// 重采样下拉：索引 0..4 ↔ 目标采样率（0 = 保持模型采样率）
-const char* const kDeviceItems[] = {"CPU", "CUDA", "自动", "DirectML"};
-// 推理输入支持的文件（非 WAV 由 lib/rvc 的 Media Foundation 解码；扩展名仅用于文件对话框过滤，
-// 真正的容器/编解码支持由 MF 决定，错误会以可读文本回到日志）。
-const char* const kInputFilters = "音频 (*.wav;*.wave;*.flac;*.mp3;*.m4a;*.aac;*.wma;*.mp4)";
-const char* const kInputPatterns = "*.wav;*.wave;*.flac;*.mp3;*.m4a;*.aac;*.wma;*.mp4";
-bool is_supported_input_ext(const std::string& path) {
-	std::string ext = path_extension(path);
-	for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-	return ext == ".wav" || ext == ".wave" || ext == ".flac" || ext == ".mp3" || ext == ".m4a" ||
-		   ext == ".aac" || ext == ".wma" || ext == ".mp4";
-}
-// f0 提取方法（与官方 WebUI 的 rmvpe/pm/fcpe 对应；fcpe 用 torchfcpe 导出图 assets/fcpe/fcpe.pt）
-const char* const kF0Items[3] = {"rmvpe（默认，稳定）", "pm（Praat AC）", "fcpe（torchfcpe）"};
-// 输出格式（0=WAV16 默认，与旧行为一致；非 WAV 走 Media Foundation 编码）
-const char* const kFormatItems[6] = {"WAV 16-bit（默认）", "WAV 24-bit", "WAV 32-bit float",
-									 "FLAC（无损）", "MP3（有损）", "M4A / AAC（有损）"};
-// 半精度三态（对齐官方 get_device_dtype_sm 规则；持久化 rvc_use_fp16 字符串）
-const char* const kHalfItems[3] = {"auto（官方规则自动）", "on（强制 fp16）", "off（强制 fp32）"};
-// 模型工具下拉（索引 ↔ 值；0 索引是「自动」）
-const char* const kToolSrItems[4] = {"自动（按权重推断）", "32000 Hz", "40000 Hz", "48000 Hz"};
-const int kToolSrValues[4] = {0, 32000, 40000, 48000};
-const char* const kToolF0Items[3] = {"自动（按 NSF 结构推断）", "f0 = 0", "f0 = 1"};
-const int kToolF0Values[3] = {-1, 0, 1};
-const char* const kToolVersionItems[3] = {"自动（按权重/元数据）", "v1", "v2"};
-
-std::string tool_sr_option(int index) {
-	const int value = (index >= 0 && index < 4) ? kToolSrValues[index] : 0;
-	return value == 0 ? std::string{} : std::to_string(value);
-}
-int tool_f0_value(int index) { return (index >= 0 && index < 3) ? kToolF0Values[index] : -1; }
-std::string tool_version_option(int index) {
-	if (index == 1) return "v1";
-	if (index == 2) return "v2";
-	return {};
-}
-
-struct ExtractLogOptions {
-	int sample_rate_index;
-	int f0_index;
-	int version_index;
-};
-
-std::optional<ExtractLogOptions> extract_options_from_log(const std::string& checkpoint) {
-	const auto log = to_path(checkpoint).parent_path() / "train.log";
-	std::ifstream stream(log, std::ios::binary);
-	if (!stream) return std::nullopt;
-	static const std::regex sample_rate(R"log(["']sample_rate["']\s*:\s*["']?(32k|40k|48k|32000|40000|48000)["']?\s*[,}])log");
-	static const std::regex pitch(R"log(["']if_f0["']\s*:\s*["']?(0|1|True|False|true|false)["']?\s*[,}])log");
-	static const std::regex version(R"log(["']version["']\s*:\s*["'](v1|v2)["']\s*[,}])log");
-	for (int line_number = 0; line_number < 16; ++line_number) {
-		std::string line;
-		if (!std::getline(stream, line)) break;
-		std::smatch sr_match;
-		std::smatch f0_match;
-		std::smatch version_match;
-		if (!std::regex_search(line, sr_match, sample_rate) || !std::regex_search(line, f0_match, pitch)) continue;
-		const auto sr = sr_match[1].str();
-		const auto uses_f0 = f0_match[1].str();
-		const bool v2 = std::regex_search(line, version_match, version) && version_match[1] == "v2";
-		return ExtractLogOptions{sr.starts_with("32") ? 1 : sr.starts_with("40") ? 2 : 3,
-			uses_f0 == "0" || uses_f0 == "False" || uses_f0 == "false" ? 1 : 2, v2 ? 2 : 1};
-	}
-	return std::nullopt;
-}
-
-std::string default_tool_output(const std::string& output_dir, const std::string& model_path,
-	const std::string& suffix) {
-	std::string stem = path_stem(model_path);
-	if (stem.empty()) stem = "model";
-	const std::string dir = output_dir.empty() ? std::string{"."} : output_dir;
-	return path_join(dir, stem + suffix + ".pth");
-}
 
 Color32 level_color(int level) {
 	const Palette& p = pal();
@@ -114,9 +53,6 @@ Color32 level_color(int level) {
 	default: return rgba(p.text_muted);
 	}
 }
-
-
-
 
 WidgetStyle soft_button_style(float fs, Vec4 fill, Color32 text) {
 	const Palette& p = pal();
@@ -132,27 +68,13 @@ WidgetStyle soft_button_style(float fs, Vec4 fill, Color32 text) {
 	return style;
 }
 
-WidgetStyle path_button_style(float fs) {
-	const Palette& p = pal();
-	WidgetStyle style;
-	style.rounding = fs * 0.45f;
-	style.borderSize = 1.0f;
-	style.padding = Vec2{fs * 1.30f, fs * 0.50f};
-	style.background = p.hover;
-	style.hovered = Vec4{p.hover.x, p.hover.y, p.hover.z, p.hover.w * 1.9f};
-	style.active = Vec4{p.hover.x, p.hover.y, p.hover.z, p.hover.w * 2.6f};
-	style.border = p.border;
-	style.text = p.text_muted;
-	return style;
-}
-
 template<class W>
 void set_text_color(W& w, const Vec4& color) {
 	styleOf(w).text = color;
 }
 
 // ChildRegion 渲染回调：RVC 运行日志（与音色工厂页同款：只画放得下的最后若干行）
-void draw_rvc_log(App& app) {
+void draw_rvc_log(DesktopApp& app) {
 	const Palette& p = pal();
 	const float fs = metrics::fontSize();
 	Canvas dl = Canvas::window();
@@ -189,7 +111,7 @@ void draw_rvc_log(App& app) {
 
 } // namespace
 
-RvcPage::RvcPage(App& a) : app(&a) {
+RvcPage::RvcPage(DesktopApp& a) : app(&a) {
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
@@ -208,11 +130,7 @@ RvcPage::RvcPage(App& a) : app(&a) {
 		style_card(card, fs);
 		// —— 左卡切换由侧栏导航驱动（转换 / 模型工具 / 音源分离 / 常见问题）——
 		auto& tabs = card.child.at<Id("rvcParamsCol")>();
-		auto faq = read_text_file(path_join(a.cfg.rvc_root, "docs/cn/faq.md"));
-		if (faq.empty()) faq = bundled_rvc_faq;
-		faq = std::regex_replace(faq, std::regex(R"(<br\s*/?>)"), "");
-		faq = std::regex_replace(faq, std::regex(R"((^|\n)##\s+)"), "$1");
-		tabs.at<Id("rvcTabFaq"), Id("rvcFaqWrap"), Id("rvcFaqScroll"), Id("rvcFaqText")>().text = std::move(faq);
+        setup_faq(tabs.at<Id("rvcTabFaq"), Id("rvcFaqWrap"), Id("rvcFaqScroll"), Id("rvcFaqText")>());
 		// 冒烟/截图钩子：VOC_RVC_START_TAB=1..3 启动时切到对应侧栏页面
 		if (const char* start_tab = std::getenv("VOC_RVC_START_TAB"); start_tab != nullptr) {
 			const std::string value(start_tab);
@@ -221,691 +139,9 @@ RvcPage::RvcPage(App& a) : app(&a) {
 			if (value == "faq" || value == "3") a.rvc_tab_index = 3;
 		}
 		setup_separation(tabs.at<Id("rvcTabSep"), Id("rvcSepWrap"), Id("rvcSepScroll"), Id("rvcSepCol")>());
-		auto& col = tabs.at<Id("rvcTabConvert"), Id("rvcConvertTabWrap"), Id("rvcConvertScroll"),
-			Id("rvcConvertCol")>();
-		col.spacing = fs * 0.42f;
-		auto flat = [](auto& box) {
-			box.marginX = 0.0f;
-			box.marginY = 0.0f;
-			box.spacing = 0.0f;
-		};
-		(void)flat;
-
-		auto& head = col.at<Id("rvcParamsTitle")>();
-		head.title = "RVC 变声";
-		head.subtitle = "用 RVC 模型把任意音频转成目标音色（进程内推理，无需 Python）";
-		sizeOf(col.at<Id("rvcHeadGap")>()).fixedHEm = 0.35f;
-		auto& model_menu = col.at<Id("rvcModelMenu")>();
-		// 显式给下拉行高度：Combo 的 Preferred/Minimum 策略在 125%/150% 缩放下
-		// 可能把内容压进下一行（模型路径标签被遮住）。
-		sizeOf(model_menu).fixedHEm = 2.65f;
-		sizeOf(model_menu.at<Id("rvcModelPreset")>()).fixedHEm = 2.65f;
-		setStretch(model_menu.at<Id("rvcModelPreset")>(), 1.0f);
-		model_menu.at<Id("rvcModelPreset")>().current = &catalog_index_;
-		model_menu.at<Id("rvcModelRefresh")>().label = "刷新音色";
-		model_menu.at<Id("rvcModelRefresh")>().onClick = [this] { refresh_inference_models(); };
-		model_menu.at<Id("rvcModelUnload")>().label = "卸载音色";
-		model_menu.at<Id("rvcModelUnload")>().onClick = [this, &a] {
-			if (!a.rvc_runner.unload_model()) return;
-			a.cfg.rvc_model.clear();
-			a.cfg.rvc_index.clear();
-			a.dirty_settings = true;
-			refresh_inference_models();
-		};
-		refresh_inference_models();
-
-		auto& mode = col.at<Id("rvcConvertMode")>();
-		auto& single = mode.at<Id("rvcSingleMode")>();
-		single.label = "单次推理";
-		single.onClick = [this] { switch_conversion_mode(false); };
-		auto& batch = mode.at<Id("rvcBatchMode")>();
-		batch.label = "批量推理";
-		batch.onClick = [this] { switch_conversion_mode(true); };
-
-		auto& input = col.at<Id("rvcInput")>();
-		input.valueFn = [&a] {
-			if (!a.rvc_inputs.empty()) return "已选择 " + std::to_string(a.rvc_inputs.size()) + " 个音频";
-			return a.rvc_input.empty() ? std::string("（未选择）") : a.rvc_input;
-		};
-		input.showOpen = false;
-		input.onBrowse = [this, &a] {
-			if (!batch_mode_) {
-				dialogs().pick_file([&a](const std::string& path) {
-					if (!is_supported_input_ext(path)) return;
-					a.rvc_input = path;
-					a.rvc_inputs.clear();
-				}, "选择输入音频", {{kInputFilters, kInputPatterns}});
-				return;
-			}
-			dialogs().pick_files([&a](std::vector<std::string> paths) {
-				if (paths.empty()) return;
-				if (!std::ranges::all_of(paths, is_supported_input_ext)) {
-					a.toast("RVC 输入支持 wav/flac/mp3/m4a/aac/wma 等（其它格式可先用工具转换）");
-					return;
-				}
-				a.rvc_input.clear();
-				a.rvc_inputs = std::move(paths);
-			}, "选择一个或多个输入音频", {{kInputFilters, kInputPatterns}});
-		};
-
-		// —— 目录批量：递归 / 覆盖已存在 / 选择输入目录（task-32）——
-		auto& recursive = col.at<Id("rvcRecursive")>();
-		recursive.name = "递归子目录（输入为目录时）";
-		recursive.checked = &a.rvc_batch_recursive;
-		auto& overwrite = col.at<Id("rvcOverwrite")>();
-		overwrite.name = "覆盖已生成文件（批量）";
-		overwrite.checked = &a.rvc_batch_overwrite;
-		auto& pick_dir = col.at<Id("rvcPickDir")>();
-		pick_dir.label = "选择输入目录（批量转换）";
-		pick_dir.onClick = [&a] {
-			dialogs().pick_folder([&a](const std::string& path) {
-				if (path.empty()) return;
-				a.rvc_input = path;
-				a.rvc_inputs.clear();
-				a.toast("输入目录已选择（批量转换）");
-			}, "选择输入目录");
-		};
-		auto& batch_output = col.at<Id("rvcBatchOutput")>();
-		batch_output.spacing = fs * 0.35f;
-		auto& batch_path = batch_output.at<Id("rvcBatchOutputPath")>();
-		batch_path.placeholder = "批量输出目录（留空使用通用目录）";
-		setStretch(batch_path, 1.0f);
-		batch_path.onChange = [&a](const std::string& path) {
-			a.cfg.rvc_batch_output_dir = path;
-			a.dirty_settings = true;
-		};
-		auto& batch_browse = batch_output.at<Id("rvcBatchOutputBrowse")>();
-		batch_browse.label = "选择输出目录";
-		batch_browse.onClick = [&a] {
-			dialogs().pick_folder([&a](const std::string& path) {
-				if (path.empty()) return;
-				a.cfg.rvc_batch_output_dir = path;
-				a.dirty_settings = true;
-			}, "选择批量输出目录");
-		};
-
-		auto& root_row = col.at<Id("rvcRoot")>();
-		root_row.label = "RVC 包根目录（含 assets/hubert_base、assets/rmvpe）";
-		root_row.valueFn = [&a] { return a.cfg.rvc_root.empty() ? std::string("（未设置）") : a.cfg.rvc_root; };
-		root_row.showOpen = false;
-		root_row.onBrowse = [&a] {
-			dialogs().pick_folder([&a](const std::string& path) {
-				if (path.empty()) return;
-				a.cfg.rvc_root = path;
-				a.dirty_settings = true;
-				a.toast("RVC 根目录已更新");
-			}, "选择 RVC 包根目录");
-		};
-
-		auto& model = col.at<Id("rvcModel")>();
-		model.label = "RVC 模型（.pth）";
-		model.valueFn = [&a] { return a.cfg.rvc_model.empty() ? std::string("（未设置）") : a.cfg.rvc_model; };
-		model.showOpen = false;
-		model.onBrowse = [&a] {
-			dialogs().pick_file([&a](const std::string& path) {
-				if (path.empty()) return;
-				if (path_extension(path) != ".pth") {
-					a.toast("请选择 .pth 模型");
-					return;
-				}
-				a.cfg.rvc_model = path;
-				a.dirty_settings = true;
-				a.toast("RVC 模型已选择");
-			}, "选择 RVC 模型", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
-		};
-
-		auto& index = col.at<Id("rvcIndex")>();
-		index.label = "索引 .index（可选；留空 = 按模型名 + 说话人自动匹配 added 索引）";
-		index.valueFn = [&a] { return a.cfg.rvc_index.empty() ? std::string("（不使用）") : a.cfg.rvc_index; };
-		index.showOpen = false;
-		index.onBrowse = [&a] {
-			dialogs().pick_file([&a](const std::string& path) {
-				if (path.empty()) return;
-				a.cfg.rvc_index = path;
-				a.dirty_settings = true;
-				a.toast("RVC 索引已选择");
-			}, "选择 RVC 索引", {{"faiss 索引", "*.index"}, {"所有文件", "*.*"}});
-		};
-
-		// —— 参数分组：每行 = 标签 + 数值，下一行全宽滑条 ——
-		auto& pitchHead = col.at<Id("rvcPitchHead")>();
-		pitchHead.at<Id("rvcPitchLabel")>().text = "音高（半音）";
-		pitchHead.at<Id("rvcPitchLabel")>().textColor = mk::Col::TextDisabled;
-		auto& pitch = col.at<Id("rvcPitch")>();
-		pitch.name = "";
-		pitch.value = &a.cfg.rvc_pitch;
-		pitch.format = "%d";
-		pitch.onChange = [&a](const std::int32_t&) { a.dirty_settings = true; };
-
-		// —— f0 提取方法（官方 pm / rmvpe；默认 rmvpe）——
-		f0_index = std::clamp(a.cfg.rvc_f0_method, 0, 2);
-		applied_f0_index_ = f0_index;
-		auto& f0Head = col.at<Id("rvcF0Head")>();
-		f0Head.at<Id("rvcF0Label")>().text = "f0 提取方法";
-		f0Head.at<Id("rvcF0Label")>().textColor = mk::Col::TextDisabled;
-		auto& f0 = col.at<Id("rvcF0")>();
-		f0.name = "";
-		f0.current = &f0_index;
-		f0.items = kF0Items;
-		f0.count = 3;
-
-		auto& indexHead = col.at<Id("rvcIndexHead")>();
-		indexHead.at<Id("rvcIndexLabel")>().text = "索引混合率";
-		indexHead.at<Id("rvcIndexLabel")>().textColor = mk::Col::TextDisabled;
-		indexHead.at<Id("rvcIndexValue")>().textFn = [&a] {
-			char buf[16];
-			std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(a.cfg.rvc_index_rate));
-			return std::string(buf);
-		};
-		auto& indexRate = col.at<Id("rvcIndexRate")>();
-		indexRate.name = "";
-		indexRate.hideValue = true;
-		indexRate.value = &a.cfg.rvc_index_rate;
-		indexRate.mn = 0.0f;
-		indexRate.mx = 1.0f;
-		indexRate.format = "%.2f";
-		indexRate.onChange = [&a](const float&) { a.dirty_settings = true; };
-
-		auto& protectHead = col.at<Id("rvcProtectHead")>();
-		protectHead.at<Id("rvcProtectLabel")>().text = "清辅音保护";
-		protectHead.at<Id("rvcProtectLabel")>().textColor = mk::Col::TextDisabled;
-		protectHead.at<Id("rvcProtectValue")>().textFn = [&a] {
-			char buf[16];
-			std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(a.cfg.rvc_protect));
-			return std::string(buf);
-		};
-		auto& protect = col.at<Id("rvcProtect")>();
-		protect.name = "";
-		protect.hideValue = true;
-		protect.value = &a.cfg.rvc_protect;
-		protect.mn = 0.0f;
-		protect.mx = 0.5f;
-		protect.format = "%.2f";
-		protect.onChange = [&a](const float&) { a.dirty_settings = true; };
-
-		auto& rmsHead = col.at<Id("rvcRmsHead")>();
-		rmsHead.at<Id("rvcRmsLabel")>().text = "RMS 混合";
-		rmsHead.at<Id("rvcRmsLabel")>().textColor = mk::Col::TextDisabled;
-		rmsHead.at<Id("rvcRmsValue")>().textFn = [&a] {
-			char buf[16];
-			std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(a.cfg.rvc_rms_mix));
-			return std::string(buf);
-		};
-		auto& rms = col.at<Id("rvcRmsMix")>();
-		rms.name = "";
-		rms.hideValue = true;
-		rms.value = &a.cfg.rvc_rms_mix;
-		rms.mn = 0.0f;
-		rms.mx = 1.0f;
-		rms.format = "%.2f";
-		rms.onChange = [&a](const float&) { a.dirty_settings = true; };
-
-		auto& sidHead = col.at<Id("rvcSidHead")>();
-		sidHead.at<Id("rvcSidLabel")>().text = "说话人 ID";
-		sidHead.at<Id("rvcSidLabel")>().textColor = mk::Col::TextDisabled;
-		sidHead.at<Id("rvcSidValue")>().textFn = [&a] { return std::to_string(a.cfg.rvc_sid); };
-		auto& sid = col.at<Id("rvcSid")>();
-		sid.name = "";
-		sid.hideValue = true;
-		sid.value = &a.cfg.rvc_sid;
-		sid.mn = 0;
-		sid.mx = 64;
-		sid.format = "%d";
-		sid.onChange = [&a](const std::int32_t&) { a.dirty_settings = true; };
-
-		// 有 speaker_info 时按名称选择，否则用模型的实际说话人数限定 ID。
-		auto& speakerHead = col.at<Id("rvcSpeakerHead")>();
-		speakerHead.at<Id("rvcSpeakerLabel")>().text = "说话人";
-		speakerHead.at<Id("rvcSpeakerLabel")>().textColor = mk::Col::TextDisabled;
-		speakerHead.at<Id("rvcSpeakerValue")>().textColor = mk::Col::TextDisabled;
-		auto& speaker = col.at<Id("rvcSpeaker")>();
-		speaker.name = "";
-		speaker.current = &speaker_index;
-		setVisible(speakerHead, false);
-		setVisible(speaker, false);
-
-		// 半精度三态（官方 get_device_dtype_sm 规则；持久化 rvc_use_fp16 字符串 auto/on/off）
-		half_mode_index_ = a.cfg.rvc_use_fp16 == "on" ? 1 : (a.cfg.rvc_use_fp16 == "off" ? 2 : 0);
-		applied_half_mode_index_ = half_mode_index_;
-		auto& halfHead = col.at<Id("rvcHalfHead")>();
-		halfHead.at<Id("rvcHalfLabel")>().text = "半精度 fp16（CUDA）";
-		halfHead.at<Id("rvcHalfLabel")>().textColor = mk::Col::TextDisabled;
-		auto& half = col.at<Id("rvcHalfMode")>();
-		half.name = "";
-		half.current = &half_mode_index_;
-		half.items = kHalfItems;
-		half.count = 3;
-
-		// 输出格式（默认 WAV 16-bit；FLAC 无损，MP3/M4A 有损 + 码率可调）
-		format_index = std::clamp(a.cfg.rvc_output_format, 0, 5);
-		applied_format_index_ = format_index;
-		auto& formatHead = col.at<Id("rvcFormatHead")>();
-		formatHead.at<Id("rvcFormatLabel")>().text = "输出格式";
-		formatHead.at<Id("rvcFormatLabel")>().textColor = mk::Col::TextDisabled;
-		auto& format = col.at<Id("rvcFormat")>();
-		format.name = "";
-		format.current = &format_index;
-		format.items = kFormatItems;
-		format.count = 6;
-
-		auto& bitrateHead = col.at<Id("rvcBitrateHead")>();
-		bitrateHead.at<Id("rvcBitrateLabel")>().text = "MP3/M4A 码率";
-		bitrateHead.at<Id("rvcBitrateLabel")>().textColor = mk::Col::TextDisabled;
-		bitrateHead.at<Id("rvcBitrateValue")>().textFn = [&a] {
-			return std::to_string(a.cfg.rvc_bitrate) + " kbps";
-		};
-		auto& bitrate = col.at<Id("rvcBitrate")>();
-		bitrate.name = "";
-		bitrate.hideValue = true;
-		bitrate.value = &a.cfg.rvc_bitrate;
-		bitrate.mn = 32;
-		bitrate.mx = 512;
-		bitrate.format = "%d";
-		bitrate.onChange = [&a](const std::int32_t&) { a.dirty_settings = true; };
-
-		// —— 推理进阶（默认折叠；对应 CLI --seed / --device cuda:N / --x-pad 等 / --probe-formats）——
-		auto& advanced = col.at<Id("rvcAdvanced")>();
-		advanced.title = "进阶（复现种子 / CUDA 卡号 / 切段覆盖 / 编码器探测）";
-		advanced.defaultOpen = false;
-		auto& adv = advanced.at<Id("rvcAdvancedCol")>();
-		adv.spacing = fs * 0.35f;
-		auto setup_adv_slider = [&a](auto& label, const char* text, auto& slider, auto* value, auto mn, auto mx,
-			const char* fmt) {
-			label.text = text;
-			label.textColor = mk::Col::TextDisabled;
-			sizeOf(label).fixedWEm = 6.8f;
-			slider.name = "";
-			slider.value = value;
-			slider.mn = mn;
-			slider.mx = mx;
-			slider.format = fmt;
-			slider.hideValue = false;
-			setStretch(slider, 1.0f);
-			slider.onChange = [&a](const auto&) { a.dirty_settings = true; };
-		};
-		{
-			auto& row = adv.at<Id("rvcSeedRow")>();
-			row.spacing = fs * 0.40f;
-			setup_adv_slider(row.at<Id("rvcSeedLabel")>(), "种子(-1=不固定)", row.at<Id("rvcSeed")>(),
-				&a.cfg.rvc_seed, -1, 999999, "%d");
-		}
-		{
-			auto& row = adv.at<Id("rvcCudaIndexRow")>();
-			row.spacing = fs * 0.40f;
-			setup_adv_slider(row.at<Id("rvcCudaIndexLabel")>(), "CUDA 卡号", row.at<Id("rvcCudaIndex")>(),
-				&a.cfg.rvc_device_index, 0, 15, "%d");
-		}
-		{
-			auto& row = adv.at<Id("rvcXSegRow1")>();
-			row.spacing = fs * 0.40f;
-			setup_adv_slider(row.at<Id("rvcXPadLabel")>(), "x_pad", row.at<Id("rvcXPad")>(), &a.cfg.rvc_x_pad,
-				-1, 200, "%d");
-			setup_adv_slider(row.at<Id("rvcXQueryLabel")>(), "x_query", row.at<Id("rvcXQuery")>(),
-				&a.cfg.rvc_x_query, -1, 200, "%d");
-		}
-		{
-			auto& row = adv.at<Id("rvcXSegRow2")>();
-			row.spacing = fs * 0.40f;
-			setup_adv_slider(row.at<Id("rvcXCenterLabel")>(), "x_center", row.at<Id("rvcXCenter")>(),
-				&a.cfg.rvc_x_center, -1, 200, "%d");
-			setup_adv_slider(row.at<Id("rvcXMaxLabel")>(), "x_max", row.at<Id("rvcXMax")>(), &a.cfg.rvc_x_max,
-				-1, 200, "%d");
-		}
-		{
-			auto& row = adv.at<Id("rvcProbeRow")>();
-			row.spacing = fs * 0.50f;
-			setStretch(row.at<Id("rvcProbeGrow")>(), 1.0f);
-			auto& probe = row.at<Id("rvcProbeFormats")>();
-			probe.label = "探测输出格式编码器（--probe-formats）";
-			probe.onClick = [&a] { a.probe_rvc_output_formats(); };
-		}
-
-		auto& resampleHead = col.at<Id("rvcResampleHead")>();
-		resampleHead.at<Id("rvcResampleLabel")>().text = "输出采样率（0 为原采样率，16000 Hz 起生效）";
-		resampleHead.at<Id("rvcResampleLabel")>().textColor = mk::Col::TextDisabled;
-		auto& resample = col.at<Id("rvcResample")>();
-		resample.name = "";
-		resample.value = &a.cfg.rvc_resample_sr;
-		resample.mn = 0;
-		resample.mx = 48000;
-		resample.format = "%d Hz";
-		resample.onChange = [&a](const std::int32_t&) { a.dirty_settings = true; };
-
-		auto& deviceHead = col.at<Id("rvcDeviceHead")>();
-		deviceHead.at<Id("rvcDeviceLabel")>().text = "推理设备";
-		deviceHead.at<Id("rvcDeviceLabel")>().textColor = mk::Col::TextDisabled;
-		auto& device = col.at<Id("rvcDevice")>();
-		device.name = "";
-		device.current = &device_index;
-		device.items = kDeviceItems;
-		device.count = static_cast<int>(std::size(kDeviceItems));
-
-		auto& hint = col.at<Id("rvcHint")>();
-		hint.text = "输入选文件 = 单文件转换；选目录 = 批量转换（模型只加载一次，失败不中断，结束汇总成功/跳过/失败）。"
-			"需要 RVC 整合包的 assets（HuBERT + RMVPE）与 .pth 模型；CUDA 约 0.4× 实时。";
-		hint.textColor = mk::Col::TextDisabled;
-
-		setStretch(col.at<Id("rvcParamsFill")>(), 1.0f);
-
-		auto& actions = col.at<Id("rvcActions")>();
-		actions.spacing = fs * 0.60f;
-		actions.at<Id("rvcRun")>().label = "开始转换";
-		actions.at<Id("rvcRun")>().onClick = [&a] { a.start_rvc(); };
-		actions.at<Id("rvcCancel")>().label = "取消";
-		actions.at<Id("rvcCancel")>().onClick = [&a] { a.cancel_rvc(); };
-		actions.at<Id("rvcOpenOut")>().label = "输出目录";
-		actions.at<Id("rvcOpenOut")>().onClick = [&a] {
-			const bool batch = !a.rvc_inputs.empty() || is_directory(a.rvc_input);
-			open_path(a, batch && !a.cfg.rvc_batch_output_dir.empty() ? a.cfg.rvc_batch_output_dir : a.cfg.output_dir);
-		};
-
-		// ============================ 左：模型工具页签（merge / extract-small） ============================
-		{
-			auto& tools = tabs.at<Id("rvcTabTools"), Id("rvcToolTabWrap"), Id("rvcToolScroll"),
-				Id("rvcToolCol")>();
-			tools.spacing = fs * 0.75f;
-			auto& merge_group = tools.at<Id("rvcMergeGroup")>();
-			auto& extract_group = tools.at<Id("rvcExtractGroup")>();
-			auto& info_group = tools.at<Id("rvcInfoGroup")>();
-			const auto min_row = [](auto& control) { sizeOf(control).minHEm = 2.0f; };
-			min_row(merge_group.child.at<Id("rvcToolAlpha")>());
-			min_row(merge_group.child.at<Id("rvcToolMergeSr")>());
-			min_row(merge_group.child.at<Id("rvcToolMergeF0")>());
-			min_row(merge_group.child.at<Id("rvcToolMergeVersion")>());
-			min_row(merge_group.child.at<Id("rvcToolMergeInfo")>());
-			min_row(merge_group.child.at<Id("rvcToolMergeOut")>());
-			min_row(merge_group.child.at<Id("rvcToolForce")>());
-			min_row(extract_group.child.at<Id("rvcToolSr")>());
-			min_row(extract_group.child.at<Id("rvcToolF0")>());
-			min_row(extract_group.child.at<Id("rvcToolVersion")>());
-			min_row(extract_group.child.at<Id("rvcToolExtractInfo")>());
-			min_row(extract_group.child.at<Id("rvcToolExtractOut")>());
-			min_row(extract_group.child.at<Id("rvcToolExtractNoHalf")>());
-			min_row(info_group.child.at<Id("rvcToolInfo")>());
-			min_row(info_group.child.at<Id("rvcToolInfoOut")>());
-			merge_group.title = "融合模型";
-			extract_group.title = "提取小模型";
-			info_group.title = "模型信息";
-			merge_group.defaultOpen = true;
-			extract_group.defaultOpen = true;
-			info_group.defaultOpen = false;
-			auto& title = tools.at<Id("rvcToolTitle")>();
-			title.title = "RVC 模型工具";
-			setStretch(tools.at<Id("rvcToolFill")>(), 1.0f);
-			const auto select_extract_source = [this, &a](const std::string& path) {
-				tool_extract_model_ = path;
-				if (tool_extract_out_.empty())
-					tool_extract_out_ = default_tool_output(a.cfg.output_dir, path, "_small");
-				const auto hints = extract_options_from_log(path);
-				if (hints) {
-					tool_sr_index_ = hints->sample_rate_index;
-					tool_f0_index_ = hints->f0_index;
-					tool_version_index_ = hints->version_index;
-					a.toast("已从 train.log 填入提取参数");
-				}
-				return hints.has_value();
-			};
-
-			auto& tool_a = merge_group.child.at<Id("rvcToolA")>();
-			tool_a.label = "模型 A（融合 / 提取 / 模型信息，.pth）";
-			tool_a.valueFn = [this] {
-				return tool_model_a_.empty() ? std::string("（未选择）") : tool_model_a_;
-			};
-			tool_a.showOpen = false;
-			tool_a.onBrowse = [this, &a, select_extract_source] {
-				dialogs().pick_file(
-					[this, &a, select_extract_source](const std::string& path) {
-						if (path.empty()) return;
-						if (path_extension(path) != ".pth") {
-							a.toast("请选择 .pth 模型");
-							return;
-						}
-						tool_model_a_ = path;
-						const bool filled = tool_extract_model_.empty() && select_extract_source(path);
-						if (tool_merge_out_.empty())
-							tool_merge_out_ = default_tool_output(a.cfg.output_dir, path, "_merged");
-						if (tool_extract_out_.empty())
-							tool_extract_out_ = default_tool_output(a.cfg.output_dir, path, "_small");
-						if (tool_info_out_.empty())
-							tool_info_out_ = default_tool_output(a.cfg.output_dir, path, "_info");
-						if (!filled) a.toast("模型 A 已选择");
-					},
-					"选择模型 A（.pth）", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
-			};
-
-			auto& tool_b = merge_group.child.at<Id("rvcToolB")>();
-			tool_b.label = "模型 B（融合输入，可选，.pth）";
-			tool_b.valueFn = [this] {
-				return tool_model_b_.empty() ? std::string("（未选择）") : tool_model_b_;
-			};
-			tool_b.showOpen = false;
-			tool_b.onBrowse = [this, &a] {
-				dialogs().pick_file(
-					[this, &a](const std::string& path) {
-						if (path.empty()) return;
-						if (path_extension(path) != ".pth") {
-							a.toast("请选择 .pth 模型");
-							return;
-						}
-						tool_model_b_ = path;
-						if (tool_merge_out_.empty())
-							tool_merge_out_ = default_tool_output(a.cfg.output_dir, path, "_merged");
-						a.toast("模型 B 已选择");
-					},
-					"选择模型 B（.pth）", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
-			};
-
-			auto& alpha_head = merge_group.child.at<Id("rvcToolAlphaHead")>();
-			alpha_head.at<Id("rvcToolAlphaLabel")>().text = "融合比例 alpha（A 的权重）";
-			alpha_head.at<Id("rvcToolAlphaLabel")>().textColor = mk::Col::TextDisabled;
-			alpha_head.at<Id("rvcToolAlphaValue")>().textFn = [this] {
-				char buf[16];
-				std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(tool_alpha_));
-				return std::string(buf);
-			};
-			auto& alpha = merge_group.child.at<Id("rvcToolAlpha")>();
-			alpha.name = "";
-			alpha.hideValue = true;
-			alpha.value = &tool_alpha_;
-			alpha.mn = 0.0f;
-			alpha.mx = 1.0f;
-			alpha.format = "%.2f";
-
-			// merge 完整参数（官方 process_ckpt.merge / webui.py:2677-2720）：sr / f0 / version / info
-			{
-				auto& label = merge_group.child.at<Id("rvcToolMergeSrHead")>().at<Id("rvcToolMergeSrLabel")>();
-				label.text = "融合目标采样率";
-				label.textColor = mk::Col::TextDisabled;
-				auto& combo = merge_group.child.at<Id("rvcToolMergeSr")>();
-				combo.name = "";
-				combo.current = &tool_merge_sr_index_;
-				combo.items = kToolSrItems;
-				combo.count = 4;
-			}
-			{
-				auto& label = merge_group.child.at<Id("rvcToolMergeF0Head")>().at<Id("rvcToolMergeF0Label")>();
-				label.text = "融合 f0 结构";
-				label.textColor = mk::Col::TextDisabled;
-				auto& combo = merge_group.child.at<Id("rvcToolMergeF0")>();
-				combo.name = "";
-				combo.current = &tool_merge_f0_index_;
-				combo.items = kToolF0Items;
-				combo.count = 3;
-			}
-			{
-				auto& label = merge_group.child.at<Id("rvcToolMergeVersionHead")>().at<Id("rvcToolMergeVersionLabel")>();
-				label.text = "融合版本";
-				label.textColor = mk::Col::TextDisabled;
-				auto& combo = merge_group.child.at<Id("rvcToolMergeVersion")>();
-				combo.name = "";
-				combo.current = &tool_merge_version_index_;
-				combo.items = kToolVersionItems;
-				combo.count = 3;
-			}
-			{
-				auto& label = merge_group.child.at<Id("rvcToolMergeInfoLabel")>();
-				label.text = "融合模型说明 info（写入产物；可空 = 沿用默认文案）";
-				label.textColor = mk::Col::TextDisabled;
-				auto& info_edit = merge_group.child.at<Id("rvcToolMergeInfo")>();
-				info_edit.name = "";
-				info_edit.placeholder = "例如：alpha 0.5 融合模型";
-				info_edit.onChange = [this](const std::string& text) { tool_merge_info_ = text; };
-			}
-
-			auto& merge_out_label = merge_group.child.at<Id("rvcToolMergeOutLabel")>();
-			merge_out_label.text = "融合输出（.pth，可直接编辑路径）";
-			merge_out_label.textColor = mk::Col::TextDisabled;
-			auto& merge_out = merge_group.child.at<Id("rvcToolMergeOut")>();
-			merge_out.name = "";
-			merge_out.placeholder = "融合输出 .pth 路径";
-			merge_out.onChange = [this](const std::string& text) { tool_merge_out_ = text; };
-
-			auto& force = merge_group.child.at<Id("rvcToolForce")>();
-			force.name = "覆盖已存在文件（默认拒绝，与 CLI 一致）";
-			force.checked = &tool_force_;
-
-
-			auto& extract_model = extract_group.child.at<Id("rvcToolExtractModel")>();
-			extract_model.label = "提取源模型（.pth；默认同模型 A）";
-			extract_model.valueFn = [this] {
-				const std::string& value =
-					tool_extract_model_.empty() ? tool_model_a_ : tool_extract_model_;
-				return value.empty() ? std::string("（未选择）") : value;
-			};
-			extract_model.showOpen = false;
-			extract_model.onBrowse = [&a, select_extract_source] {
-				dialogs().pick_file(
-					[&a, select_extract_source](const std::string& path) {
-						if (path.empty()) return;
-						if (path_extension(path) != ".pth") {
-							a.toast("请选择 .pth 模型");
-							return;
-						}
-						if (!select_extract_source(path)) a.toast("提取源模型已选择");
-					},
-					"选择提取源模型（.pth）", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
-			};
-
-			auto& sr_head = extract_group.child.at<Id("rvcToolSrHead")>();
-			sr_head.at<Id("rvcToolSrLabel")>().text = "目标采样率";
-			sr_head.at<Id("rvcToolSrLabel")>().textColor = mk::Col::TextDisabled;
-			auto& sr = extract_group.child.at<Id("rvcToolSr")>();
-			sr.name = "";
-			sr.current = &tool_sr_index_;
-			sr.items = kToolSrItems;
-			sr.count = 4;
-
-			auto& f0_head = extract_group.child.at<Id("rvcToolF0Head")>();
-			f0_head.at<Id("rvcToolF0Label")>().text = "f0 结构";
-			f0_head.at<Id("rvcToolF0Label")>().textColor = mk::Col::TextDisabled;
-			auto& f0 = extract_group.child.at<Id("rvcToolF0")>();
-			f0.name = "";
-			f0.current = &tool_f0_index_;
-			f0.items = kToolF0Items;
-			f0.count = 3;
-
-			auto& version_head = extract_group.child.at<Id("rvcToolVersionHead")>();
-			version_head.at<Id("rvcToolVersionLabel")>().text = "版本";
-			version_head.at<Id("rvcToolVersionLabel")>().textColor = mk::Col::TextDisabled;
-			auto& version = extract_group.child.at<Id("rvcToolVersion")>();
-			version.name = "";
-			version.current = &tool_version_index_;
-			version.items = kToolVersionItems;
-			version.count = 3;
-
-			// extract-small 的 info / no-half（官方 process_ckpt.extract_small_model）
-			{
-				auto& label = extract_group.child.at<Id("rvcToolExtractInfoLabel")>();
-				label.text = "提取模型说明 info（空 = 官方默认文案）";
-				label.textColor = mk::Col::TextDisabled;
-				auto& info_edit = extract_group.child.at<Id("rvcToolExtractInfo")>();
-				info_edit.name = "";
-				info_edit.placeholder = "从训练检查点提取的模型";
-				info_edit.onChange = [this](const std::string& text) { tool_extract_info_ = text; };
-				auto& no_half = extract_group.child.at<Id("rvcToolExtractNoHalf")>();
-				no_half.name = "保留 fp32 权重（调试用，默认 half）";
-				no_half.checked = &tool_extract_no_half_;
-			}
-
-			auto& extract_out_label = extract_group.child.at<Id("rvcToolExtractOutLabel")>();
-			extract_out_label.text = "提取输出（.pth，可直接编辑路径）";
-			extract_out_label.textColor = mk::Col::TextDisabled;
-			auto& extract_out = extract_group.child.at<Id("rvcToolExtractOut")>();
-			extract_out.name = "";
-			extract_out.placeholder = "提取输出 .pth 路径";
-			extract_out.onChange = [this](const std::string& text) { tool_extract_out_ = text; };
-
-			auto& tool_hint = tools.at<Id("rvcToolHint")>();
-			tool_hint.text = "融合：weight = alpha × A + (1-alpha) × B（half 存储，config 取 A）。"
-				"提取：默认 half、info 用官方中文文案。两者都在后台线程执行，进度/日志见右侧；"
-				"输出已存在时默认拒绝（勾选「覆盖已存在文件」才覆盖）。";
-			tool_hint.textColor = mk::Col::TextDisabled;
-
-			auto& tool_actions = tools.at<Id("rvcToolActions")>();
-			tool_actions.spacing = fs * 0.50f;
-			tool_actions.at<Id("rvcToolMergeRun")>().label = "执行融合（merge）";
-			tool_actions.at<Id("rvcToolMergeRun")>().onClick = [this, &a] {
-				RvcModelToolOptions options;
-				options.kind = RvcModelToolKind::Merge;
-				options.model_a = tool_model_a_;
-				options.model_b = tool_model_b_;
-				options.output = tool_merge_out_;
-				options.alpha = static_cast<double>(tool_alpha_);
-				// 官方 process_ckpt.merge 的完整参数（sr / f0 / version / info；空 = 自动推断）
-				options.sr = tool_sr_option(tool_merge_sr_index_);
-				options.f0 = tool_f0_value(tool_merge_f0_index_);
-				options.version = tool_version_option(tool_merge_version_index_);
-				options.info = tool_merge_info_;
-				options.force = tool_force_;
-				a.start_rvc_model_tool(std::move(options));
-			};
-			tool_actions.at<Id("rvcToolExtractRun")>().label = "提取小模型（extract-small）";
-			tool_actions.at<Id("rvcToolExtractRun")>().onClick = [this, &a] {
-				RvcModelToolOptions options;
-				options.kind = RvcModelToolKind::ExtractSmall;
-				options.model_a =
-					tool_extract_model_.empty() ? tool_model_a_ : tool_extract_model_;
-				options.output = tool_extract_out_;
-				options.version = tool_version_option(tool_version_index_);
-				options.sr = tool_sr_option(tool_sr_index_);
-				options.f0 = tool_f0_value(tool_f0_index_);
-				options.info = tool_extract_info_;   // 空 = 官方默认「从训练检查点提取的模型」
-				options.half = !tool_extract_no_half_;   // 官方固定 half；no-half 仅调试
-				options.force = tool_force_;
-				a.start_rvc_model_tool(std::move(options));
-			};
-			tool_actions.at<Id("rvcToolCancel")>().label = "取消";
-			tool_actions.at<Id("rvcToolCancel")>().onClick = [&a] { a.cancel_rvc_model_tool(); };
-
-			auto& description = info_group.child.at<Id("rvcToolInfo")>();
-			description.placeholder = "新的模型说明";
-			description.onChange = [this](const std::string& text) { tool_info_ = text; };
-			auto& info_out = info_group.child.at<Id("rvcToolInfoOut")>();
-			info_out.placeholder = "输出 .pth 路径";
-			info_out.onChange = [this](const std::string& text) { tool_info_out_ = text; };
-			auto& info_actions = info_group.child.at<Id("rvcToolInfoActions")>();
-			info_actions.spacing = fs * 0.50f;
-			info_actions.at<Id("rvcToolShowInfo")>().label = "查看模型信息";
-			info_actions.at<Id("rvcToolShowInfo")>().onClick = [this, &a] {
-				RvcModelToolOptions options;
-				options.kind = RvcModelToolKind::ShowInfo;
-				options.model_a = tool_model_a_;
-				a.start_rvc_model_tool(std::move(options));
-			};
-			info_actions.at<Id("rvcToolChangeInfo")>().label = "保存模型说明";
-			info_actions.at<Id("rvcToolChangeInfo")>().onClick = [this, &a] {
-				RvcModelToolOptions options;
-				options.kind = RvcModelToolKind::ChangeInfo;
-				options.model_a = tool_model_a_;
-				options.output = tool_info_out_;
-				if (options.output.empty())
-					options.output = path_join(path_join(a.cfg.rvc_root, "assets/weights"), path_filename(tool_model_a_));
-				options.info = tool_info_;
-				options.force = tool_force_ || tool_info_out_.empty();
-				a.start_rvc_model_tool(std::move(options));
-			};
-		}
-	}
+		setup_conversion(tabs.at<Id("rvcTabConvert"), Id("rvcConvertTabWrap"), Id("rvcConvertScroll"), Id("rvcConvertCol")>(), fs);
+        setup_model_tools(tabs.at<Id("rvcTabTools"), Id("rvcToolTabWrap"), Id("rvcToolScroll"), Id("rvcToolCol")>(), fs);
+    }
 
 	// 结果操作条：试听 / 打开输出目录（固定在参数卡底部；状态在窗口底部状态栏）
 	{
@@ -930,222 +166,9 @@ RvcPage::RvcPage(App& a) : app(&a) {
 	}
 }
 
-void RvcPage::switch_conversion_mode(bool batch) {
-	if (batch == batch_mode_ || app->rvc.running || dialogs().busy()) return;
-	if (batch) {
-		single_input_ = std::move(app->rvc_input);
-		app->rvc_input = std::move(batch_directory_);
-		app->rvc_inputs = std::move(batch_files_);
-	} else {
-		batch_directory_ = std::move(app->rvc_input);
-		batch_files_ = std::move(app->rvc_inputs);
-		app->rvc_input = std::move(single_input_);
-		app->rvc_inputs.clear();
-	}
-	batch_mode_ = batch;
-	requestFrame();
-}
-
-void RvcPage::refresh_inference_models() {
-    catalog_root_ = app->cfg.rvc_root;
-    catalog_model_ = app->cfg.rvc_model;
-    scanning_catalog_ = true;
-    catalog_scan_.submit([root = catalog_root_](std::stop_token stop) {
-        namespace fs = std::filesystem;
-        std::vector<std::string> paths{std::string{}};
-        if (root.empty()) return paths;
-        std::error_code error;
-        const auto folder = to_path(root) / "assets" / "weights";
-        for (fs::directory_iterator it(folder, error), end;
-             !error && it != end && !stop.stop_requested(); it.increment(error)) {
-            std::error_code entry_error;
-            if (!it->is_regular_file(entry_error)) continue;
-            auto path = wide_to_utf8(it->path().wstring());
-            if (path_extension(path) == ".pth") paths.push_back(std::move(path));
-        }
-        std::sort(paths.begin() + 1, paths.end());
-        return paths;
-    });
-}
-
-void RvcPage::poll_inference_models() {
-    auto result = catalog_scan_.poll();
-    if (!result) {
-        if (scanning_catalog_) requestFrame();
-        return;
-    }
-    scanning_catalog_ = false;
-    if (!result->first) {
-        app->toast("无法读取变声音色目录");
-        return;
-    }
-    catalog_paths_ = std::move(*result->first);
-	const auto selected = std::ranges::find(catalog_paths_, catalog_model_);
-	catalog_index_ = static_cast<int>(selected - catalog_paths_.begin());
-	if (selected == catalog_paths_.end()) catalog_paths_.push_back(catalog_model_);
-	applied_catalog_index_ = catalog_index_;
-	catalog_labels_.assign(1, "选择音色");
-	for (std::size_t i = 1; i < catalog_paths_.size(); ++i)
-		catalog_labels_.push_back(path_filename(catalog_paths_[i]));
-	catalog_items_.clear();
-	for (const auto& label : catalog_labels_) catalog_items_.push_back(label.c_str());
-	auto& combo = root.at<Id("rvcParamsCard")>().child.at<Id("rvcParamsCol"), Id("rvcTabConvert"),
-		Id("rvcConvertTabWrap"), Id("rvcConvertScroll"), Id("rvcConvertCol"), Id("rvcModelMenu"),
-		Id("rvcModelPreset")>();
-	combo.items = catalog_items_.data();
-	combo.count = static_cast<int>(catalog_items_.size());
-}
-
-void RvcPage::setup_separation(SeparationCol& col) {
-	col.spacing = metrics::fontSize() * 0.42f;
-	col.at<Id("rvcSepTitle")>().title = "PyMSS 音源分离";
-	const auto workspace = find_workspace_root();
-	separation_models_ = app->cfg.gsv_uvr.empty() ? std::string{} : path_join(app->cfg.gsv_uvr, "roformer");
-	if (!is_directory(separation_models_))
-		separation_models_ = path_join(workspace, "gsv_cpp/out/models/uvr/roformer");
-	if (!is_directory(separation_models_))
-		separation_models_ = path_join(app->cfg.rvc_root, "assets/pymss_weights");
-	separation_primary_ = path_join(path_join(app->cfg.output_dir, "rvc"), "separation");
-	const auto file_row = [](auto& row, std::string& value, const char* label, const char* filter) {
-		row.label = label;
-		row.valueFn = [&value] { return value; };
-		row.showOpen = false;
-		row.onBrowse = [&value, label, filter] {
-			dialogs().pick_file([&value](const std::string& path) { value = path; }, label, {{label, filter}});
-		};
-	};
-	const auto folder_row = [this](auto& row, std::string& value, const char* label, bool open) {
-		row.label = label;
-		row.valueFn = [&value] { return value; };
-		row.showOpen = open;
-		row.onOpen = [this, &value] { if (!value.empty()) open_path(*app, value); };
-		row.onBrowse = [&value, label] {
-			dialogs().pick_folder([&value](const std::string& path) { value = path; }, label);
-		};
-	};
-	auto& input = col.at<Id("rvcSepInput")>();
-	input.label = "输入音频（可多选）";
-	input.valueFn = [this] {
-		if (separation_inputs_.size() == 1) return separation_inputs_.front();
-		if (!separation_inputs_.empty()) return "已选择 " + std::to_string(separation_inputs_.size()) + " 个音频";
-		return separation_input_;
-	};
-	input.showOpen = false;
-	input.onBrowse = [this] {
-		dialogs().pick_files([this](std::vector<std::string> paths) {
-			separation_input_.clear();
-			separation_inputs_ = std::move(paths);
-		}, "选择一个或多个输入音频", {{kInputFilters, kInputPatterns}});
-	};
-	auto& input_dir = col.at<Id("rvcSepInputDir")>();
-	input_dir.label = "选择输入目录";
-	input_dir.onClick = [this] {
-		dialogs().pick_folder([this](const std::string& path) {
-			separation_input_ = path;
-			separation_inputs_.clear();
-		}, "选择输入目录");
-	};
-	separation_preset_items_.push_back("自定义 Roformer");
-	for (const auto& preset : SeparationJob::presets()) {
-		separation_preset_items_.push_back(preset.id.data());
-	}
-	auto& preset = col.at<Id("rvcSepPreset")>();
-	preset.current = &separation_preset_;
-	preset.items = separation_preset_items_.data();
-	preset.count = static_cast<int>(separation_preset_items_.size());
-	folder_row(col.at<Id("rvcSepModels")>(), separation_models_, "预设模型目录", false);
-	file_row(col.at<Id("rvcSepWeights")>(), separation_weights_, "模型权重", "*.ckpt");
-	file_row(col.at<Id("rvcSepYaml")>(), separation_yaml_, "YAML 配置（可选，同名自动读取）", "*.yaml;*.yml");
-	folder_row(col.at<Id("rvcSepPrimary")>(), separation_primary_, "主音轨输出目录", true);
-	folder_row(col.at<Id("rvcSepSecondary")>(), separation_secondary_, "附属音轨目录（默认同主音轨）", true);
-	auto& device = col.at<Id("rvcSepDevice")>();
-	static constexpr const char* devices[] = {"CPU", "CUDA", "DirectML（使用所选适配器）"};
-	device.current = &separation_device_;
-	device.items = devices;
-	device.count = static_cast<int>(std::size(devices));
-	auto& format = col.at<Id("rvcSepFormat")>();
-	static constexpr const char* formats[] = {"WAV 浮点", "FLAC 无损", "MP3", "M4A"};
-	format.current = &separation_format_;
-	format.items = formats;
-	format.count = 4;
-	auto& bitrate = col.at<Id("rvcSepBitrate")>();
-	bitrate.name = "码率 (kbps)";
-	bitrate.value = &separation_bitrate_;
-	bitrate.mn = 32;
-	bitrate.mx = 320;
-	auto& actions = col.at<Id("rvcSepActions")>();
-	actions.at<Id("rvcSepStart")>().label = "开始分离";
-	actions.at<Id("rvcSepStart")>().onClick = [this] { start_separation(); };
-	actions.at<Id("rvcSepStop")>().label = "取消";
-	actions.at<Id("rvcSepStop")>().onClick = [this] { app->rvc_separation.cancel(); };
-}
-
-void RvcPage::draw_separation(SeparationCol& col, float fs) {
-	const bool busy = app->rvc_separation.snapshot().running;
-	const auto style_path = [&](auto& row) {
-		mk::styleOf(row.browse_) = path_button_style(fs);
-		sizeOf(row).fixedHEm = 3.15f;
-		setEnabled(row, !busy);
-	};
-	style_path(col.at<Id("rvcSepInput")>());
-	style_path(col.at<Id("rvcSepModels")>());
-	style_path(col.at<Id("rvcSepWeights")>());
-	style_path(col.at<Id("rvcSepYaml")>());
-	style_path(col.at<Id("rvcSepPrimary")>());
-	style_path(col.at<Id("rvcSepSecondary")>());
-	const bool custom = separation_preset_ == 0;
-	auto& model_info = col.at<Id("rvcSepModelInfo")>();
-	setVisible(model_info, !custom);
-	if (!custom) {
-		const auto& preset = SeparationJob::presets()[separation_preset_ - 1];
-		model_info.text = std::format("底层模型 · {} | {}", preset.model_type, preset.id);
-	}
-	setVisible(col.at<Id("rvcSepModels")>(), !custom);
-	setVisible(col.at<Id("rvcSepWeights")>(), custom);
-	setVisible(col.at<Id("rvcSepYaml")>(), custom);
-	setVisible(col.at<Id("rvcSepBitrate")>(), separation_format_ >= 2);
-	setEnabled(col.at<Id("rvcSepInputDir")>(), !busy);
-	setEnabled(col.at<Id("rvcSepPreset")>(), !busy);
-	setEnabled(col.at<Id("rvcSepDevice")>(), !busy);
-	setEnabled(col.at<Id("rvcSepFormat")>(), !busy);
-	setEnabled(col.at<Id("rvcSepBitrate")>(), !busy);
-	auto& actions = col.at<Id("rvcSepActions")>();
-	auto& start = actions.at<Id("rvcSepStart")>();
-	auto& stop = actions.at<Id("rvcSepStop")>();
-	setEnabled(start, !busy && (!separation_input_.empty() || !separation_inputs_.empty()) && !separation_primary_.empty()
-		&& (custom ? !separation_weights_.empty() : !separation_models_.empty()));
-	setEnabled(stop, busy);
-	apply_button_style(start, style_primary(pal(), fs), fs);
-	apply_button_style(stop, style_secondary(pal(), fs), fs);
-}
-
-void RvcPage::start_separation() {
-	SeparationRequest request;
-	request.input = separation_input_;
-	request.inputs = separation_inputs_;
-	request.primary = separation_primary_;
-	request.secondary = separation_secondary_;
-	if (separation_preset_ == 0) {
-		request.weights = separation_weights_;
-		request.config = separation_yaml_;
-	} else {
-		request.models = separation_models_;
-		request.preset_id = separation_preset_items_.at(separation_preset_);
-	}
-	static constexpr SeparationDevice devices[] = {SeparationDevice::Cpu, SeparationDevice::Cuda,
-		SeparationDevice::DirectMl};
-	static constexpr SeparationFormat formats[] = {SeparationFormat::Wav, SeparationFormat::Flac,
-		SeparationFormat::Mp3, SeparationFormat::M4a};
-	request.device = devices[std::clamp(separation_device_, 0, 2)];
-	request.device_index = app->cfg.rvc_device_index;
-	request.format = formats[std::clamp(separation_format_, 0, 3)];
-	request.bitrate = separation_bitrate_;
-	app->rvc_separation.start(std::move(request));
-}
-
 void RvcPage::draw(const Rect& r) {
 	if (!app) return;
-	App& a = *app;
+	DesktopApp& a = *app;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
@@ -1170,7 +193,7 @@ void RvcPage::draw(const Rect& r) {
 		const auto setup_scroll = [&](auto& scroll) {
 			scroll.height = scroll_h;
 			scroll.border = false;
-			scroll.padding = ImVec2{fs * 0.10f, fs * 0.10f};
+			scroll.padding = Mk::wg2::Vec2{fs * 0.10f, fs * 0.10f};
 			scroll.spacing = fs * 0.42f;
 		};
 		setup_scroll(tabs.at<Id("rvcTabConvert"), Id("rvcConvertTabWrap"), Id("rvcConvertScroll")>());
@@ -1252,7 +275,6 @@ void RvcPage::draw(const Rect& r) {
 		open.label = "输出目录";
 		apply_button_style(open, soft_button_style(fs, p.hover, rgba(p.text_muted)), fs);
 	}
-
 
 	// —— 模型工具页签：控件显隐/使能 + 输入框回填（路径可编辑，header 里是阴影值）——
 	{
@@ -1533,3 +555,4 @@ void RvcPage::draw(const Rect& r) {
 }
 
 } // namespace voc::ui
+} // extern "C++"

@@ -1,22 +1,22 @@
-#include "app/gui/pages/gsv/gsv_i18n.h"
-#include "app/gui/pages/gsv/data_tools/annotation/page_gsv_annotation.h"
-
-#include "lib/foundation/paths/fsutil.h"
-#include "lib/foundation/text/text.h"
-#include "app/gui/platform/dialog_service.h"
-#include "app/gui/theme/theme.h"
-
-#include <gsv/data_tools.h>
 #include <windows.h>
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import gsv;
+import gsv.training.data;
+import voc.gui.pages.gsv.data_tools.annotation.page_gsv_annotation;
+import voc.gui.pages.gsv.gsv_i18n;
+import voc.gui.platform;
+import voc.gui.theme;
 
-#include <algorithm>
-#include <stdexcept>
+import voc.foundation.paths;
+import voc.foundation.text;
 
 namespace voc::ui {
 
 using namespace Mk::wg2;
 
-GsvAnnotationPanel::GsvAnnotationPanel(App& app)
+GsvAnnotationPanel::GsvAnnotationPanel(DesktopApp& app)
     : app_(app), output_(path_join(path_join(app.cfg.output_dir, "gsv"), "annotation")) {
     auto& form = panel_.child.at<Id("annotationForm")>();
     auto& title = form.at<Id("title")>();

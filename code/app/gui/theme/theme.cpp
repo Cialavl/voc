@@ -1,5 +1,9 @@
-#include "app/gui/theme/theme.h"
+module voc.gui.application;
+import std;
+import mkui;
+import voc.gui.theme;
 
+extern "C++" {
 namespace voc::ui {
 namespace {
 
@@ -97,3 +101,4 @@ Mk::wg2::Theme make_theme(bool light, float font_size) {
 }
 
 } // namespace voc::ui
+} // extern "C++"

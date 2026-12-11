@@ -1,18 +1,16 @@
-#include "app/gui/pages/gsv/gsv_i18n.h"
-#include "app/gui/pages/gsv/data_tools/transcription/page_gsv_asr.h"
-
-#include "lib/foundation/paths/fsutil.h"
-#include "lib/workflows/assets/models/whisper_weights.h"
-#include "lib/workflows/transcription/gsv_asr.h"
-#include "app/gui/platform/dialog_service.h"
-#include "app/gui/theme/theme.h"
-#include "app/gui/components/widgets.h"
-
-#include <algorithm>
-#include <exception>
-#include <format>
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.gui.components;
+import voc.gui.pages.gsv.data_tools.transcription.page_gsv_asr;
+import voc.gui.pages.gsv.gsv_i18n;
+import voc.gui.platform;
+import voc.gui.theme;
+import voc.workflows.transcription.gsv_asr;
+import voc.assets.whisper_weights;
 
 import voc.inference.whisper;
+import voc.foundation.paths;
 
 namespace voc::ui {
 
@@ -27,7 +25,7 @@ const char* const kSizeLabels[] = {gsv_caption("自选"), "medium", "medium.en",
 const char* const kPrecisionLabels[] = {gsv_caption("自动"), "FP32", "FP16", "INT8"};
 constexpr const char* kPrecisionValues[] = {"auto", "float32", "float16", "int8"};
 
-void folder_row(auto& row, App& app, const char* title, std::string& path, bool open) {
+void folder_row(auto& row, DesktopApp& app, const char* title, std::string& path, bool open) {
     row.label = title;
     row.valueFn = [&path] { return path; };
     row.showOpen = open;
@@ -49,7 +47,7 @@ void model_row(auto& row, const char* title, std::string& path, const char* patt
 
 } // namespace
 
-GsvAsrPanel::GsvAsrPanel(App& app) : app_(app), model_(app.cfg.whisper_model),
+GsvAsrPanel::GsvAsrPanel(DesktopApp& app) : app_(app), model_(app.cfg.whisper_model),
     funasr_models_(vocsp::default_gsv_asr_options().funasr_models),
     output_(path_join(path_join(app.cfg.output_dir, "gsv"), "asr")), vad_(app.cfg.vad_model),
     languages_(vocsp::whisper_languages()), use_vad_(!vad_.empty()) {

@@ -1,19 +1,8 @@
-#include "app/gui/pages/longcat/voice_library/page_library.h"
-
-#include "lib/audio/buffer/audio_clip.h"
-#include "lib/foundation/paths/fsutil.h"
-#include "lib/foundation/text/text.h"
-#include "app/gui/theme/theme.h"
-#include "app/gui/components/widgets.h"
-
 #include <windows.h>
 #include <shellapi.h>
 
-#include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <string>
-#include <vector>
 
 // 音色库页：mkui(wg2) 控件树实现。
 //   - 结构（两张 Card / 标题行 / 搜索框 / 试听进度行 / 详情行）全部走 mkui 控件；
@@ -21,6 +10,16 @@
 //     复用 widgets.h 的绘制函数；
 //   - 列表滚动沿用 widgets.h 的 ScrollList（app.voice_scroll 持久化，离开页面再回来不丢位置）。
 // 迁移前实现见 out/backup/ui-pre-mkui-20261115/pages_library.cpp
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.audio.buffer.audio_clip;
+import voc.gui.components;
+import voc.gui.pages.longcat.voice_library.page_library;
+import voc.gui.theme;
+
+import voc.foundation.paths;
+import voc.foundation.text;
 
 namespace voc::ui {
 namespace {
@@ -53,7 +52,7 @@ std::vector<std::string> characters(const VoiceLibrary& lib) {
 	return out;
 }
 
-std::vector<int> filtered_indices(App& app) {
+std::vector<int> filtered_indices(DesktopApp& app) {
 	std::vector<int> out;
 	const std::string query = trim_copy(app.search_buf);
 	const std::string filter = (app.char_filter >= 0 && app.char_filter < static_cast<int>(app.library.voices.size()))
@@ -138,18 +137,18 @@ void apply_progress_style(auto& bar, float fs) {
 
 // ============ ChildRegion 渲染回调（自绘集中在这里）============
 
-void draw_chips(App& app);
-void draw_voice_list(App& app);
-void draw_detail_empty(App& app);
-void draw_detail_head(App& app);
-void draw_detail_wave(App& app);
-void draw_detail_text(App& app);
+void draw_chips(DesktopApp& app);
+void draw_voice_list(DesktopApp& app);
+void draw_detail_empty(DesktopApp& app);
+void draw_detail_head(DesktopApp& app);
+void draw_detail_wave(DesktopApp& app);
+void draw_detail_text(DesktopApp& app);
 
 } // namespace
 
 // ============ 构造：一次性搭好静态控件树 + 绑定回调 ============
 
-LibraryPage::LibraryPage(App& a) : app(&a) {
+LibraryPage::LibraryPage(DesktopApp& a) : app(&a) {
 	const float fs = metrics::fontSize();
 	const int regionFlags = mk::WinNoBackground | mk::WinNoScrollbar | mk::WinNoScrollWithMouse;
 
@@ -259,11 +258,11 @@ LibraryPage::LibraryPage(App& a) : app(&a) {
 	sizeOf(player).fixedHEm = kPlayerRowH;
 
 	auto& played = player.at<Id("libPlayed")>();
-	played.textColor = mk::Col::TextDisabled;
+	played.textColor = mk::ColorSlot::TextDisabled;
 	sizeOf(played).fixedHEm = 1.0f;
 
 	auto& total = player.at<Id("libTotal")>();
-	total.textColor = mk::Col::TextDisabled;
+	total.textColor = mk::ColorSlot::TextDisabled;
 	sizeOf(total).fixedHEm = 1.0f;
 
 	auto& bar = player.at<Id("libProgress")>();
@@ -275,7 +274,7 @@ LibraryPage::LibraryPage(App& a) : app(&a) {
 	bar.overlay = " ";
 
 	auto& audioInfo = player.at<Id("libAudioInfo")>();
-	audioInfo.textColor = mk::Col::TextDisabled;
+	audioInfo.textColor = mk::ColorSlot::TextDisabled;
 	sizeOf(audioInfo).fixedHEm = 1.0f;
 
 	// 试听 / 设为当前音色
@@ -345,7 +344,7 @@ LibraryPage::LibraryPage(App& a) : app(&a) {
 
 void LibraryPage::draw(const Rect& r) {
 	if (!app) return;
-	App& a = *app;
+	DesktopApp& a = *app;
 	const float fs = metrics::fontSize();
 
 	// —— 逐帧同步：字号相关几何（字体缩放后跟随）；卡片内外边距统一走 style_card ——
@@ -447,7 +446,7 @@ namespace {
 
 using namespace Mk::wg2;
 
-void draw_chips(App& app) {
+void draw_chips(DesktopApp& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -494,7 +493,7 @@ void draw_chips(App& app) {
 
 // ============ 音色列表（自绘行 + ScrollList 滚动）============
 
-void draw_voice_list(App& app) {
+void draw_voice_list(DesktopApp& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -566,13 +565,13 @@ void draw_voice_list(App& app) {
 
 // ============ 详情：空状态 ============
 
-void draw_detail_empty(App&) {
+void draw_detail_empty(DesktopApp&) {
 	empty_state(metrics::screenContentRect(), static_cast<int>(Icon::Mic), "选择一个音色", "左侧列表点击任意音色查看详情");
 }
 
 // ============ 详情：头像 + 名称 + 元信息 ============
 
-void draw_detail_head(App& app) {
+void draw_detail_head(DesktopApp& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -597,7 +596,7 @@ void draw_detail_head(App& app) {
 
 // ============ 详情：参考音波形 ============
 
-void draw_detail_wave(App& app) {
+void draw_detail_wave(DesktopApp& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -621,7 +620,7 @@ void draw_detail_wave(App& app) {
 
 // ============ 详情：参考台词 + 来源 ============
 
-void draw_detail_text(App& app) {
+void draw_detail_text(DesktopApp& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();

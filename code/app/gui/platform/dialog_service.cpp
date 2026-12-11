@@ -1,9 +1,10 @@
-#include "app/gui/platform/dialog_service.h"
-#include "lib/foundation/text/text.h"
-
-#include <chrono>
-#include <memory>
+#include <shobjidl.h>
 #include <wrl/client.h>
+import std;
+import mkui;
+import voc.gui.platform;
+
+import voc.foundation.text;
 
 namespace voc::ui {
 namespace {

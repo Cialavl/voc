@@ -1,23 +1,24 @@
-#include "app/gui/pages/longcat/workshop/voice_batch/page_factory.h"
-
 #include <windows.h>
 #include <shellapi.h>
 
-#include "lib/foundation/paths/fsutil.h"
-#include "lib/foundation/text/text.h"
-#include "app/gui/platform/dialog_service.h"
-#include "app/gui/theme/theme.h"
-#include "app/gui/components/widgets.h"
 
-#include <algorithm>
 #include <cstdio>
-#include <string>
 
 // 音色工厂页（精简版）：只保留「目录 + 切片预设 + 开始」。
 // 切片参数（识别模型 / 置信度门槛 / VAD / 开关 / 引擎）统一在 设置 → 声音切片 页签里调。
 //   左卡 ParamsCol —— 素材目录 / 输出音色库 / 三个预设按钮 / 说明与设置入口 / 操作按钮；
 //   右卡 StatusCol —— 运行状态（副标题 = factory.phase）+ ProgressBar + 进度文本 + 汇总 + 日志。
 // 迁移前的直绘实现见 out/backup/ui-pre-mkui-20261115/pages_factory.cpp
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.gui.components;
+import voc.gui.pages.longcat.workshop.voice_batch.page_factory;
+import voc.gui.platform;
+import voc.gui.theme;
+
+import voc.foundation.paths;
+import voc.foundation.text;
 
 namespace voc::ui {
 
@@ -82,7 +83,7 @@ WidgetStyle preset_button_style(float fs, bool active) {
 }
 
 // ChildRegion 渲染回调：进度日志（只画放得下的最后若干行；旧实现同为底对齐截断）
-void draw_factory_log(App& app, bool slice_mode) {
+void draw_factory_log(DesktopApp& app, bool slice_mode) {
 	const Palette& p = pal();
 	const float fs = metrics::fontSize();
 	Canvas dl = Canvas::window();
@@ -152,7 +153,7 @@ void draw_factory_log(App& app, bool slice_mode) {
 
 } // namespace
 
-FactoryPage::FactoryPage(App& a, bool slice_mode_) : app(&a), slice_mode(slice_mode_) {
+FactoryPage::FactoryPage(DesktopApp& a, bool slice_mode_) : app(&a), slice_mode(slice_mode_) {
 	const float fs = metrics::fontSize();
 
 	// —— 外层两列：左 1.15 / 右 1.0（沿用旧实现 split_columns 的权重）——
@@ -212,7 +213,7 @@ FactoryPage::FactoryPage(App& a, bool slice_mode_) : app(&a), slice_mode(slice_m
 		auto& presetRow = col.at<Id("factoryPresetRow")>();
 		presetRow.spacing = fs * 0.5f;
 		presetRow.at<Id("factoryPresetLabel")>().text = "切片预设";
-		presetRow.at<Id("factoryPresetLabel")>().textColor = mk::Col::TextDisabled;
+		presetRow.at<Id("factoryPresetLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(presetRow.at<Id("factoryPresetGrow")>(), 1.0f);
 		auto apply = [&a](const char* preset) {
 			AppConfig::apply_slice_preset(a.cfg, preset);
@@ -227,14 +228,14 @@ FactoryPage::FactoryPage(App& a, bool slice_mode_) : app(&a), slice_mode(slice_m
 		presetRow.at<Id("factorySliceHigh")>().onClick = [apply] { apply("high"); };
 
 		auto& presetHint = col.at<Id("factoryPresetHint")>();
-		presetHint.textColor = mk::Col::TextDisabled;
+		presetHint.textColor = mk::ColorSlot::TextDisabled;
 
 		auto& link = col.at<Id("factoryParamsLink")>();
 		link.text = slice_mode
 			? "输出结构：<输出目录>\\<角色>\\<切片名>\\（source.wav / source.txt / from.txt）。"
 			  "识别模型、置信度门槛、VAD 等参数在「设置 → 声音切片」里调整，预设可随时切换后重跑。"
 			: "识别模型、置信度门槛、VAD 等参数在「设置 → 声音切片」里调整。";
-		link.textColor = mk::Col::TextDisabled;
+		link.textColor = mk::ColorSlot::TextDisabled;
 
 		setStretch(col.at<Id("factoryFill")>(), 1.0f);
 
@@ -261,7 +262,7 @@ FactoryPage::FactoryPage(App& a, bool slice_mode_) : app(&a), slice_mode(slice_m
 
 void FactoryPage::draw(const Rect& r) {
 	if (!app) return;
-	App& a = *app;
+	DesktopApp& a = *app;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 	FactoryState& st = slice_mode ? a.slice : a.factory;
@@ -273,7 +274,6 @@ void FactoryPage::draw(const Rect& r) {
 	params.spacing = fs * 0.46f;
 	params.at<Id("factoryPresetRow")>().spacing = fs * 0.50f;
 	params.at<Id("factoryActions")>().spacing = fs * 0.60f;
-
 
 	// —— 左：路径行按钮 / 预设高亮 / 操作按钮 ——
 	{

@@ -1,19 +1,7 @@
-#include "app/gui/pages/outputs/page_results.h"
-
-#include "lib/foundation/paths/fsutil.h"
-#include "lib/foundation/text/text.h"
-#include "app/gui/theme/theme.h"
-#include "app/gui/components/widgets.h"
-
-#include <set>
-
 #include <windows.h>
 #include <shellapi.h>
 
-#include <algorithm>
 #include <cstdio>
-#include <string>
-#include <vector>
 
 // 生成记录页：mkui(wg2) 控件树实现。
 // 迁移前实现见 out/backup/ui-pre-mkui-20261115/pages_results.cpp。
@@ -23,6 +11,15 @@
 //   - 结果行、预览头、元信息 chip、波形、试听进度行、空状态属于"自绘视觉"，放在 ChildRegion.body
 //     渲染回调里，回调内部复用 ui/widgets.h 的绘制函数（与迁移前视觉一致）；
 //   - 删除确认用 mkui ConfirmDialog（confirm 是页面成员，回调在构造时挂接一次）。
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.gui.components;
+import voc.gui.pages.outputs.page_results;
+import voc.gui.theme;
+
+import voc.foundation.paths;
+import voc.foundation.text;
 
 namespace voc::ui {
 namespace {
@@ -108,14 +105,14 @@ bool result_matches_filter(const std::string& filter, const ResultItem& item) {
 }
 
 // 时长：WAV 扫描时已知；FLAC/MP3/M4A 在选中解码后才知道
-float result_duration(const App& app, const ResultItem& item) {
+float result_duration(const DesktopApp& app, const ResultItem& item) {
 	if (item.seconds > 0.0f) return item.seconds;
 	if (app.clip_path == item.path && app.clip.valid()) return app.clip.duration();
 	return 0.0f;
 }
 
 // 采样率/声道信息：WAV 头或解码后的 clip
-std::string result_audio_meta(const App& app, const ResultItem& item) {
+std::string result_audio_meta(const DesktopApp& app, const ResultItem& item) {
 	const int rate = item.sample_rate > 0 ? item.sample_rate
 		: (app.clip_path == item.path && app.clip.valid() ? app.clip.sample_rate : 0);
 	const int channels = item.channels > 0 ? item.channels
@@ -135,7 +132,7 @@ std::string result_audio_meta(const App& app, const ResultItem& item) {
 	return buf;
 }
 
-std::vector<const ResultItem*> filtered_results(const App& app) {
+std::vector<const ResultItem*> filtered_results(const DesktopApp& app) {
 	std::vector<const ResultItem*> out;
 	for (const ResultItem& item : app.results) {
 		if (result_matches_filter(app.results_filter, item)) out.push_back(&item);
@@ -162,7 +159,7 @@ const char* output_empty_hint(const std::string& filter) {
 // 结果列表渲染回调（ChildRegion.body）：
 // 行内容与迁移前一致（播放/停止图标 + 文件名 + 秒数/体积 + 时间），滚动复用
 // widgets.h 的 ScrollList，滚动位置写回 app.result_scroll。
-void draw_result_list(App& app) {
+void draw_result_list(DesktopApp& app) {
 	const Palette& p = pal();
 	const float fs = metrics::fontSize();
 	Canvas dl = Canvas::window();
@@ -234,7 +231,7 @@ void draw_result_list(App& app) {
 }
 
 // 预览头渲染回调：文件名（大一号，与音色库详情卡同一层级）
-void draw_preview_head(App& app) {
+void draw_preview_head(DesktopApp& app) {
 	const ResultItem* r = app.result();
 	if (!r) return;
 	const Palette& p = pal();
@@ -246,7 +243,7 @@ void draw_preview_head(App& app) {
 }
 
 // 元信息 chip 行渲染回调：时长 / 体积 / 创建时间
-void draw_meta_chips(App& app) {
+void draw_meta_chips(DesktopApp& app) {
 	const ResultItem* r = app.result();
 	if (!r) return;
 	const Palette& p = pal();
@@ -279,7 +276,7 @@ void draw_meta_chips(App& app) {
 }
 
 // 波形渲染回调：app.clip_peaks（选中记录已加载时）+ 播放进度
-void draw_wave(App& app) {
+void draw_wave(DesktopApp& app) {
 	const ResultItem* r = app.result();
 	if (!r) return;
 	const Palette& p = pal();
@@ -295,13 +292,13 @@ void draw_wave(App& app) {
 }
 
 // 预览空状态渲染回调
-void draw_preview_empty(App&) {
+void draw_preview_empty(DesktopApp&) {
 	empty_state(metrics::screenContentRect(), static_cast<int>(Icon::Wave), "选择一条记录", "查看波形、试听并管理生成结果");
 }
 
 } // namespace
 
-ResultsPage::ResultsPage(App& a) : app(&a) {
+ResultsPage::ResultsPage(DesktopApp& a) : app(&a) {
 	const float fs = mk::metrics::fontSize();
 	const int regionFlags = mk::WinNoBackground | mk::WinNoScrollbar | mk::WinNoScrollWithMouse;
 
@@ -401,11 +398,11 @@ ResultsPage::ResultsPage(App& a) : app(&a) {
 		mk::sizeOf(player).fixedHEm = kPlayerRowH;
 
 		auto& played = player.at<mk::Id("resPlayed")>();
-		played.textColor = mk::Col::TextDisabled;
+		played.textColor = mk::ColorSlot::TextDisabled;
 		mk::sizeOf(played).fixedHEm = 1.0f;
 
 		auto& total = player.at<mk::Id("resTotal")>();
-		total.textColor = mk::Col::TextDisabled;
+		total.textColor = mk::ColorSlot::TextDisabled;
 		mk::sizeOf(total).fixedHEm = 1.0f;
 
 		auto& bar = player.at<mk::Id("resProgress")>();
@@ -416,7 +413,7 @@ ResultsPage::ResultsPage(App& a) : app(&a) {
 		bar.overlay = " ";
 
 		auto& time = player.at<mk::Id("resTime")>();
-		time.textColor = mk::Col::TextDisabled;
+		time.textColor = mk::ColorSlot::TextDisabled;
 		mk::sizeOf(time).fixedHEm = 1.0f;
 
 		auto& actions = body.at<mk::Id("resActions")>();
@@ -425,7 +422,7 @@ ResultsPage::ResultsPage(App& a) : app(&a) {
 		auto& play = actions.at<mk::Id("resPlay")>();
 		play.label = "播放";
 		play.onClick = [this] {
-			App& a = *app;
+			DesktopApp& a = *app;
 			const ResultItem* r = a.result();
 			if (!r) return;
 			if (a.clip_playing && a.clip_path == r->path) {
@@ -459,7 +456,7 @@ ResultsPage::ResultsPage(App& a) : app(&a) {
 		body.at<mk::Id("resRate")>().value = "24000 Hz · 16 bit";
 		body.at<mk::Id("resWhere")>().key = "保存位置";
 
-		body.at<mk::Id("resPath")>().textColor = mk::Col::TextDisabled;
+		body.at<mk::Id("resPath")>().textColor = mk::ColorSlot::TextDisabled;
 
 		mk::setStretch(body.at<mk::Id("resFill")>(), 1.0f);
 	}
@@ -494,7 +491,7 @@ ResultsPage::ResultsPage(App& a) : app(&a) {
 
 void ResultsPage::draw(const Rect& r) {
 	if (!app) return;
-	App& a = *app;
+	DesktopApp& a = *app;
 	const float fs = mk::metrics::fontSize();
 	const ResultItem* sel = a.result();
 	const std::vector<const ResultItem*> visible = filtered_results(a);

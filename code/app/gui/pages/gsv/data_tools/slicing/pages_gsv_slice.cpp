@@ -1,16 +1,14 @@
-#include "app/gui/pages/gsv/gsv_i18n.h"
-#include "app/gui/pages/gsv/data_tools/slicing/page_gsv_slice.h"
-
-#include "lib/foundation/paths/fsutil.h"
-#include "app/gui/platform/dialog_service.h"
-#include "app/gui/theme/theme.h"
-#include "app/gui/components/widgets.h"
-
-#include <algorithm>
 #include <cmath>
-#include <exception>
-#include <format>
-#include <utility>
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.gui.components;
+import voc.gui.pages.gsv.data_tools.slicing.page_gsv_slice;
+import voc.gui.pages.gsv.gsv_i18n;
+import voc.gui.platform;
+import voc.gui.theme;
+
+import voc.foundation.paths;
 
 namespace voc::ui {
 
@@ -40,7 +38,7 @@ auto& bind_slice_slider(Row& row, const char* title, T& value, T minimum, T maxi
 
 } // namespace
 
-GsvSlicePanel::GsvSlicePanel(App& app) : app_(app), output_(path_join(path_join(app.cfg.output_dir, "gsv"), "slice")) {
+GsvSlicePanel::GsvSlicePanel(DesktopApp& app) : app_(app), output_(path_join(path_join(app.cfg.output_dir, "gsv"), "slice")) {
 	auto& form = panel_.child.at<Id("sliceForm")>();
 	auto& title = form.at<Id("sliceTitle")>();
 	title.title = gsv_caption("音频切片", "语音切分");

@@ -1,19 +1,15 @@
-#include "app/gui/pages/rvc/training/page_train.h"
-
-#include "lib/foundation/paths/fsutil.h"
-#include "lib/foundation/text/text.h"
-#include "app/gui/platform/dialog_service.h"
-#include "app/gui/theme/theme.h"
-#include "app/gui/components/widgets.h"
-
-#include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <deque>
-#include <format>
-#include <limits>
-#include <optional>
-#include <string>
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.gui.components;
+import voc.gui.pages.rvc.training.page_train;
+import voc.gui.platform;
+import voc.gui.theme;
+
+import voc.foundation.paths;
+import voc.foundation.text;
 
 namespace voc::ui {
 
@@ -67,15 +63,12 @@ WidgetStyle path_button_style(float fs) {
 	return style;
 }
 
-
-
-
 template<class W>
 void set_text_color(W& w, const Vec4& color) {
 	styleOf(w).text = color;
 }
 
-void draw_train_log(App& app) {
+void draw_train_log(DesktopApp& app) {
 	const Palette& p = pal();
 	const float fs = metrics::fontSize();
 	Canvas dl = Canvas::window();
@@ -218,7 +211,7 @@ void draw_train_diagnostics(const RvcTrainDiagnostics& data) {
 
 } // namespace
 
-TrainPage::TrainPage(App& a) : app(&a) {
+TrainPage::TrainPage(DesktopApp& a) : app(&a) {
 	const float fs = metrics::fontSize();
 	device_index = std::clamp(a.cfg.rvc_train_device, 0, 2);
 	applied_f0_method_ = a.cfg.rvc_train_f0_method;
@@ -263,7 +256,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 		auto& mediaDir = col.at<Id("trainMediaDirRow")>();
 		mediaDir.at<Id("trainMediaDirLabel")>().text =
 			"训练目录（单说话人=目录内音频；多说话人=名称_ID_重复次数 子目录，ID 0~109）";
-		mediaDir.at<Id("trainMediaDirLabel")>().textColor = mk::Col::TextDisabled;
+		mediaDir.at<Id("trainMediaDirLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		auto& mediaDirPick = mediaDir.at<Id("trainMediaDirPick")>();
 		mediaDirPick.label = "选择目录";
 		mediaDirPick.onClick = [&a] {
@@ -278,7 +271,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 		// 训练集类型（官方 webui.py:2229-2235/2262-2266 的 radio：单说话人目录 vs 多说话人根）
 		auto& datasetModeHead = col.at<Id("trainDatasetModeHead")>();
 		datasetModeHead.at<Id("trainDatasetModeLabel")>().text = "训练集类型";
-		datasetModeHead.at<Id("trainDatasetModeLabel")>().textColor = mk::Col::TextDisabled;
+		datasetModeHead.at<Id("trainDatasetModeLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(datasetModeHead.at<Id("trainDatasetModeGrow")>(), 1.0f);
 		auto& datasetMode = col.at<Id("trainDatasetMode")>();
 		datasetMode.name = "";
@@ -402,11 +395,11 @@ TrainPage::TrainPage(App& a) : app(&a) {
 
 		auto& baseInfo = col.at<Id("trainBaseInfo")>();
 		baseInfo.text = "";
-		baseInfo.textColor = mk::Col::TextDisabled;
+		baseInfo.textColor = mk::ColorSlot::TextDisabled;
 
 		auto& epochHead = col.at<Id("trainEpochHead")>();
 		epochHead.at<Id("trainEpochLabel")>().text = "训练轮数（epoch）";
-		epochHead.at<Id("trainEpochLabel")>().textColor = mk::Col::TextDisabled;
+		epochHead.at<Id("trainEpochLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		epochHead.at<Id("trainEpochValue")>().textFn = [&a] { return std::to_string(a.cfg.rvc_train_epochs); };
 		auto& epochs = col.at<Id("trainEpochs")>();
 		epochs.name = "";
@@ -419,7 +412,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 
 		auto& batchHead = col.at<Id("trainBatchHead")>();
 		batchHead.at<Id("trainBatchLabel")>().text = "batch size";
-		batchHead.at<Id("trainBatchLabel")>().textColor = mk::Col::TextDisabled;
+		batchHead.at<Id("trainBatchLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		batchHead.at<Id("trainBatchValue")>().textFn = [&a] { return std::to_string(a.cfg.rvc_train_batch); };
 		auto& batch = col.at<Id("trainBatch")>();
 		batch.name = "";
@@ -433,7 +426,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 		// save_every_epoch（官方 webui.py:2389-2396 滑条 1..50，默认 5）
 		auto& saveHead = col.at<Id("trainSaveEveryHead")>();
 		saveHead.at<Id("trainSaveEveryLabel")>().text = "保存频率 save_every_epoch（每 N 轮存检查点）";
-		saveHead.at<Id("trainSaveEveryLabel")>().textColor = mk::Col::TextDisabled;
+		saveHead.at<Id("trainSaveEveryLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(saveHead.at<Id("trainSaveEveryGrow")>(), 1.0f);
 		saveHead.at<Id("trainSaveEveryValue")>().textFn = [&a] {
 			return std::to_string(a.cfg.rvc_train_save_every);
@@ -458,7 +451,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 
 		auto& lrHead = col.at<Id("trainLrHead")>();
 		lrHead.at<Id("trainLrLabel")>().text = "学习率";
-		lrHead.at<Id("trainLrLabel")>().textColor = mk::Col::TextDisabled;
+		lrHead.at<Id("trainLrLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		lrHead.at<Id("trainLrValue")>().textFn = [&a] {
 			char buf[32];
 			std::snprintf(buf, sizeof(buf), "%.5f", static_cast<double>(a.cfg.rvc_train_lr));
@@ -475,7 +468,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 
 		auto& minutesHead = col.at<Id("trainMinutesHead")>();
 		minutesHead.at<Id("trainMinutesLabel")>().text = "数据集时长上限（分钟，0=全量）";
-		minutesHead.at<Id("trainMinutesLabel")>().textColor = mk::Col::TextDisabled;
+		minutesHead.at<Id("trainMinutesLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		minutesHead.at<Id("trainMinutesValue")>().textFn = [&a] { return std::to_string(a.cfg.rvc_train_max_minutes); };
 		auto& minutes = col.at<Id("trainMinutes")>();
 		minutes.name = "";
@@ -488,7 +481,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 
 		auto& segHead = col.at<Id("trainSegmentsHead")>();
 		segHead.at<Id("trainSegmentsLabel")>().text = "最多训练段数（0=全部）";
-		segHead.at<Id("trainSegmentsLabel")>().textColor = mk::Col::TextDisabled;
+		segHead.at<Id("trainSegmentsLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		segHead.at<Id("trainSegmentsValue")>().textFn = [&a] { return std::to_string(a.cfg.rvc_train_max_segments); };
 		auto& segments = col.at<Id("trainSegments")>();
 		segments.name = "";
@@ -502,7 +495,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 		auto& ganRow = col.at<Id("trainGanRow")>();
 		ganRow.spacing = fs * 0.5f;
 		ganRow.at<Id("trainGanLabel")>().text = "判别器 GAN 微调（MPD/MSD）";
-		ganRow.at<Id("trainGanLabel")>().textColor = mk::Col::TextDisabled;
+		ganRow.at<Id("trainGanLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(ganRow.at<Id("trainGanGrow")>(), 1.0f);
 		ganRow.at<Id("trainGanToggle")>().onClick = [&a] {
 			a.cfg.rvc_train_use_gan = !a.cfg.rvc_train_use_gan;
@@ -511,7 +504,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 		auto& indexRow = col.at<Id("trainIndexRow")>();
 		indexRow.spacing = fs * 0.5f;
 		indexRow.at<Id("trainIndexLabel")>().text = "训练后构建 faiss index";
-		indexRow.at<Id("trainIndexLabel")>().textColor = mk::Col::TextDisabled;
+		indexRow.at<Id("trainIndexLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(indexRow.at<Id("trainIndexGrow")>(), 1.0f);
 		indexRow.at<Id("trainIndexToggle")>().onClick = [&a] {
 			a.cfg.rvc_train_build_index = !a.cfg.rvc_train_build_index;
@@ -520,7 +513,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 		auto& hfRow = col.at<Id("trainHfRow")>();
 		hfRow.spacing = fs * 0.5f;
 		hfRow.at<Id("trainHfLabel")>().text = "高频保持（冻结底模蒸馏）";
-		hfRow.at<Id("trainHfLabel")>().textColor = mk::Col::TextDisabled;
+		hfRow.at<Id("trainHfLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(hfRow.at<Id("trainHfGrow")>(), 1.0f);
 		hfRow.at<Id("trainHfToggle")>().onClick = [&a] {
 			a.cfg.rvc_train_hf_teacher = !a.cfg.rvc_train_hf_teacher;
@@ -529,7 +522,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 		auto& slicerRow = col.at<Id("trainSlicerRow")>();
 		slicerRow.spacing = fs * 0.5f;
 		slicerRow.at<Id("trainSlicerLabel")>().text = "官方 Slicer2 + 每切片归一化";
-		slicerRow.at<Id("trainSlicerLabel")>().textColor = mk::Col::TextDisabled;
+		slicerRow.at<Id("trainSlicerLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(slicerRow.at<Id("trainSlicerGrow")>(), 1.0f);
 		slicerRow.at<Id("trainSlicerToggle")>().onClick = [&a] {
 			a.cfg.rvc_train_official_slicer = !a.cfg.rvc_train_official_slicer;
@@ -539,7 +532,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 		auto& resumeRow = col.at<Id("trainResumeRow")>();
 		resumeRow.spacing = fs * 0.5f;
 		resumeRow.at<Id("trainResumeLabel")>().text = "断点续训（中断后自动从最近 epoch 继续）";
-		resumeRow.at<Id("trainResumeLabel")>().textColor = mk::Col::TextDisabled;
+		resumeRow.at<Id("trainResumeLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(resumeRow.at<Id("trainResumeGrow")>(), 1.0f);
 		resumeRow.at<Id("trainResumeToggle")>().onClick = [&a] {
 			a.cfg.rvc_train_resume = !a.cfg.rvc_train_resume;
@@ -550,7 +543,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 		auto& gradClipRow = col.at<Id("trainGradClipRow")>();
 		gradClipRow.spacing = fs * 0.5f;
 		gradClipRow.at<Id("trainGradClipLabel")>().text = "梯度裁剪（官方口径：默认关，只统计 norm）";
-		gradClipRow.at<Id("trainGradClipLabel")>().textColor = mk::Col::TextDisabled;
+		gradClipRow.at<Id("trainGradClipLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(gradClipRow.at<Id("trainGradClipGrow")>(), 1.0f);
 		gradClipRow.at<Id("trainGradClipToggle")>().onClick = [&a] {
 			a.cfg.rvc_train_grad_clip = !a.cfg.rvc_train_grad_clip;
@@ -562,7 +555,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 		auto& ampRow = col.at<Id("trainAmpRow")>();
 		ampRow.spacing = fs * 0.5f;
 		ampRow.at<Id("trainAmpLabel")>().text = "AMP（CUDA fp16 自动混合精度）";
-		ampRow.at<Id("trainAmpLabel")>().textColor = mk::Col::TextDisabled;
+		ampRow.at<Id("trainAmpLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(ampRow.at<Id("trainAmpGrow")>(), 1.0f);
 		// AMP 三态（官方 train.py get_training_dtype 规则：0=自动 / 1=强制开 / 2=强制关）
 		auto& ampMode = ampRow.at<Id("trainAmpMode")>();
@@ -574,7 +567,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 		// AMP 初始 GradScaler scale（官方 65536；极短训练可调低避免连续跳过）
 		auto& ampInitHead = col.at<Id("trainAmpInitHead")>();
 		ampInitHead.at<Id("trainAmpInitLabel")>().text = "AMP 初始缩放 amp_init_scale（默认 65536）";
-		ampInitHead.at<Id("trainAmpInitLabel")>().textColor = mk::Col::TextDisabled;
+		ampInitHead.at<Id("trainAmpInitLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(ampInitHead.at<Id("trainAmpInitGrow")>(), 1.0f);
 		ampInitHead.at<Id("trainAmpInitValue")>().textFn = [&a] {
 			return std::format("{:.0f}", static_cast<double>(a.cfg.rvc_train_amp_init_scale));
@@ -591,7 +584,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 		auto& cacheRow = col.at<Id("trainCacheRow")>();
 		cacheRow.spacing = fs * 0.5f;
 		cacheRow.at<Id("trainCacheLabel")>().text = "GPU 数据缓存（数据集常驻显存，提速）";
-		cacheRow.at<Id("trainCacheLabel")>().textColor = mk::Col::TextDisabled;
+		cacheRow.at<Id("trainCacheLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(cacheRow.at<Id("trainCacheGrow")>(), 1.0f);
 		cacheRow.at<Id("trainCacheToggle")>().onClick = [&a] {
 			a.cfg.rvc_train_cache_device = !a.cfg.rvc_train_cache_device;
@@ -601,7 +594,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 		auto& budgetRow = col.at<Id("trainCacheBudgetRow")>();
 		budgetRow.spacing = fs * 0.5f;
 		budgetRow.at<Id("trainCacheBudgetLabel")>().text = "GPU 数据缓存预算（MB，0=不限）";
-		budgetRow.at<Id("trainCacheBudgetLabel")>().textColor = mk::Col::TextDisabled;
+		budgetRow.at<Id("trainCacheBudgetLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		sizeOf(budgetRow.at<Id("trainCacheBudgetLabel")>()).fixedWEm = 13.0f;
 		auto& cacheMb = budgetRow.at<Id("trainCacheMaxMb")>();
 		cacheMb.name = "";
@@ -615,7 +608,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 
 		auto& deviceHead = col.at<Id("trainDeviceHead")>();
 		deviceHead.at<Id("trainDeviceLabel")>().text = "训练设备";
-		deviceHead.at<Id("trainDeviceLabel")>().textColor = mk::Col::TextDisabled;
+		deviceHead.at<Id("trainDeviceLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		auto& device = col.at<Id("trainDevice")>();
 		device.name = "";
 		device.current = &device_index;
@@ -650,7 +643,7 @@ TrainPage::TrainPage(App& a) : app(&a) {
 			"训练集类型：自动 = 先按多说话人目录（名称_ID_重复次数）识别，否则整目录当单说话人；"
 			"多说话人按官方口径 emb_g 常量 110 行。保存频率 save_every_epoch 控制检查点间隔（G≈431MB + D≈817MB @48k）。"
 			"AMP 默认 auto（官方 dtype 规则），仅 CUDA 训练可用；GPU 数据缓存预算 0=不限，超出显存自动回退。";
-		hint.textColor = mk::Col::TextDisabled;
+		hint.textColor = mk::ColorSlot::TextDisabled;
 
 		setStretch(col.at<Id("trainFill")>(), 1.0f);
 		static const char* const stages[] = {"一键训练", "1. 预处理", "2. 提取特征", "3. 训练模型", "4. 构建索引"};
@@ -748,7 +741,7 @@ void TrainPage::draw_speaker_editor(SpeakerEditor& editor, float fs) {
 
 void TrainPage::draw(const Rect& r) {
 	if (!app) return;
-	App& a = *app;
+	DesktopApp& a = *app;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 

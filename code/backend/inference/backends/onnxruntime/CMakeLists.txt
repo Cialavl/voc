@@ -1,0 +1,6 @@
+if (VOC_BUILD_RVC OR VOC_BUILD_ORT_GPU OR EXISTS "${CPP_LIBS_ROOT}/onnxruntime/include/onnxruntime_c_api.h")
+    include(cpu.cmake)
+endif ()
+if (TARGET voc_gpu_engines)
+    include(gpu.cmake)
+endif ()

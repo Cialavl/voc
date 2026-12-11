@@ -1,17 +1,14 @@
-#include "app/gui/pages/gsv/gsv_i18n.h"
-#include "app/gui/pages/gsv/data_tools/dataset/page_gsv_prepare.h"
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import gsv;
+import voc.gui.pages.gsv.data_tools.dataset.page_gsv_prepare;
+import voc.gui.pages.gsv.gsv_i18n;
+import voc.gui.platform;
+import voc.gui.theme;
 
-#include "lib/foundation/paths/fsutil.h"
-#include "lib/foundation/text/text.h"
-#include "app/gui/platform/dialog_service.h"
-#include "app/gui/theme/theme.h"
-
-#include <gsv/data_tools.h>
-
-#include <algorithm>
-#include <exception>
-#include <format>
-#include <stdexcept>
+import voc.foundation.paths;
+import voc.foundation.text;
 
 namespace voc::ui {
 
@@ -32,7 +29,7 @@ void dataset_folder(auto& row, const char* title, std::string& path) {
 
 } // namespace
 
-GsvPreparePanel::GsvPreparePanel(App& app) : app_(app),
+GsvPreparePanel::GsvPreparePanel(DesktopApp& app) : app_(app),
     output_(path_join(path_join(app.cfg.output_dir, "gsv"), "datasets")), models_(app.cfg.gsv_models),
     frontend_(app.cfg.gsv_frontend.empty() ? path_join(app.cfg.gsv_root, "out/models/frontend")
         : app.cfg.gsv_frontend) {

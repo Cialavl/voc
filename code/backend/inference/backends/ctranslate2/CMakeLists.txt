@@ -1,0 +1,6 @@
+if (NOT VOC_GPU_BUILD_ONLY)
+    include(cpu.cmake)
+endif ()
+if (TARGET voc_gpu_engines)
+    include(gpu.cmake)
+endif ()

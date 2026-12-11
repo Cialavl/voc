@@ -1,21 +1,10 @@
-#include "app/gui/pages/longcat/clone/page_studio.h"
-
 #include <windows.h>
 #include <shellapi.h>
 
-#include "lib/foundation/paths/fsutil.h"
-#include "lib/foundation/text/text.h"
-#include "app/gui/platform/dialog_service.h"
-#include "app/gui/theme/theme.h"
-#include "app/gui/components/widgets.h"
 
-#include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <string>
-#include <utility>
 
 // 工作台页：mkui(wg2) 控件树实现。
 //
@@ -23,12 +12,23 @@
 //   - 布局/控件全部走 mkui（HBox/VBox/Card/Spacer/Label/Button/SliderInt/SliderF/Combo/
 //     ProgressBar/InputTextMultiline/InputTextString/TextLink/TextWrapped/ChildRegion），
 //     不直接调用底层图形 API；
-//   - 输入控件事件驱动：onChange 直接写 App（台词 / 输出名）或标记 dirty，不再每帧快照比较；
-//     外部对 App 的改动（打开 / 示例 / 清空 / 粘贴 / 拖入 / 换音色）在 draw 开头同步进控件；
+//   - 输入控件事件驱动：onChange 直接写 DesktopApp（台词 / 输出名）或标记 dirty，不再每帧快照比较；
+//     外部对 DesktopApp 的改动（打开 / 示例 / 清空 / 粘贴 / 拖入 / 换音色）在 draw 开头同步进控件；
 //   - 自绘（头像 / chips / 徽章 / 最近生成行 / 阶段条 / 模型状态行）只出现在 ChildRegion.body
 //     渲染回调里，回调内复用 ui/widgets.h 的绘制函数；
 //   - 控件对象长期存活在 root 里，状态由 wg2 按控件 ID 登记，不每帧临时构造。
 //
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.gui.components;
+import voc.gui.pages.longcat.clone.page_studio;
+import voc.gui.platform;
+import voc.gui.theme;
+
+import voc.foundation.paths;
+import voc.foundation.text;
+
 namespace voc::ui {
 
 using namespace Mk::wg2;   // 本 TU 内直接用 mkui 短名（Id / metrics / setStretch / ...）
@@ -58,7 +58,7 @@ void set_text_color(W& w, const Vec4& color) {
 
 // ============================ 回调（自绘） ============================
 
-void preview_voice(App& app) {
+void preview_voice(DesktopApp& app) {
 	const VoiceProfile* v = app.voice();
 	const std::string src = v ? path_join(v->dir, "source.wav") : std::string();
 	const bool playing = app.clip_playing && !src.empty() && app.clip_path == src;
@@ -80,7 +80,7 @@ void preview_voice(App& app) {
 	}
 }
 
-void click_recent(App& app, const ResultItem& r) {
+void click_recent(DesktopApp& app, const ResultItem& r) {
 	if (app.clip_playing && app.clip_path == r.path) {
 		stop_playback();
 		app.clip_playing = false;
@@ -91,7 +91,7 @@ void click_recent(App& app, const ResultItem& r) {
 	app.select_result(r.path);
 }
 
-void play_last(App& app) {
+void play_last(DesktopApp& app) {
 	const ResultItem* r = app.result();
 	if (app.clip_playing) {
 		stop_playback();
@@ -104,12 +104,12 @@ void play_last(App& app) {
 	}
 }
 
-void open_output_dir(App& app) {
+void open_output_dir(DesktopApp& app) {
 	open_path(app, path_join(app.cfg.output_dir, "longcat"));
 }
 
 // 当前音色信息区：头像 + 名称 + chips + 参考台词/音频（自绘，ChildRegion.body 内调用）
-void draw_voice_body(App& app) {
+void draw_voice_body(DesktopApp& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -156,7 +156,7 @@ void draw_voice_body(App& app) {
 }
 
 // 最近生成列表：前 3 条自绘行，点击播放并选中（自绘，ChildRegion.body 内调用）
-void draw_recent_body(App& app) {
+void draw_recent_body(DesktopApp& app) {
 	if (app.results.empty()) return;
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
@@ -209,7 +209,7 @@ void draw_recent_body(App& app) {
 }
 
 // 运行状态徽标：右上角 chip（自绘，ChildRegion.body 内调用）
-void draw_state_chip(App& app) {
+void draw_state_chip(DesktopApp& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -251,7 +251,7 @@ void draw_state_chip(App& app) {
 }
 
 // 模型状态行：状态点 + 标题（第一行）+ 模型包摘要（第二行）（自绘，ChildRegion.body 内调用）
-void draw_model_info(App& app, const ModelStatus& scan) {
+void draw_model_info(DesktopApp& app, const ModelStatus& scan) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -296,7 +296,7 @@ void draw_model_info(App& app, const ModelStatus& scan) {
 		title_color = rgba(p.warning);
 	}
 
-	// 摘要：优先用扫描到的 dit 包名（尺寸不符时才补 LT/TL）；扫描不到时退回 App::model_summary()
+	// 摘要：优先用扫描到的 dit 包名（尺寸不符时才补 LT/TL）；扫描不到时退回 DesktopApp::model_summary()
 	std::string summary;
 	if (!scan.package.empty()) {
 		summary = scan.package;
@@ -359,7 +359,7 @@ void draw_stage_stepper(Canvas& dl, const Rect& r, int stage, bool running, floa
 	}
 }
 
-void draw_stage_body(App& app) {
+void draw_stage_body(DesktopApp& app) {
 	const float fs = metrics::fontSize();
 	const Vec2 cp = metrics::cursorScreenPos();
 	const Vec2 avail = metrics::availRegion();
@@ -419,9 +419,9 @@ void ScriptEditor::draw(const Rect& r) {
 
 // ============================ 构造 ============================
 
-StudioPage::StudioPage(App& a) : app(&a) {
+StudioPage::StudioPage(DesktopApp& a) : app(&a) {
 	const float fs = metrics::fontSize();
-	App* ap = &a;
+	DesktopApp* ap = &a;
 
 	auto flat = [](auto& box) {
 		box.marginX = 0.0f;
@@ -587,7 +587,7 @@ StudioPage::StudioPage(App& a) : app(&a) {
 	// 标签行：左标签（灰）+ 右数值（随 cfg 变化）
 	auto& stepsHead = paramsCol.at<Id("stepsHead")>();
 	stepsHead.at<Id("stepsLabel")>().text = "采样步数";
-	stepsHead.at<Id("stepsLabel")>().textColor = mk::Col::TextDisabled;
+	stepsHead.at<Id("stepsLabel")>().textColor = mk::ColorSlot::TextDisabled;
 	stepsHead.at<Id("stepsValue")>().textFn = [&a] { return std::to_string(a.cfg.steps); };
 
 	auto& steps = paramsCol.at<Id("steps")>();
@@ -601,7 +601,7 @@ StudioPage::StudioPage(App& a) : app(&a) {
 
 	auto& guideHead = paramsCol.at<Id("guideHead")>();
 	guideHead.at<Id("guideLabel")>().text = "引导强度";
-	guideHead.at<Id("guideLabel")>().textColor = mk::Col::TextDisabled;
+	guideHead.at<Id("guideLabel")>().textColor = mk::ColorSlot::TextDisabled;
 	guideHead.at<Id("guideValue")>().textFn = [&a] {
 		char buf[16];
 		std::snprintf(buf, sizeof(buf), "%.1f", static_cast<double>(a.cfg.guidance));
@@ -619,7 +619,7 @@ StudioPage::StudioPage(App& a) : app(&a) {
 
 	auto& methodHead = paramsCol.at<Id("methodHead")>();
 	methodHead.at<Id("methodLabel")>().text = "引导方式";
-	methodHead.at<Id("methodLabel")>().textColor = mk::Col::TextDisabled;
+	methodHead.at<Id("methodLabel")>().textColor = mk::ColorSlot::TextDisabled;
 	methodHead.at<Id("methodValue")>().textFn = [&a] { return a.cfg.method == 0 ? std::string("APG") : std::string("CFG"); };
 
 	auto& methodRow = paramsCol.at<Id("methodRow")>();
@@ -644,7 +644,7 @@ StudioPage::StudioPage(App& a) : app(&a) {
 
 	auto& encoderHead = paramsCol.at<Id("encoderHead")>();
 	encoderHead.at<Id("encoderLabel")>().text = "VAE 编码器";
-	encoderHead.at<Id("encoderLabel")>().textColor = mk::Col::TextDisabled;
+	encoderHead.at<Id("encoderLabel")>().textColor = mk::ColorSlot::TextDisabled;
 	encoderHead.at<Id("encoderValue")>().textFn = [&a] { return std::string(AppConfig::encoder_label(a.cfg.encoder)); };
 
 	auto& encoder = paramsCol.at<Id("encoder")>();
@@ -663,7 +663,7 @@ StudioPage::StudioPage(App& a) : app(&a) {
 	outputCol.spacing = fs * 0.32f;
 	outputCol.at<Id("outputTitle")>().title = "输出文件";
 
-	// 输出文件名：InputTextString 走原生 CallbackResize，长度不再受限；onChange 直接写回 App。
+	// 输出文件名：InputTextString 走原生 CallbackResize，长度不再受限；onChange 直接写回 DesktopApp。
 	// name 留空 = 无可见标签；frameWidthFor 对空标签不扣宽，输入框铺满卡片。
 	auto& outName = outputCol.at<Id("outName")>();
 	outName.name = "";
@@ -677,7 +677,6 @@ StudioPage::StudioPage(App& a) : app(&a) {
 	// —— 运行卡 ——
 	auto& runCard = right.at<Id("runCard")>();
 	style_card(runCard, fs);
-	
 
 	auto& runCol = runCard.child;
 	flat(runCol);
@@ -809,7 +808,7 @@ StudioPage::StudioPage(App& a) : app(&a) {
 
 void StudioPage::draw(const Rect& r) {
 	if (!app) return;
-	App& a = *app;
+	DesktopApp& a = *app;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
@@ -909,7 +908,7 @@ void StudioPage::draw(const Rect& r) {
 	auto& modelInfo = modelRow.at<Id("modelInfo")>();
 	modelInfo.height = fs * 2.0f;
 
-	// —— 台词：App 是唯一来源；打开 / 示例 / 清空 / 粘贴 / 拖入等外部改动在这里同步 ——
+	// —— 台词：DesktopApp 是唯一来源；打开 / 示例 / 清空 / 粘贴 / 拖入等外部改动在这里同步 ——
 	// （用户输入由 editor.onChange 直接写回 app.script，不需要逐帧双向同步）
 	auto& editor = scriptCol.at<Id("scriptEdit")>();
 	if (a.script != editor.text()) editor.setText(a.script);

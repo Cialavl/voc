@@ -1,6 +1,0 @@
-if (VOC_BUILD_ORT_GPU)
-    voc_add_gpu_engine(voc_onnxruntime_gpu)
-    target_sources(voc_onnxruntime_gpu PRIVATE lib/inference/backends/onnxruntime/dml_provider.cpp)
-    target_include_directories(voc_onnxruntime_gpu PRIVATE "${CPP_LIBS_ROOT}/onnxruntime/include")
-    target_compile_definitions(voc_onnxruntime_gpu PRIVATE VOC_GPU_HAS_ONNXRUNTIME=1)
-endif ()

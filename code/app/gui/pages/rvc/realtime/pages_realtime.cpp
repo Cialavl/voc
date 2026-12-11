@@ -1,21 +1,20 @@
-#include "app/gui/pages/rvc/realtime/page_realtime.h"
-
-#include "lib/audio/devices/portaudio_audio.h"
-#include "lib/foundation/paths/fsutil.h"
-#include "app/gui/platform/dialog_service.h"
-#include "app/gui/theme/theme.h"
-#include "app/gui/components/widgets.h"
-
-#include <algorithm>
 #include <cstdio>
-#include <iterator>
-#include <string>
 
 // RVC 实时变声页：参数/设备编辑（左卡）+ 运行状态统计（右卡）。
-// 引擎与线程在 src/audio/realtime_host（App::start_realtime / poll_realtime 驱动）。
+// 引擎与线程在 src/audio/realtime_host（DesktopApp::start_realtime / poll_realtime 驱动）。
 //
 // 布局约定（与其它页一致）：控件是持久化静态树，卡片内用 ScrollArea；
 // 行内控件通过 HBox.at<Id>() 逐层取；数值滑条绑定 AppConfig 字段或页面 shadow。
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.gui.components;
+import voc.gui.pages.rvc.realtime.page_realtime;
+import voc.gui.platform;
+import voc.gui.theme;
+import voc.audio.devices;
+
+import voc.foundation.paths;
 
 namespace voc::ui {
 
@@ -29,8 +28,6 @@ const char* const kSrModeItems[2] = {"使用模型采样率（sr_model，官方�
 const char* const kF0Items[3] = {"rmvpe（默认，稳定）", "pm（Praat AC）", "fcpe（torchfcpe）"};
 // 官方 realtime_gui.py:391-410：输入监听 im / 输出变声 vc，默认 vc。
 const char* const kModeItems[2] = {"输出变声（vc，官方默认）", "输入监听（im）"};
-
-
 
 WidgetStyle path_button_style(float fs) {
 	const Palette& p = pal();
@@ -73,7 +70,7 @@ int RealtimePage::preferred_index(const std::vector<std::string>& items,
 	return 0;
 }
 
-RealtimePage::RealtimePage(App& a) : app(&a) {
+RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 	const float fs = metrics::fontSize();
 
 	// 数值 shadow（cfg 里是 double，滑条绑定 float）
@@ -145,7 +142,7 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 		hostapi_items_ = {a.cfg.rt_hostapi};
         hostapi_ptrs_ = {hostapi_items_.front().c_str()};
 		col.at<Id("rtHostapiLabel")>().text = "设备类型（hostapi）";
-		col.at<Id("rtHostapiLabel")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("rtHostapiLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		auto& hostapi = col.at<Id("rtHostapi")>();
 		hostapi.name = "";
 		hostapi.current = &hostapi_index_;
@@ -159,12 +156,12 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 		exclusive.onChange = [&a](bool) { a.dirty_settings = true; };
 
 		col.at<Id("rtInputLabel")>().text = "输入设备（录音）";
-		col.at<Id("rtInputLabel")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("rtInputLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		auto& input = col.at<Id("rtInput")>();
 		input.name = "";
 		input.current = &input_index_;
 		col.at<Id("rtOutputLabel")>().text = "输出设备（播放）";
-		col.at<Id("rtOutputLabel")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("rtOutputLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		auto& output = col.at<Id("rtOutput")>();
 		output.name = "";
 		output.current = &output_index_;
@@ -177,7 +174,7 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 		reload.onClick = [this] { reload_devices(true); };
 
 		col.at<Id("rtSrLabel")>().text = "采样率类型";
-		col.at<Id("rtSrLabel")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("rtSrLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		sr_mode_index_ = a.cfg.rt_sr_mode == 1 ? 1 : 0;
 		applied_sr_mode_ = sr_mode_index_;
 		auto& sr_mode = col.at<Id("rtSrMode")>();
@@ -185,7 +182,7 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 		sr_mode.current = &sr_mode_index_;
 		sr_mode.items = kSrModeItems;
 		sr_mode.count = 2;
-		col.at<Id("rtSrInfo")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("rtSrInfo")>().textColor = mk::ColorSlot::TextDisabled;
 
 		auto& general_title = col.at<Id("rtGeneralTitle")>();
 		general_title.title = "常规设置";
@@ -193,8 +190,8 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 
 		auto& threshold_head = col.at<Id("rtThresholdHead")>();
 		threshold_head.at<Id("rtThresholdLabel")>().text = "响应阈值（官方 threhold）";
-		threshold_head.at<Id("rtThresholdLabel")>().textColor = mk::Col::TextDisabled;
-		threshold_head.at<Id("rtThresholdValue")>().textColor = mk::Col::TextDisabled;
+		threshold_head.at<Id("rtThresholdLabel")>().textColor = mk::ColorSlot::TextDisabled;
+		threshold_head.at<Id("rtThresholdValue")>().textColor = mk::ColorSlot::TextDisabled;
 		threshold_head.at<Id("rtThresholdValue")>().textFn = [&a] {
 			char buffer[16];
 			std::snprintf(buffer, sizeof(buffer), "%.0f", static_cast<double>(a.cfg.rt_threshold));
@@ -213,8 +210,8 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 
 		auto& pitch_head = col.at<Id("rtPitchHead")>();
 		pitch_head.at<Id("rtPitchLabel")>().text = "音高（半音）";
-		pitch_head.at<Id("rtPitchLabel")>().textColor = mk::Col::TextDisabled;
-		pitch_head.at<Id("rtPitchValue")>().textColor = mk::Col::TextDisabled;
+		pitch_head.at<Id("rtPitchLabel")>().textColor = mk::ColorSlot::TextDisabled;
+		pitch_head.at<Id("rtPitchValue")>().textColor = mk::ColorSlot::TextDisabled;
 		pitch_head.at<Id("rtPitchValue")>().textFn = [&a] {
 			return std::string(a.cfg.rt_pitch > 0 ? "+" : "") + std::to_string(a.cfg.rt_pitch);
 		};
@@ -231,8 +228,8 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 
 		auto& formant_head = col.at<Id("rtFormantHead")>();
 		formant_head.at<Id("rtFormantLabel")>().text = "性别因子 / 声线粗细（formant）";
-		formant_head.at<Id("rtFormantLabel")>().textColor = mk::Col::TextDisabled;
-		formant_head.at<Id("rtFormantValue")>().textColor = mk::Col::TextDisabled;
+		formant_head.at<Id("rtFormantLabel")>().textColor = mk::ColorSlot::TextDisabled;
+		formant_head.at<Id("rtFormantValue")>().textColor = mk::ColorSlot::TextDisabled;
 		formant_head.at<Id("rtFormantValue")>().textFn = [&a] {
 			char buffer[16];
 			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(a.cfg.rt_formant));
@@ -251,8 +248,8 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 
 		auto& index_head = col.at<Id("rtIndexRateHead")>();
 		index_head.at<Id("rtIndexRateLabel")>().text = "Index Rate（索引混合率）";
-		index_head.at<Id("rtIndexRateLabel")>().textColor = mk::Col::TextDisabled;
-		index_head.at<Id("rtIndexRateValue")>().textColor = mk::Col::TextDisabled;
+		index_head.at<Id("rtIndexRateLabel")>().textColor = mk::ColorSlot::TextDisabled;
+		index_head.at<Id("rtIndexRateValue")>().textColor = mk::ColorSlot::TextDisabled;
 		index_head.at<Id("rtIndexRateValue")>().textFn = [&a] {
 			char buffer[16];
 			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(a.cfg.rt_index_rate));
@@ -271,8 +268,8 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 
 		auto& rms_head = col.at<Id("rtRmsHead")>();
 		rms_head.at<Id("rtRmsLabel")>().text = "响度因子（rms_mix_rate）";
-		rms_head.at<Id("rtRmsLabel")>().textColor = mk::Col::TextDisabled;
-		rms_head.at<Id("rtRmsValue")>().textColor = mk::Col::TextDisabled;
+		rms_head.at<Id("rtRmsLabel")>().textColor = mk::ColorSlot::TextDisabled;
+		rms_head.at<Id("rtRmsValue")>().textColor = mk::ColorSlot::TextDisabled;
 		rms_head.at<Id("rtRmsValue")>().textFn = [&a] {
 			char buffer[16];
 			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(a.cfg.rt_rms_mix));
@@ -290,7 +287,7 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 		}
 
 		col.at<Id("rtF0Label")>().text = "音高算法（f0）";
-		col.at<Id("rtF0Label")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("rtF0Label")>().textColor = mk::ColorSlot::TextDisabled;
 		f0_index_ = std::clamp(a.cfg.rt_f0_method, 0, 2);
 		applied_f0_ = f0_index_;
 		auto& f0 = col.at<Id("rtF0")>();
@@ -305,8 +302,8 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 
 		auto& block_head = col.at<Id("rtBlockHead")>();
 		block_head.at<Id("rtBlockLabel")>().text = "采样长度（block_time，秒）";
-		block_head.at<Id("rtBlockLabel")>().textColor = mk::Col::TextDisabled;
-		block_head.at<Id("rtBlockValue")>().textColor = mk::Col::TextDisabled;
+		block_head.at<Id("rtBlockLabel")>().textColor = mk::ColorSlot::TextDisabled;
+		block_head.at<Id("rtBlockValue")>().textColor = mk::ColorSlot::TextDisabled;
 		block_head.at<Id("rtBlockValue")>().textFn = [this] {
 			char buffer[16];
 			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(block_time_));
@@ -328,8 +325,8 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 
 		auto& crossfade_head = col.at<Id("rtCrossfadeHead")>();
 		crossfade_head.at<Id("rtCrossfadeLabel")>().text = "淡入淡出长度（crossfade_length，秒）";
-		crossfade_head.at<Id("rtCrossfadeLabel")>().textColor = mk::Col::TextDisabled;
-		crossfade_head.at<Id("rtCrossfadeValue")>().textColor = mk::Col::TextDisabled;
+		crossfade_head.at<Id("rtCrossfadeLabel")>().textColor = mk::ColorSlot::TextDisabled;
+		crossfade_head.at<Id("rtCrossfadeValue")>().textColor = mk::ColorSlot::TextDisabled;
 		crossfade_head.at<Id("rtCrossfadeValue")>().textFn = [this] {
 			char buffer[16];
 			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(crossfade_));
@@ -351,8 +348,8 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 
 		auto& extra_head = col.at<Id("rtExtraHead")>();
 		extra_head.at<Id("rtExtraLabel")>().text = "额外推理时长（extra_time，秒）";
-		extra_head.at<Id("rtExtraLabel")>().textColor = mk::Col::TextDisabled;
-		extra_head.at<Id("rtExtraValue")>().textColor = mk::Col::TextDisabled;
+		extra_head.at<Id("rtExtraLabel")>().textColor = mk::ColorSlot::TextDisabled;
+		extra_head.at<Id("rtExtraValue")>().textColor = mk::ColorSlot::TextDisabled;
 		extra_head.at<Id("rtExtraValue")>().textFn = [this] {
 			char buffer[16];
 			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(extra_time_));
@@ -391,7 +388,7 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 		run_title.subtitle = "开始/停止会加载或释放模型与设备（首次加载约 1~3 秒）";
 
 		col.at<Id("rtModeLabel")>().text = "功能（官方 function）";
-		col.at<Id("rtModeLabel")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("rtModeLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		mode_index_ = a.cfg.rt_mode == 1 ? 1 : 0;
 		applied_mode_ = mode_index_;
 		auto& mode = col.at<Id("rtMode")>();
@@ -412,7 +409,7 @@ RealtimePage::RealtimePage(App& a) : app(&a) {
 			hint_color.color = pal().text_dim;
 			auto& hint = hint_color.child;
 			hint.text = "输入重采样到 16 kHz，输出按模型或设备采样率"
-				"自动换算（lib/rvc 实时引擎内完成）。降噪为官方 TorchGate 移植（sr=设备采样率、n_fft=4×zc、prop_decrease=0.9）。"
+				"自动换算（RVC 实时引擎内完成）。降噪为官方 TorchGate 移植（sr=设备采样率、n_fft=4×zc、prop_decrease=0.9）。"
 				"headless 自测：VOC_REALTIME_SELFTEST=1。";
 		}
 
@@ -499,7 +496,7 @@ void RealtimePage::apply_device_choices() {
 
 void RealtimePage::draw(const Rect& r) {
 	if (!app) return;
-	App& a = *app;
+	DesktopApp& a = *app;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 	const bool running = a.realtime.running || a.realtime.loading;

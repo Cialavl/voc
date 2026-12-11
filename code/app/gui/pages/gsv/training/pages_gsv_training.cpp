@@ -1,15 +1,13 @@
-#include "app/gui/pages/gsv/gsv_i18n.h"
-#include "app/gui/pages/gsv/training/page_gsv_training.h"
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.gui.pages.gsv.gsv_i18n;
+import voc.gui.pages.gsv.training.page_gsv_training;
+import voc.gui.platform;
+import voc.gui.theme;
 
-
-#include "lib/foundation/paths/fsutil.h"
-#include "lib/foundation/text/text.h"
-#include "app/gui/platform/dialog_service.h"
-#include "app/gui/theme/theme.h"
-
-#include <algorithm>
-#include <exception>
-#include <format>
+import voc.foundation.paths;
+import voc.foundation.text;
 
 namespace voc::ui {
 
@@ -54,7 +52,7 @@ void configure_slider(auto& slider, int min, int max) {
 
 } // namespace
 
-GsvTrainingPanel::GsvTrainingPanel(App& app) : app_(app),
+GsvTrainingPanel::GsvTrainingPanel(DesktopApp& app) : app_(app),
     graphs_(AppConfig::auto_gsv_train_graphs()),
     frontend_(app.cfg.gsv_frontend.empty() ? path_join(app.cfg.gsv_root, "out/models/frontend")
         : app.cfg.gsv_frontend),
@@ -168,7 +166,7 @@ GsvTrainingPanel::GsvTrainingPanel(App& app) : app_(app),
 }
 
 void GsvTrainingPanel::start() {
-    if (app_.gsv.active() || app_.gsv_runner.busy()) return;
+    if (app_.gsv_busy()) return;
     if (app_.training_job.busy()) return;
     using namespace gsv::train;
     const auto& params = params_[kind_];
@@ -262,7 +260,7 @@ void GsvTrainingPanel::draw(const Rect& rect, const std::string& suggested_datas
     auto& actions = form.at<Id("trainActions")>();
     actions.spacing = fs * 0.55f;
     const bool ready = !dataset_.empty() && (kind_ == 0 || !bases_[version_].empty());
-    setEnabled(actions.at<Id("run")>(), ready && !state.running && !app_.gsv.active() && !app_.gsv_runner.busy());
+    setEnabled(actions.at<Id("run")>(), ready && !state.running && !app_.gsv_busy());
     setEnabled(actions.at<Id("cancel")>(), state.running && !state.cancelling);
     std::error_code error;
     setEnabled(actions.at<Id("report")>(), !state.output.empty() &&

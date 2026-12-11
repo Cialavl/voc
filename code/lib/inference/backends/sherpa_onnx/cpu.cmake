@@ -1,2 +1,0 @@
-voc_library(voc_sherpa_onnx_cpu lib/inference/models/ct_transformer/punctuation/asr_punctuation.cpp)
-target_link_libraries(voc_sherpa_onnx_cpu PRIVATE voc_foundation)

@@ -13,28 +13,28 @@
 | `app/main.cpp` | GUI 和 CLI 的共同入口 |
 | `app/gui/` | 窗口、导航、页面布局模板、控件与页面任务回传 |
 | `app/cli/` | 命令行参数与终端输出 |
-| `lib/workflows/` | 合成、变声、转写、音色工坊、资产和设置业务 |
-| `lib/inference/` | 推理接口、CPU 静态后端、GPU DLL 加载及模型实现 |
-| `lib/training/` | GSV 合成训练与 RVC 变声训练 |
-| `lib/audio/` | 解码、波形、设备和播放 |
-| `lib/tasks/` | 后台执行、取消和结果回传 |
+| `backend/workflows/` | 合成、变声、转写、音色工坊、资产和设置业务 |
+| `backend/inference/backends/` | 各 SDK 的通用会话、设备和执行能力 |
+| `backend/inference/models/` | 各模型的权重、输入输出和推理组件 |
+| `backend/inference/service/` | 应用侧的推理会话、设备选择和 GPU DLL 加载 |
+| `backend/training/` | GSV 合成训练与 RVC 变声训练 |
+| `backend/audio/` | 编解码、重采样、音频分析、设备和播放 |
+| `backend/tasks/` | 后台执行、取消和结果回传 |
+
+各模块的 `CMakeLists.txt` 声明本目录的目标、源文件和链接依赖。共享模块接口由所属目录的 `interfaces.cmake` 登记。主程序的两阶段部署入口在 `app/bundle.cmake`。
+
+项目自有 C++ 接口在 `.ixx` 中声明，通过命名模块共享。各翻译单元用 `import std;` 引入标准库。外部 SDK 在使用处引入所需的声明或宏。
 
 ## 构建
 
-在 `code/` 下使用 `release` 工作流。Visual Studio 使用同名预设后执行全量生成。
+在 Visual Studio 2026 的 x64 开发者终端进入 `code/`，使用 CMake 4.5+ 和 Ninja。CMake 根据 `import std;` 自动构建 MSVC 标准库模块。
 
 ```powershell
-cmake --workflow --preset release
+cmake -S . -B ../out/build/voc-ninja -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build ../out/build/voc-ninja --config Release --target voc_bundle --parallel 16
 ```
 
-工作流先构建 `voc.exe`，再自动配置并构建各推理引擎的 GPU DLL。两个阶段各使用 16 个并行作业。主程序和 GPU 构建分别使用 `../out/build/voc/` 与 `../out/build/voc_modules/`，发布目录为 `../out/bin/`。
-
-分开执行配置与构建也使用同名预设。
-
-```powershell
-cmake --preset release
-cmake --build --preset release --parallel 16
-```
+配置时自动检测 CUDA Toolkit。构建先生成 `../out/bin/voc.exe` 并部署 CPU 运行库。检测到兼容的 Toolkit 时，再用独立缓存 `../out/build/voc-ninja/gpu/` 配置 GPU 模块及其依赖，构建并部署四个引擎 DLL。两个构建阶段各使用 16 个并行作业。缺少兼容的 Toolkit 时自动跳过 GPU 阶段。
 
 仅构建 CPU 主程序时，配置后指定 `--target voc`。
 
@@ -43,16 +43,20 @@ cmake --build --preset release --parallel 16
 | 缓存变量 | 默认值 |
 |---|---|
 | `CPP_LIBS_ROOT` | `C:/Cpp_Libs/mt/lib/Release` |
+| `VOC_CT2_CPU_ROOT` | `<CPP_LIBS_ROOT>/ctranslate2-4.9.1-cpu-static-openblas`，主程序使用的 CPU SDK |
+| `VOC_CT2_STATIC_ROOT` | `<CPP_LIBS_ROOT>/ctranslate2-4.9.1-static-openblas`，GPU DLL 使用的 CUDA SDK |
+| `RVC_FFMPEG_ROOT` | `<CPP_LIBS_ROOT>/ffmpeg-8.1-lgpl-static`，Release /MT 静态 FFmpeg |
+| `GSV_SNDFILE_ROOT` | `<CPP_LIBS_ROOT>/libsndfile-1.2.2-static`，Release /MT 静态 libsndfile 及 Ogg、Vorbis、FLAC、Opus |
 | `LIBTORCH_ROOT` | `<CPP_LIBS_ROOT>/libtorch` |
-| `MKUI_SOURCE_DIR` | 与部署目录同级的 `imgui_mk` 源码树，存在时参与编译 |
-| `MKUI_ROOT` | `<CPP_LIBS_ROOT>/mkui`，缺少源码树时查找此 SDK |
+| `MKUI_ROOT` | `<CPP_LIBS_ROOT>/mkui`，提供 C++23 模块 `mkui`、目标 `Mk::mkui` 和 `setFontFallbacks` 的本地安装包 |
+| `Assimp_DIR` | 从 `<CPP_LIBS_ROOT>/assimp` 自动查找包配置。安装位置不同时可指定配置目录 |
 | `GLFW_SOURCE` | `C:/Cpp_Libs/src/glfw-3.5.1` |
-| `CUDA_LIB_DIR` | `C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.3/lib/x64` |
+| `CUDAToolkit_ROOT` | CMake 自动查找 CUDA 13.x（最低 13.3），也可指定安装根目录 |
 | `ONEMPI_LIB_DIR` | `C:/Program Files (x86)/Intel/oneAPI/compiler/latest/lib` |
 | `TVLIB_WITH_CUDA` | `OFF`（CPU 推理不链接 libtorch 的 CUDA 部分，见下） |
 | `VOC_WHISPER_CUDA` | `OFF`（whisper.cpp ASR 走 CPU；ON 才用 CUDA 后端，exe 启动会依赖 CUDA DLL） |
 
-本机默认从同级 `imgui_mk` 源码树编译 `Mk::wg2`。源码在其他位置时，配置 `-DMKUI_SOURCE_DIR=<源码目录>`。使用预装 SDK 时将该变量设为空，并将 `MKUI_ROOT` 指向包含 `ChromeSlot` 和 `canvas.h` 的兼容安装。
+工作台通过 `import mkui;` 使用已安装的 `Mk::mkui` 静态库。默认安装位置是 `C:/Cpp_Libs/mt/lib/Release/mkui`，其 Assimp 依赖由 CMake 在本地解析。几何缓存和字体接口的限制见[模块版 MKUI 适配报告](../docs/MKUI模块版适配报告.md)。
 
 只支持 `/MT`（静态 CRT）：`C:\Cpp_Libs\mt` 下的预编译包都是 `/MT`，
 Debug(`/MTd`) 会 CRT 冲突，因此工程只保留 `Release` / `RelWithDebInfo` 两种配置。
@@ -66,9 +70,27 @@ cufft64_12 / cusparse64_12 / cusolver64_12 / nvrtc64_130_0，没装 CUDA / 没 N
 
 ### 发行与各引擎的 GPU 模块
 
-`release` 的 GPU 阶段在 `../out/gpu/bin/` 构建 `voc_ggml_gpu.dll`、`voc_ct2_gpu.dll`、`voc_torch_gpu.dll` 和 `voc_onnxruntime_gpu.dll`，成功后部署到主程序同目录。LibTorch CUDA 模块提供 GSV 合成和训练、RVC 离线和实时变声及训练。ONNX Runtime 模块接入 DirectML，原生运行库由 `VOC_ORT_DML_ROOT` 指定。龙猫 3.5B 使用 CPU AOT。
+GPU 阶段在 `../out/gpu/bin/` 构建 `voc_ggml_gpu.dll`、`voc_ct2_gpu.dll`、`voc_torch_gpu.dll` 和 `voc_onnxruntime_gpu.dll`，成功后部署到主程序同目录。LibTorch CUDA 模块提供 GSV 合成和训练、RVC 离线和实时变声及训练。ONNX Runtime 模块接入 DirectML，原生运行库由 `VOC_ORT_DML_ROOT` 指定。龙猫 3.5B 使用 CPU AOT。
 
-从项目根目录运行 `pwsh -File code/tools/package_cpu.ps1` 生成发行包。打包脚本优先选用完整 GPU 模块。主程序按需加载模块，CUDA 功能使用本机 NVIDIA 驱动和 CUDA 运行库。HuBERT 数据准备的 CPU 降混和重采样由 `voc_audio.lib` 提供。
+从项目根目录运行以下命令，CMake 会先构建主程序和当前配置启用的引擎，再把可执行文件、运行库、第三方许可和使用说明打包到 `dist/voc/`。
+
+```powershell
+cmake --build out/build/voc-ninja --config Release --target voc_package --parallel 16
+```
+
+已有构建产物时，可用 `cmake --install out/build/voc-ninja --config Release --component VocRuntime --prefix D:/dist/voc` 安装到指定目录。发行规则见 [app/package.cmake](app/package.cmake)。CUDA 功能使用本机 NVIDIA 驱动和 CUDA 运行库。HuBERT 数据准备的 CPU 降混和重采样由 `voc_audio.lib` 提供。
+
+### FunASR 转写与 GSV 推理运行时
+
+Fun-ASR-Nano 和 Paraformer 使用 voc_funasr_cpu.dll 在工作台进程内转写。模型源码位于 `backend/inference/models/funasr` 和 `models/fsmn_vad`。服务组合模型，静态 `backends/ggml` 负责 CPU 图执行，`backends/llama_cpp` 为 Nano 提供 Qwen 解码会话，funasr/punc 中的 Sherpa-ONNX 和 ONNX Runtime 提供标点恢复。运行 voc gsv-asr --help 查看参数。
+
+| CMake 缓存变量 | 离线构建使用的本地依赖 |
+| --- | --- |
+| `VOC_FUNASR_SOURCE_DIR` | 默认 `C:/Cpp_Libs/src/FunASR-a57c05bf`。使用 FunASR `runtime-llamacpp-v0.2.6` 的 `runtime/llama.cpp/` 和仓库根目录的 `LICENSE`。[上游源码](https://github.com/modelscope/FunASR/tree/a57c05bfe2a91b5e0cb0983479634eba3e28ede5/runtime/llama.cpp) |
+| `VOC_LLAMA_ROOT` | 默认 `${CPP_LIBS_ROOT}/llamacpp-funasr-cpu-803b7fca`。使用上游固定的 llama.cpp 提交，以 Release、`/MT`、静态 CPU 后端和 AVX2 构建并安装其 CMake 包。[对应版本](https://github.com/ggml-org/llama.cpp/tree/803b7fcae893e9caaee3921779628fef83ac0965) |
+| `VOC_SHERPA_ONNX_ROOT` | 默认 `${CPP_LIBS_ROOT}/sherpa-onnx-1.12.20`。使用 Windows x64 shared no-tts SDK 的头文件和 `lib/sherpa-onnx-c-api.dll`。标点 DLL 与工作台共用 `${CPP_LIBS_ROOT}/onnxruntime` 的 CPU 运行库。[SDK 发行版](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.12.20) |
+
+GSV 合成使用当前 LibTorch 在进程内完成声学推理和自回归解码，批量解码的投影也由 LibTorch 计算。合成参考音和训练数据准备均在进程内加载 `ssl.pt` 提取 HuBERT 特征。训练数据准备页选择 CPU 时使用主程序链接的 LibTorch，选择 CUDA 或指定包含 CUDA 的分片时加载同进程的 `voc_torch_gpu.dll`。[参考音提取](backend/inference/models/gsv/common/reference_audio/features.cpp) · [训练设备选择](backend/training/service/prepare_dataset.cpp) · [训练特征提取](backend/training/synthesis/gsv/common/dataset/prepare_dataset.cpp)
 
 ## 界面（按模块导航）
 
@@ -132,7 +154,7 @@ out\bin\voc.exe
 
 ## 变声（RVC，左侧「变声」页）
 
-把任意音频（WAV/FLAC/MP3/M4A/AAC/WMA…）转成 RVC 模型的目标音色，引擎位于 `lib/inference/models/rvc/common`（进程内推理，无 Python / 无子进程）：
+把任意音频（WAV/FLAC/MP3/M4A/AAC/WMA…）转成 RVC 模型的目标音色，引擎位于 `backend/inference/models/rvc/common`（进程内推理，无 Python / 无子进程）：
 
 1. 选择输入音频（WAV/FLAC/MP3/M4A/AAC/WMA…；WAV 走内置读取器，非 WAV 走 Windows Media Foundation 解码）；
 2. 选择 **RVC 包根目录**（含 `assets/hubert_base` 与 `assets/rmvpe`）、`.pth` 模型，可选 `.index`；
@@ -151,25 +173,21 @@ out\bin\voc.exe
   显存 2055→1121 MiB）；本机 RTX 5060 上 auto→fp16（**默认行为变化**，旧基线用 off 复现）；
 - **推理索引（省略即自动匹配）**：索引行留空时按官方 `get_index_path_from_model` 规则在 `<RVC包>/assets/indices`、
   `<RVC包>/logs`、模型目录里自动找 `added_*` 索引（显式 trained→added 替换）；找不到时报可读错误（选索引或把
-  索引率调 0）。「索引混合率」默认 **0.75**（官方默认）。CLI 对应 `--index`（可省略）/`--index-root`/`--index-rate`；
-  细节见 [lib/inference/models/rvc/common/README.md](lib/inference/models/rvc/common/README.md)「推理索引自动匹配」；
+  索引率调 0）。「索引混合率」默认 **0.75**（官方默认）。
+  细节见 [backend/inference/models/rvc/common/README.md](backend/inference/models/rvc/common/README.md)「推理索引自动匹配」；
 - **f0 提取方法**：页面「f0 提取方法」下拉 = `rmvpe`（默认，稳定）/ `pm`（Praat AC 的 C++ 移植）/
-  `fcpe`（torchfcpe 导出图），持久化到 settings.ini 的 `rvc_f0_method`（0/1/2）；CLI 对应
-  `--f0-method pm|fcpe`。pm 与官方 parselmouth 逐帧对拍一致（清浊 100%、f0 相对误差 ≤5.3e-6），语义比
-  rmvpe 保守（真实语音清浊一致率 82.5%，双方都判浊的帧上 f0 中位差 0.106 半音）；实时 worker 三方法均支持
-  （协议 0/1/2 = rmvpe/fcpe/pm）。实现见 [lib/inference/models/rvc/common/README.md](lib/inference/models/rvc/common/README.md)；
-- **输入格式**：WAV 走原内置读取器（PCM16/24/32、float32/64、EXTENSIBLE，数值与以前逐位一致）；FLAC/MP3/M4A/AAC/WMA 等走 Windows Media Foundation（`lib/rvc/src/core/audio_decode.cpp`，动态加载 mfplat/mfreadwrite，**零新增链接依赖**）。非 WAV 优先按 PCM16 解码 ⇒ **无损 FLAC 与等价 WAV 的转换输出 md5 完全相同**；MP3/AAC 有编码器 delay 不裁剪（约 20–40 ms 前置偏移，音高轮廓与 WAV 输入中位差 <0.1 半音）。错误（缺 MF/不支持容器/损坏）以可读中文进日志。详见 [lib/inference/models/rvc/common/README.md](lib/inference/models/rvc/common/README.md) 的「输入格式（多格式解码）」；
+  `fcpe`（torchfcpe 导出图），持久化到 settings.ini 的 `rvc_f0_method`（0/1/2）。pm 与官方 parselmouth 逐帧对拍一致（清浊 100%、f0 相对误差 ≤5.3e-6），语义比
+  rmvpe 保守（真实语音清浊一致率 82.5%，双方都判浊的帧上 f0 中位差 0.106 半音）。实时变声支持这三种方法。实现见 [backend/inference/models/rvc/common/README.md](backend/inference/models/rvc/common/README.md)；
+- **输入格式**：WAV 走原内置读取器（PCM16/24/32、float32/64、EXTENSIBLE，数值与以前逐位一致）；FLAC/MP3/M4A/AAC/WMA 等走 Windows Media Foundation（`backend/inference/models/rvc/common/src/core/audio_decode.cpp`，动态加载 mfplat/mfreadwrite，**零新增链接依赖**）。非 WAV 优先按 PCM16 解码 ⇒ **无损 FLAC 与等价 WAV 的转换输出 md5 完全相同**；MP3/AAC 有编码器 delay 不裁剪（约 20–40 ms 前置偏移，音高轮廓与 WAV 输入中位差 <0.1 半音）。错误（缺 MF/不支持容器/损坏）以可读中文进日志。详见 [backend/inference/models/rvc/common/README.md](backend/inference/models/rvc/common/README.md) 的「输入格式（多格式解码）」；
 - 默认 CPU fp32（约 0.9× 实时）；CUDA 设备上精度默认 auto（新卡→fp16，见上）。要 GPU：构建时加 `-DTVLIB_WITH_CUDA=ON`（exe 会依赖 CUDA DLL），
   再把「推理设备」切到 CUDA；未启用 CUDA 的构建会**自动回退 CPU** 并在日志里说明原因；
-- **CLI 目录批处理**（**仅开发构建** `-DRVC_BUILD_CLI=ON`；产品只交付 voc.exe，默认不构建）：`rvc_cli convert --input <目录> --out-dir <目录> [--recursive] [--overwrite]` 可批量转换目录内 wav/flac/mp3/m4a/aac/wma/mp4（输出 `<stem>_rvc.wav`，递归保留子目录结构；已存在输出默认跳过、`--overwrite` 覆盖；失败不中断并在末尾汇总，全部成功 exit 0 / 有失败 exit 1；模型只加载一次，批处理时每个文件前重置 `--seed` 以保证与单文件逐字节一致）。详见 [lib/inference/models/rvc/common/README.md](lib/inference/models/rvc/common/README.md) 的「目录批处理」；
-- **输出格式（task-33）**：CLI 新增 `--format wav|flac|mp3|m4a`、`--wav-bits 16|24|32f`、`--bitrate <kbps>`
-  与 `--probe-formats`。默认仍输出 **WAV 16-bit（旧行为不变）**；WAV 24-bit PCM / 32-bit float 纯 C++
+- **输出格式（task-33）**：变声页支持 WAV、FLAC、MP3、M4A 和编码器探测。默认仍输出 **WAV 16-bit（旧行为不变）**；WAV 24-bit PCM / 32-bit float 纯 C++
   写出（16-bit 量化与旧路径逐位一致）；FLAC/MP3/M4A 走 Windows Media Foundation（动态加载，零新增
   链接依赖）：FLAC 无损（解码与 WAV16 逐样本一致）、M4A 为 AAC/MP4、MP3 因本机 SinkWriter 拒绝 PCM
   输入改用 MP3 编码器 MFT 直接写帧（双声道=单声道复制，约 1201 样本编码器 delay）。本机探测
   MP3/AAC/FLAC 编码器均可用；PyAV/soundfile 验证 6 种输出全部可解码（有损 SNR MP3 27.8dB /
   M4A 32.5dB）。批处理命名 `<stem>_rvc.<格式>`；`--wav-bits` 仅 WAV 生效。详见
-  [lib/inference/models/rvc/common/README.md](lib/inference/models/rvc/common/README.md) 的「输出格式」节。
+  [backend/inference/models/rvc/common/README.md](backend/inference/models/rvc/common/README.md) 的「输出格式」节。
 - 维护/冒烟用的环境变量：`VOC_RVC_AUTORUN=1` + `VOC_RVC_INPUT=<wav/flac/mp3…>` 会在启动后自动跑一次转换（参数取自设置）。
 - **GUI 入口**：变声页已提供「模型工具」页签（merge / extract-small；Wave1 起支持 sr/f0/info/version 与
   extract 的 info/no-half）与目录批量转换（task-32）；「输出格式」下拉（WAV 16/24/32f、FLAC、MP3、M4A）+
@@ -177,29 +195,20 @@ out\bin\voc.exe
   夜修复 save 缺键）；「进阶」折叠区含复现种子、CUDA 卡号、x_pad/x_query/x_center/x_max 切段覆盖与
   「探测输出格式编码器（--probe-formats）」按钮；索引行提示「留空=自动匹配」。
 
-### 模型工具（CLI：merge / extract-small）
+### 模型工具
 
-官方 WebUI「模型融合 / 提取小模型」的纯 C++ 等价实现（`lib/rvc` 的 `io::merge_models /
-io::extract_small_model`，CLI 子命令）——不需要 Python：
-
-```powershell
-# 融合：alpha×A + (1-alpha)×B（去 enc_q、half、config 取 A、speaker_info 两边一致时保留）
-out\bin\rvc_cli.exe merge --model-a a.pth --model-b b.pth --out merged.pth --alpha 0.5 --info "merged"
-
-# 提取小模型：训练检查点/savee → 推理 savee（去 enc_q、half、官方 process_ckpt 硬编码 config）
-out\bin\rvc_cli.exe extract-small --model G_2333333.pth --out small.pth --sr 48k --version v2 --f0 1
-```
+变声页提供模型融合和小模型提取，分别调用 io::merge_models 和 io::extract_small_model。
 
 - 与官方 `train/process_ckpt.py::merge / extract_small_model` **实际调用官方函数对拍：49 项检查全 PASS**
   （weight 逐张量 bitwise 全等、dtype 全 float16、无 enc_q、config/sr/f0/version/info/speaker_info 全等；
   alpha=0/1 分别恒等于 A/B 的 half 权重；官方 merge/extract 的 `sr` 是 UI 字符串 "48k"，本实现逐字段
   一致；官方 savee/trainer 的 `sr` 仍是 int 48000）；
 - 产物 `torch.load` 可读、官方 net_g `load_state_dict(strict=False)` 仅缺 enc_q（官方推理同路径）；
-  C++ `rvc_cli convert`（= 变声页 `Synthesizer::load` 路径）对 extracted/merged 均成功变声
+  C++ 变声页的 `Synthesizer::load`对 extracted/merged 均成功变声
   （7.98s@48k，CUDA fp32 RTF≈0.16-0.19）；
 - `--sr/--f0/--version` 默认从权重/metadata 推断（text 通道/ups+noise kernel 组合/NSF 结构），显式
   指定时校验一致；`--no-half` 仅供调试；`--force` 覆盖；`extract-small` 也接受 savee 输入（官方只
-  接受训练检查点，属 C++ 扩展）；详见 [lib/inference/models/rvc/common/README.md](lib/inference/models/rvc/common/README.md) 的「模型工具」节。
+  接受训练检查点，属 C++ 扩展）；详见 [backend/inference/models/rvc/common/README.md](backend/inference/models/rvc/common/README.md) 的「模型工具」节。
 
 ## 训练（RVC，纯 C++）
 
@@ -212,7 +221,7 @@ out\bin\rvc_cli.exe extract-small --model G_2333333.pth --out small.pth --sr 48k
    `assets/weights/f0G48k_trainbase.pth`（560 张量：G + enc_q）；没有 enc_q 的底模会自动退回纯 GAN/L1（无 KL）；
 4. 训练轮数 / batch / 学习率 / 保存频率 save_every_epoch / 数据集时长上限 / 最多段数 / 训练集类型（自动/单说话人目录/多说话人根）/ 设备（CPU/CUDA）/「GAN 微调」「训练后构建 index」→「开始训练」；CPU/CUDA 高级项含 AMP 三态、AMP 初始 scale、GPU 数据缓存预算。
 
-产物：`out/rvc_train/models/rvc_<时间戳>.pth`（savee 格式，**「变声」页/CLI 可直接加载**，Python torch.load 也兼容）
+产物：`out/rvc_train/models/rvc_<时间戳>.pth`（savee 格式，**「变声」页可直接加载**，Python torch.load 也兼容）
 + 官方工作流索引 `trained_IVF*.index` / `added_IVF*_Flat_nprobe_1_<模型名>_v2.index`（可被 Python faiss 与
 C++ reader 读取；兼容 `get_index_path_from_model` 的 `_<experiment>_v2` 匹配），并额外留一个
 `<模型名>.index` **硬链接**兼容别名（旧路径/文档继续可用）；带 enc_q 的底模训练出的 pth 保留 enc_q
@@ -238,22 +247,22 @@ C++ reader 读取；兼容 `get_index_path_from_model` 的 `_<experiment>_v2` �
 - 验证：`rvc_test_train_multispeaker`（38 PASS，2026-11-24 实测；Wave1 断言已同步 Auto=110/显式覆盖但未重建）
   + `rvc_test_train_dataset` 的 `multispeaker_*` 用例（72 PASS 内，含 Auto=110、config[-3]=110、speaker_info）
   + GUI AUTORUN（2 说话人 repeat=3 → `added_..._spkid0.index`/`added_..._spkid2.index`，Python `torch.load` 校验通过）。
-  细节见 [lib/inference/models/rvc/common/README.md](lib/inference/models/rvc/common/README.md) 的「多说话人训练」节与台账 §3.15/§3.43。
+  细节见 [backend/inference/models/rvc/common/README.md](backend/inference/models/rvc/common/README.md) 的「多说话人训练」节与台账 §3.15/§3.43。
 
 ### 训练数据入口：官方 filelist/npy 互操作（2026-11-25 Wave1）
 
-- `rvc_cli assemble-dataset --out-dir <exp> --official-layout [--config-template <config.json>]`：除私有 `manifest.json` 外，
+- 组装训练数据时可选官方布局：除私有 `manifest.json` 外，
   按官方 `webui.py:1169-1273` 布局写 `0_gt_wavs/1_16k_wavs/2a_f0/2b-f0nsf/3_feature{256,768}` + `filelist.txt`
   （5/6 字段、反斜杠双写、多说话人第 6 字段 speaker_name、repeat 行重复）+ `config.json`（多说话人 110 行 + speaker_info）；
-- `rvc_cli train-model --filelist <filelist.txt>`：直接吃官方 filelist 训练（与 `--manifest` 二选一，都给 exit 2）；
-- `rvc_cli train-index --feature-dir <3_feature*> [--speaker-manifest <json>] [--version v1|v2]`：从官方 npy 目录建索引；
+- 训练库可直接读取官方 filelist。
+- 索引训练可读取对应版本的官方 npy 特征目录。
 - `--n-process N`（0=自动 ceil(n_cpu/1.5)、1=串行）用于 preprocess/prepare-dataset/extract-f0/extract-features 并行；串行/并行产物逐字节一致；
-- 训练 AMP 三态默认 **Auto**（官方 `get_training_dtype` GPU 规则；CLI `--amp`=On / `--no-amp`=Off，GUI 同样三态）；
+- 训练 AMP 三态默认 **Auto**（按官方 `get_training_dtype` GPU 规则选择，可在训练页手动开关）；
 - 验证：`rvc_test_train_dataset` **72 PASS/0 FAIL**（官方布局读写、npy 与私有 feats 逐位一致、官方 filelist 直训 1 epoch、
-  `multispeaker_*` Auto=110）；Python 官方 `load_filepaths_and_text` 验收 **4 布局 FAIL=0**。细节见 [lib/inference/models/rvc/common/README.md](lib/inference/models/rvc/common/README.md)。
+  `multispeaker_*` Auto=110）；Python 官方 `load_filepaths_and_text` 验收 **4 布局 FAIL=0**。细节见 [backend/inference/models/rvc/common/README.md](backend/inference/models/rvc/common/README.md)。
 
 实现（当前版本）：
-- 训练链在 `lib/training/conversion/rvc`：数据集（HuBERT 768 / RMVPE f0 / 48k 波形 / log-mel，官方 mel 口径
+- 训练链在 `backend/training/conversion/rvc`：数据集（HuBERT 768 / RMVPE f0 / 48k 波形 / log-mel，官方 mel 口径
   center=False + reflect pad、n_mels 32k=80/40k=125/48k=128，RVC 预处理 48Hz 高通 + 峰值归一化）+
   **官方 RVC 训练前向**（enc_q 后验 z → flow 正向 z_p → dec 吃 z；enc_p 先验 → KL）+ GAN（按底模版本选官方 MPD V1/V2）+
   mel L1 / 对抗 / 特征匹配 / RMS 响度辅助 + AdamW；前 1 个 epoch 只做 L1（GAN warmup）；
@@ -293,12 +302,12 @@ C++ reader 读取；兼容 `get_index_path_from_model` 的 `_<experiment>_v2` �
   两次回归区间）：AMP 显存峰值 -20%（2803MB vs 3525MB）、wall 与 fp32 持平（6.74–7.18s vs
   5.90–6.93s，小段长 GPU 未饱和）、step1 loss 相对差 1.55%（<2%）；GPU cache wall 在噪声范围内
   （6.70–8.44s，无稳定加速），但 loss 与 fp32 逐位相同；AMP 导出 savee 可重载、AMP+断点续训可用。
-  默认关不影响 fp32 数值路径与既有回归；详见 `lib/inference/models/rvc/common/README.md` 的「训练性能（P1-8）」节。
+  默认关不影响 fp32 数值路径与既有回归；详见 `backend/inference/models/rvc/common/README.md` 的「训练性能（P1-8）」节。
 - **P1-8 AMP 小项（task-30）**：`TrainOptions.amp_init_scale`（默认 65536=官方；可调低让极短训练
   也产生有效 step，实测 512 + 4 step → 跳过 1 / 应用 3）；连续跳过 generator step ≥5 且尚无有效
   step 时打印「极短训练可能全部被跳过」warning，整轮 `generator_steps_applied==0` 再打「模型未更新」
   warning；`rvc_test_train_smoke` 的 AMP 用例断言 `generator_steps_applied>0`（默认 12 step 用例 +
-  `amp_init_scale=512` 的 4 step 用例）并校验默认配置下出现短训练告警日志。训练页已暴露该参数（Wave1「AMP 初始缩放」滑条 256–1048576，默认 65536；AMP 强制关时置灰）；CLI `rvc_cli train-model --amp-init-scale <N>` 亦可设置。
+  `amp_init_scale=512` 的 4 step 用例）并校验默认配置下出现短训练告警日志。训练页已暴露该参数（Wave1「AMP 初始缩放」滑条 256–1048576，默认 65536；AMP 强制关时置灰）。
 - 训练完成自动构建 faiss index，对齐官方 `train/train_index.py` 工作流：
   `trained_IVF{n}_Flat_nprobe_1_<exp>_v2.index`（ntotal=0 的 quantizer）+ `added_IVF...`（全部特征，
   ID 稠密）+ `<模型名>.index` 硬链接别名；>200000 条特征先做 MiniBatchKMeans 预聚类
@@ -381,12 +390,11 @@ GSV fp16 三态/引擎 FP16 原因与模块表/高级参数（batch/threshold/sp
 
 ## 语音合成（GPT-SoVITS v5，左侧「语音合成」页）
 
-GSV 引擎源码已集成进 `code/lib/inference/models/gsv/common`，只编译 voc 实际使用的四个静态库：
+GSV 引擎源码已集成进 `code/backend/inference/models/gsv/common`，只编译 voc 实际使用的四个静态库：
 `gsv_core` / `gsv_frontend` / `gsv_engine` / `gsv_checkpoint_io`；
 `gsv_cpp` 原工程保持独立、不修改，不再要求先构建它。
 
-- Open JTalk / fastText 第三方源码不复制进 voc；默认由 CMake FetchContent 下载，
-  也可用 `-DVOC_GSV_DEPS_ROOT=<deps>/src` 指向本地源码；
+- Open JTalk 和 fastText 优先链接本地预编译 SDK，也可用 `GSV_OPENJTALK_SOURCE` 和 `GSV_FASTTEXT_SOURCE` 指定本地源码。缺少依赖时，CMake 在配置阶段报告相应路径。
 - CPU 基础构建仍然不链接 CUDA；GPU 合成由 `gsv_gpu.dll` 运行时模块提供；
 - 模型路径仍按 `GSV_ROOT`/工作区自动探测，与源码构建无关。
 - 页面参数：模型目录/版本（v5turbo / v5dev）、设备（CPU/CUDA）、参考音（WAV 或非 WAV，Wave1 起文件对话框放开）
@@ -397,7 +405,7 @@ GSV 引擎源码已集成进 `code/lib/inference/models/gsv/common`，只编译 
   无变体时由 CFM 单步前向执行运行时 Euler 采样（官方同口径；CUDA 会话走 `cfm_cuda.pt` 的 GPU 原生采样）。
 - **fp16 三态持久化（task-22）**：页面「半精度 fp16」= auto/on/off（默认 auto），写入 settings.ini 的 `gsv_use_fp16`；
   传给 `gsv::Request.fp16`。CPU 引擎恒 fp32（官方 TTS_Config 同口径）；CUDA 引擎会话按 auto（官方 device_config
-  规则）/on（强制，CPU 会 Warning 降级）/off。**gsv_gpu.dll ABI v2+ 已传 precision 三态**（gpu_abi.h:35-45、app.cpp:1564-1565）；
+  规则）/on（强制，CPU 会 Warning 降级）/off。**gsv_gpu.dll ABI v2+ 已传 precision 三态**（模块 `gsv`）；
   旧 DLL（v1）收不到所选精度时回退 Auto。
 - CUDA：通过 `gsv_gpu.dll` 动态加载（候选 = `GSV_GPU_DLL` → exe 同目录 → `<gsv_root>/out/bin`），缺失/无 GPU 自动回退 CPU；
   采样参数（top_p/temperature/repetition/fragment/sample_steps/cfg_rate）与 fp16 经 ABI v2/v3 传递；
@@ -449,20 +457,6 @@ $base = @("--infer","--ref-audio","input\ref\ref.wav","--ref-text-file","input\r
 - 回归：`& $py tools\py\verify_gsv_parity.py --report out\tmp\verify.md --json out\tmp\verify.json`
   （加 `--train-smoke` 打开训练冒烟；报告默认写 `gsv_cpp/docs/verification_report.md`）。
 
-## 目录
-
-| 路径 | 内容 |
-|---|---|
-| `CMakeLists.txt` | 唯一构建入口：`voc` 可执行目标（GUI + 命令行双入口）+ 子工程 `lib/inference/models/longcat/longcat_3.5b` |
-| `lib/inference/models/longcat/longcat_3.5b/` | 文本生成音频静态库（子工程）：`include/tvlib/` 公共接口，`src/` 实现，可单独 install 成 cmake 包 |
-| `lib/rvc/` | RVC 变声引擎（合并自 RVC WebUI 的 `rvc_cpp/`）：静态库 `rvc`；`rvc_cli`/`rvc_api`/`rvc_worker` 是开发工具，默认不构建（`RVC_BUILD_CLI/API/WORKER=ON` 才编），见 [lib/inference/models/rvc/common/README.md](lib/inference/models/rvc/common/README.md) |
-| `src/main.cpp` | 入口：主题、字体、快捷键、文件拖入、测试钩子 |
-| `src/app.*` | 应用状态机：音色库、推理进度、结果、日志 |
-| `src/core/` | 基础层：UTF-8 路径、文本、配置、WAV 解码播放、音色库扫描 |
-| `src/rvc/` | RVC 变声运行器：后台线程、模型缓存、WAV 读写（调用 `lib/rvc`） |
-| `src/ui/` | 表现层：shell（顶栏/侧栏/状态栏）、九个页面、自绘组件、主题 |
-| `tools/gen_glyphs.mjs` | 重新生成界面字形子集 `app/gui/theme/glyphs.h` |
-
 ## 调用链
 
 ```
@@ -474,7 +468,7 @@ UI 线程                                 推理线程
   App::apply_event()                       （取消走 std::stop_token，步与步之间生效）
 ```
 
-- 引擎只通过 `lib/inference/models/longcat/longcat_3.5b/include/tvlib/tts.h` 暴露接口，torch / sentencepiece 依赖锁在 `lib/inference/models/longcat/longcat_3.5b/src/detail/torch_backend*.cpp`。
+- LongCat 通过 `tvlib.runtime` 提供公开接口。`text_encoder/`、`dit/` 和 `vae/` 分别负责文本编码、DiT 计算和音频编解码，`src/model/` 负责合成编排。[LongCat 目录](backend/inference/models/longcat/longcat_3.5b/README.md)
 - 阶段：加载 → 编码参考音 → 载入 DiT → 扩散采样 → 解码 → 保存。UI 的进度条与阶段条直接由事件驱动，不再解析 stdout 文本。
 - 长文本：`Engine` 先按「单段容量 + token 预算」规划分段（整句优先，超长句按子句/词/字符降级，不丢字），
   再逐段生成、裁尾静音后拼接；`plan` / `chunk` 事件把段数与当前段号推给 UI，进度条按「已完成段数 + 段内步进」计算。
@@ -494,20 +488,20 @@ out\bin\voc.exe vocsp --raw audio_text\raw --voices audio_text\voices --whisper 
 `````
 
 - `vocsp`：从 `raw/{角色}/{角色}.mp4 + .txt` 生成音色包（Media Foundation 解码 → 能量谷顺序分割 → profile.pt）。
-- Whisper 校验后端：装好 `WHISPER_ROOT` 后自动启用，构建方法见 [whisper.cpp-构建与集成](../docs/whisper.cpp-构建与集成.md)。
+- Whisper 校验后端通过 `WHISPER_ROOT` 接入本地 SDK。构建规则见 [GGML CPU 后端](backend/inference/backends/ggml/cpu.cmake)。
 - 没有 whisper 时用「时长贴合 + 静音程度」启发式打分，接口 `AsrVerifier` 不变。
 ## 运行期补丁
 
-`lib/inference/models/longcat/longcat_3.5b/src/detail/link_stubs.cpp` 提供静态链接 libtorch 需要的三个补丁符号：CUPTI 桩、`fmt::vwindows_error`、
+`backend/inference/backends/torch/link_stubs.cpp` 提供静态链接 libtorch 需要的三个补丁符号：CUPTI 桩、`fmt::vwindows_error`、
 mimalloc 的对齐分配器实现。文件里有逐条说明，改链接参数前先读它。
 命令行模式与 GUI 复用同一份源码与静态库。
 
 ## tvlib（文本生成音频库）
 
-音频推理链已抽成子工程 `lib/inference/models/longcat/longcat_3.5b`，`voc` 通过公共接口调用，不再自己编译引擎源码：
+音频推理链已抽成子工程 `backend/inference/models/longcat/longcat_3.5b`，`voc` 通过公共接口调用，不再自己编译引擎源码：
 
-- 构建时自动一起编译：`cmake --build --preset release` 会产出 `out/lib/inference/models/longcat/longcat_3.5b.lib`（/MT，Release）。
-- 单独布库：`cmake --build --preset release --target tvlib`；`lib/inference/models/longcat/longcat_3.5b` 里的示例工具 `tv_demo` 默认不构建（`-DTVLIB_BUILD_TOOLS=ON` 可打开）。
+- 构建主程序时一并生成 `../out/lib/tvlib.lib`（/MT，Release）。
+- 单独构建静态库可运行 `cmake --build ../out/build/voc-ninja --config Release --target tvlib --parallel 16`。配置时传入 `-DTVLIB_BUILD_TOOLS=ON` 可启用示例工具 `tv_demo`。
 - 已安装到 `C:\Cpp_Libs\mt\lib\Release\tvlib`（与其它预编译库同一套 include / lib / cmake 布局），外部工程直接：
 
 ```cmake
@@ -518,7 +512,7 @@ target_link_libraries(app PRIVATE tvlib::tvlib)   # 链接参数由 tvlib 的 IN
   重新安装（改过 tvlib 源码后）：
 
 ```powershell
-cmake --install ..\out\build\voc --config Release --prefix C:/Cpp_Libs/mt/lib/Release/tvlib
+cmake --install ..\out\build\voc-ninja --config Release --prefix C:/Cpp_Libs/mt/lib/Release/tvlib
 ```
 
 ### 常驻引擎：模型只加载一次
@@ -538,4 +532,4 @@ for (auto& line : lines) {
 - `voc` 的 `App` 用的 `tvlib::Runner` 内部就持有一个 `Engine`，所以界面里连续生成时第一次之后都不再加载模型。
 - 想立刻回收内存：`runner.reset()` / `engine.unload()`。
 
-库的详细说明见 [lib/inference/models/longcat/longcat_3.5b/README.md](lib/inference/models/longcat/longcat_3.5b/README.md)。
+库的详细说明见 [backend/inference/models/longcat/longcat_3.5b/README.md](backend/inference/models/longcat/longcat_3.5b/README.md)。

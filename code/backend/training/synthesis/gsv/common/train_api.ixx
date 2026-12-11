@@ -1,0 +1,10 @@
+export module gsv.training.api;
+import std;
+export import gsv;
+export import gsv.training.data;
+export import gsv.training.job;
+export import gsv.training.control;
+export import gsv.training.dataset;
+export import gsv.training.gpt;
+export import gsv.training.sovits;
+export import gsv.training.publication;

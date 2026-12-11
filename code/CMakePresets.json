@@ -1,55 +1,88 @@
-{
-  "version": 6,
-  "cmakeMinimumRequired": {
-    "major": 4,
-    "minor": 2,
-    "patch": 0
-  },
+﻿{
+  "version": 3,
   "configurePresets": [
     {
-      "name": "release",
-      "displayName": "Release — 主程序与分引擎 GPU DLL",
-      "generator": "Visual Studio 18 2026",
-      "architecture": "x64",
-      "binaryDir": "${sourceDir}/../out/build/voc",
+      "name": "linux-debug",
+      "displayName": "Linux Debug",
+      "description": "面向适用于 Linux 的 Windows 子系统(WSL)或远程系统。",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "installDir": "${sourceDir}/out/install/${presetName}",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "vendor": { "microsoft.com/VisualStudioRemoteSettings/CMake/2.0": { "remoteSourceRootDir": "$env{HOME}/.vs/$ms{projectDirName}" } }
+    },
+    {
+      "name": "macos-debug",
+      "displayName": "macOS Debug",
+      "description": "以远程 macOS 系统为目标。",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "installDir": "${sourceDir}/out/install/${presetName}",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "vendor": { "microsoft.com/VisualStudioRemoteSettings/CMake/1.0": { "sourceDir": "$env{HOME}/.vs/$ms{projectDirName}" } }
+    },
+    {
+      "name": "windows-base",
+      "description": "面向具有 Visual Studio 开发环境的 Windows。",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "installDir": "${sourceDir}/out/install/${presetName}",
       "cacheVariables": {
-        "VOC_GPU_BUILD_ONLY": "OFF",
-        "VOC_BUNDLE_GPU": "ON",
-        "TVLIB_WITH_CUDA": "OFF",
-        "RVC_WITH_CUDA": "OFF",
-        "VOC_WHISPER_CUDA": "OFF",
-        "VOC_BUILD_CT2_CPU": "ON",
-        "VOC_BUILD_VOC_CT2": "OFF",
-        "VOC_BUILD_ORT_GPU": "OFF",
-        "VOC_BUILD_VOC_GPU": "OFF",
-        "VOC_BUILD_GSV_GPU": "OFF",
-        "VOC_BUILD_RVC_GPU": "OFF",
-        "VOC_BUILD_RVC_TRAIN_GPU": "OFF",
-        "VOC_BUILD_RVC_REALTIME_GPU": "OFF",
-        "RVC_BUILD_CLI": "OFF",
-        "RVC_BUILD_API": "OFF",
-        "RVC_BUILD_WORKER": "OFF"
+        "CMAKE_C_COMPILER": "cl.exe",
+        "CMAKE_CXX_COMPILER": "cl.exe"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
       }
-    }
-  ],
-  "buildPresets": [
+    },
     {
-      "name": "release",
-      "configurePreset": "release",
-      "configuration": "Release",
-      "jobs": 16,
-      "targets": [
-        "voc_bundle"
-      ]
-    }
-  ],
-  "workflowPresets": [
+      "name": "x64-debug",
+      "displayName": "x64 Debug",
+      "description": "使用 Visual Studio 开发环境定向到 Windows (64 位)。(Debug)",
+      "inherits": "windows-base",
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      },
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
     {
-      "name": "release",
-      "steps": [
-        { "type": "configure", "name": "release" },
-        { "type": "build", "name": "release" }
-      ]
+      "name": "x64-release",
+      "displayName": "x64 Release",
+      "description": "使用 Visual Studio 开发环境定向到 Windows (64 位)。(RelWithDebInfo)",
+      "inherits": "x64-debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "x86-debug",
+      "displayName": "x86 Debug",
+      "description": "用 Visual Studio 开发环境定向到 Windows (32 位)。(Debug)",
+      "inherits": "windows-base",
+      "architecture": {
+        "value": "x86",
+        "strategy": "external"
+      },
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "x86-release",
+      "displayName": "x86 Release",
+      "description": "用 Visual Studio 开发环境定向到 Windows (32 位)。(RelWithDebInfo)",
+      "inherits": "x86-debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     }
   ]
 }

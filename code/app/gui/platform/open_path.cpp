@@ -1,8 +1,12 @@
-#include "app/gui/components/pages.h"
-#include <imgui_mk/ui/wg2/platform.h>
+module voc.gui.application;
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.gui.components;
 
+extern "C++" {
 namespace voc::ui {
-bool open_path(App& app, const std::string& path) {
+bool open_path(DesktopApp& app, const std::string& path) {
 	std::string error;
 	if (Mk::wg2::revealInExplorer(path, &error)) return true;
 	const std::string detail = error.empty() ? path : error;
@@ -14,3 +18,4 @@ bool open_path(App& app, const std::string& path) {
 }
 
 }
+} // extern "C++"

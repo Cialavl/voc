@@ -1,0 +1,10 @@
+EXPORTS
+    voc_gpu_abi_version
+    voc_gpu_capabilities
+    voc_gpu_cuda_available
+    voc_gpu_last_error
+    voc_gpu_whisper_create
+    voc_gpu_whisper_free
+    voc_gpu_whisper_using_gpu
+    voc_gpu_whisper_transcribe
+    voc_gpu_whisper_transcribe_ex

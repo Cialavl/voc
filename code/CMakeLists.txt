@@ -2,10 +2,12 @@
 # 无参数启动 GUI。带子命令时使用同一个可执行文件运行 CLI。
 # 推理 CPU 静态链接，GPU 运行时通过 DLL 加载。
 
-cmake_minimum_required(VERSION 4.2)
+cmake_minimum_required(VERSION 4.5)
 
 # 第三方静态包只提供 /MT 版本：Debug(/MTd) 会 CRT 冲突，因此只保留 /MT 配置
-set(CMAKE_CONFIGURATION_TYPES "Release;RelWithDebInfo" CACHE STRING "Build configurations" FORCE)
+if (CMAKE_GENERATOR STREQUAL "Ninja Multi-Config")
+    set(CMAKE_CONFIGURATION_TYPES "Release;RelWithDebInfo" CACHE STRING "Build configurations" FORCE)
+endif ()
 
 project(voc VERSION 1.1.0 LANGUAGES C CXX)
 
@@ -16,40 +18,37 @@ if (NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "只支持 x64")
 endif ()
 
+if (NOT CMAKE_GENERATOR MATCHES "^Ninja")
+    message(FATAL_ERROR "CMake 原生 import std 需要 Ninja。请在 x64 MSVC 开发者终端中使用 -G Ninja 配置。")
+endif ()
+if (NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif ()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 option(VOC_GPU_BUILD_ONLY "仅配置 GPU 推理引擎及其依赖" OFF)
 
-include(cmake/dependencies/runtime.cmake)
+set(CPP_LIBS_ROOT  "C:/Cpp_Libs/mt/lib/Release" CACHE PATH "Cpp_Libs 预编译库根目录")
+set(default_output_root "${CMAKE_CURRENT_SOURCE_DIR}/../out")
+if (VOC_GPU_BUILD_ONLY)
+    string(APPEND default_output_root "/gpu")
+endif ()
+set(VOC_OUTPUT_ROOT "${default_output_root}" CACHE PATH "Binary and library output root")
+set(VOC_BIN_DIR "${VOC_OUTPUT_ROOT}/bin")
 
-# ---- RVC 变声引擎（lib/inference/models/rvc/common：静态库 + rvc_cli + rvc_worker；依赖上面的 voc_torch）----
-option(VOC_BUILD_RVC "构建 RVC 变声引擎（lib/inference/models/rvc/common）" ON)
-if (VOC_BUILD_RVC)
-    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/lib/inference/models/rvc/common" "${CMAKE_BINARY_DIR}/rvc")
+include(msvc.cmake)
+include(backend/inference/backends/cuda.cmake)
+include(backend/audio/codec/dependencies.cmake)
+include(backend/inference/backends/torch/dependencies.cmake)
+if (NOT VOC_GPU_BUILD_ONLY)
+    include(backend/inference/models/longcat/longcat_3.5b/cmake/modules.cmake)
 endif ()
 
-include(cmake/targets/foundation.cmake)
-
-# ---- GSV 引擎源码（voc 本地集成；gsv_cpp 原工程不动）----
-add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/lib/inference/models/gsv/common" "${CMAKE_BINARY_DIR}/gsv")
-
-include(cmake/targets/gpu_dispatch.cmake)
-
+add_subdirectory(backend)
 if (NOT VOC_GPU_BUILD_ONLY)
-    include(cmake/targets/cpu_inference.cmake)
-    include(cmake/targets/workflows.cmake)
-    include(cmake/targets/application.cmake)
-    include(cmake/targets/application_link.cmake)
-    include(cmake/targets/bundle.cmake)
+    add_subdirectory(app)
+    add_subdirectory(tests)
     set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT voc)
-    source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/app" FILES ${VOC_GUI_SOURCES})
-    message(STATUS "voc: C++${CMAKE_CXX_STANDARD} | 产物 ${VOC_BIN_DIR}/voc.exe")
-
-    add_executable(voc_runtime_checks EXCLUDE_FROM_ALL
-        tests/integration/runtime_checks.cpp
-        lib/inference/service/whisper/asr_cache.cpp)
-    target_link_libraries(voc_runtime_checks PRIVATE voc_tasks voc_audio)
-    target_compile_options(voc_runtime_checks PRIVATE /utf-8)
 endif ()

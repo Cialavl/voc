@@ -1,26 +1,11 @@
-#include "app/gui/pages/system/settings/page.h"
-#include "app/gui/components/pages.h"
-
 #include <windows.h>
 #include <shellapi.h>
 
-#include "lib/foundation/paths/fsutil.h"
-#include "lib/foundation/text/text.h"
-#include "app/gui/platform/dialog_service.h"
-#include "app/gui/theme/theme.h"
-#include "app/gui/components/widgets.h"
 
-#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
-#include <system_error>
-#include <functional>
-#include <string>
-#include <string_view>
-#include <vector>
 
 // 设置页：mkui(wg2) 控件树实现，按功能分成 6 个页签（新版静态 TabBar）：
 //   常规（路径 + 模型）/ 生成 / 声音切片 / 外观 / 关于。
@@ -29,6 +14,16 @@
 //   - 同一配置只在本页可改：音色工厂页只留目录 + 预设 + 开始，工作台保留高频项；
 //   - 数值控件绑定 float/int 镜像（cfg 里是 double），onChange 回写 cfg 并标 dirty。
 // Card 没有 at()：先取 Card 再经 card.child 进入内部 VBox。
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.gui.components;
+import voc.gui.pages.system.settings.page;
+import voc.gui.platform;
+import voc.gui.theme;
+
+import voc.foundation.paths;
+import voc.foundation.text;
 
 namespace voc::ui {
 
@@ -37,8 +32,6 @@ using namespace Mk::wg2;
 namespace {
 
 // ============================ 按钮样式（与工作台页保持一致） ============================
-
-
 
 // 分段式开关（预设 / 主题 / 引擎）：选中用强调色软底
 
@@ -271,7 +264,7 @@ void SettingsPage::draw_device_matrix(const Rect& area) {
     dl.popClip();
 }
 
-SettingsPage::SettingsPage(App& a) : app(&a) {
+SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 	const float fs = metrics::fontSize();
 
 	// 数值镜像初始化（cfg 是 double，控件要 float/int）
@@ -376,7 +369,7 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 
 		auto& tip = col.at<Id("pathsTip")>();
 		tip.text = "改完路径后点「保存设置」，下次启动自动生效。";
-		tip.textColor = mk::Col::TextDisabled;
+		tip.textColor = mk::ColorSlot::TextDisabled;
 	}
 
 	// ---------------------------- 常规：模型 ----------------------------
@@ -455,16 +448,16 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 		auto& intro = col.at<Id("modelLoadIntro")>();
 		intro.text = "自动：先找 voc.exe 同目录的 models\\<模块>\\...（龙猫 / GSV / RVC / ASR），"
 			"找不到时回退旧工作区路径；手动指定后若路径失效，启动时会自动回退。改完点「保存设置」。";
-		intro.textColor = mk::Col::TextDisabled;
+		intro.textColor = mk::ColorSlot::TextDisabled;
 
 		col.at<Id("mlLongcatHead"), Id("mlLongcatTitle")>().text = "龙猫（LongCat）";
-		col.at<Id("mlLongcatHead"), Id("mlLongcatTitle")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("mlLongcatHead"), Id("mlLongcatTitle")>().textColor = mk::ColorSlot::TextDisabled;
 		col.at<Id("mlGsvHead"), Id("mlGsvTitle")>().text = "GSV（GPT-SoVITS）";
-		col.at<Id("mlGsvHead"), Id("mlGsvTitle")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("mlGsvHead"), Id("mlGsvTitle")>().textColor = mk::ColorSlot::TextDisabled;
 		col.at<Id("mlRvcHead"), Id("mlRvcTitle")>().text = "RVC";
-		col.at<Id("mlRvcHead"), Id("mlRvcTitle")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("mlRvcHead"), Id("mlRvcTitle")>().textColor = mk::ColorSlot::TextDisabled;
 		col.at<Id("modelLoadNote")>().text = "区块状态按当前路径即时检查：缺失项在运行时会自动回退，不会导致启动失败。";
-		col.at<Id("modelLoadNote")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("modelLoadNote")>().textColor = mk::ColorSlot::TextDisabled;
 
 		auto& deviceCard = tabs.at<Id("tabModel"), Id("tabModelWrap"), Id("modelScroll"),
 			Id("tabModelCol"), Id("deviceCard")>();
@@ -477,7 +470,7 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 		auto& deviceIntro = deviceCol.at<Id("deviceIntro")>();
 		deviceIntro.text = "模型按选用的推理引擎加载对应 GPU 模块。自动设备模式可回退 CPU，龙猫使用 CPU。"
 			"修改后点下方「保存设置」。";
-		deviceIntro.textColor = mk::Col::TextDisabled;
+		deviceIntro.textColor = mk::ColorSlot::TextDisabled;
 		auto& deviceMatrix = deviceCol.at<Id("deviceMatrix")>();
 		deviceMatrix.idname = "##settingsDeviceMatrix";
 		deviceMatrix.border = false;
@@ -572,11 +565,11 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 
 		auto& intro = col.at<Id("genIntro")>();
 		intro.text = "不认识这些参数没关系：选一个预设即可；想微调再动下面的项。";
-		intro.textColor = mk::Col::TextDisabled;
+		intro.textColor = mk::ColorSlot::TextDisabled;
 
 		auto& presetRow = col.at<Id("genPresetRow")>();
 		presetRow.at<Id("genPresetLabel")>().text = "质量预设";
-		presetRow.at<Id("genPresetLabel")>().textColor = mk::Col::TextDisabled;
+		presetRow.at<Id("genPresetLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(presetRow.at<Id("genPresetGrow")>(), 1.0f);
 		auto apply = [&a](const char* preset) {
 			AppConfig::apply_gen_preset(a.cfg, preset);
@@ -590,12 +583,12 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 		presetRow.at<Id("genHigh")>().label = "高质量";
 		presetRow.at<Id("genHigh")>().onClick = [apply] { apply("high"); };
 
-		col.at<Id("genPresetHint")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("genPresetHint")>().textColor = mk::ColorSlot::TextDisabled;
 		col.at<Id("genPresetHint")>().text = "快速 = 24 步更省时间；标准 = 32 步（推荐）；高质量 = 40 步更细腻。";
 
 		auto& stepsHead = col.at<Id("stepsHead")>();
 		stepsHead.at<Id("stepsLabel")>().text = "采样步数";
-		stepsHead.at<Id("stepsLabel")>().textColor = mk::Col::TextDisabled;
+		stepsHead.at<Id("stepsLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(stepsHead.at<Id("stepsGrow")>(), 1.0f);
 		auto& steps = col.at<Id("steps")>();
 		steps.name = "";
@@ -609,11 +602,11 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 			a.dirty_settings = true;
 		};
 		col.at<Id("stepsHint")>().text = "步数越多越细腻，但更慢（推荐 32）。";
-		col.at<Id("stepsHint")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("stepsHint")>().textColor = mk::ColorSlot::TextDisabled;
 
 		auto& guideHead = col.at<Id("guideHead")>();
 		guideHead.at<Id("guideLabel")>().text = "引导强度";
-		guideHead.at<Id("guideLabel")>().textColor = mk::Col::TextDisabled;
+		guideHead.at<Id("guideLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(guideHead.at<Id("guideGrow")>(), 1.0f);
 		auto& guidance = col.at<Id("guidance")>();
 		guidance.name = "";
@@ -627,10 +620,10 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 			a.dirty_settings = true;
 		};
 		col.at<Id("guidanceHint")>().text = "越大越贴近参考音色，过大可能出现杂音（推荐 4.0）。";
-		col.at<Id("guidanceHint")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("guidanceHint")>().textColor = mk::ColorSlot::TextDisabled;
 
 		col.at<Id("methodLabel")>().text = "引导方式";
-		col.at<Id("methodLabel")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("methodLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		auto& methodRow = col.at<Id("methodRow")>();
 		setStretch(methodRow.at<Id("methodGrow")>(), 1.0f);
 		auto& apg = methodRow.at<Id("methodApg")>();
@@ -648,17 +641,17 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 			a.toast("引导方式：CFG（经典）");
 		};
 		col.at<Id("methodHint")>().text = "APG 更稳定，CFG 是传统做法（一般不需要改）。";
-		col.at<Id("methodHint")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("methodHint")>().textColor = mk::ColorSlot::TextDisabled;
 
 		col.at<Id("encoderLabel")>().text = "参考音编码器";
-		col.at<Id("encoderLabel")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("encoderLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		auto& encoder = col.at<Id("encoder")>();
 		encoder.name = "";
 		encoder.current = &encoder_index;
 		encoder.items = kEncoderItems;
 		encoder.count = 2;
 		col.at<Id("encoderHint")>().text = "vae_encoder.pt 更明亮，vae_encoder_mean.pt 更闷（默认前者）。";
-		col.at<Id("encoderHint")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("encoderHint")>().textColor = mk::ColorSlot::TextDisabled;
 
 		setStretch(col.at<Id("genFill")>(), 1.0f);
 	}
@@ -675,11 +668,11 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 
 		col.at<Id("sliceIntro")>().text =
 			"给「音色工厂」用：从整段录音里找出每句台词，切成单独的音色包。不想细调就选预设。";
-		col.at<Id("sliceIntro")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("sliceIntro")>().textColor = mk::ColorSlot::TextDisabled;
 
 		auto& presetRow = col.at<Id("slicePresetRow")>();
 		presetRow.at<Id("slicePresetLabel")>().text = "切片预设";
-		presetRow.at<Id("slicePresetLabel")>().textColor = mk::Col::TextDisabled;
+		presetRow.at<Id("slicePresetLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(presetRow.at<Id("slicePresetGrow")>(), 1.0f);
 		auto apply = [&a](const char* preset) {
 			AppConfig::apply_slice_preset(a.cfg, preset);
@@ -694,10 +687,10 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 		presetRow.at<Id("sliceHigh")>().onClick = [apply] { apply("high"); };
 		col.at<Id("slicePresetHint")>().text =
 			"快速 = 不找回漏句；标准 = 推荐；高质量 = 门槛更严、只保留高置信片段。";
-		col.at<Id("slicePresetHint")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("slicePresetHint")>().textColor = mk::ColorSlot::TextDisabled;
 
 		col.at<Id("sliceModelLabel")>().text = "识别与对齐模型";
-		col.at<Id("sliceModelLabel")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("sliceModelLabel")>().textColor = mk::ColorSlot::TextDisabled;
 
 		auto& whisper = col.at<Id("sliceWhisper")>();
 		whisper.label = "语音识别模型（ggml-*.bin）";
@@ -747,11 +740,11 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 
 		col.at<Id("sliceModelHint")>().text =
 			"留空也能用，但准确率会下降；三个都建议配上（下载见 docs 目录）。";
-		col.at<Id("sliceModelHint")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("sliceModelHint")>().textColor = mk::ColorSlot::TextDisabled;
 
 		auto& confHead = col.at<Id("confHead")>();
 		confHead.at<Id("confLabel")>().text = "切片可信度门槛";
-		confHead.at<Id("confLabel")>().textColor = mk::Col::TextDisabled;
+		confHead.at<Id("confLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(confHead.at<Id("confGrow")>(), 1.0f);
 		auto& conf = col.at<Id("sliceConf")>();
 		conf.name = "";
@@ -768,7 +761,7 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 		};
 		col.at<Id("confHint")>().text =
 			"低于门槛的片段进「待复核」、不会直接入库；调低会多收但可能夹带杂音（推荐 30%）。";
-		col.at<Id("confHint")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("confHint")>().textColor = mk::ColorSlot::TextDisabled;
 
 		auto& toggles = col.at<Id("sliceToggles")>();
 		toggles.spacing = fs * 0.9f;
@@ -802,7 +795,7 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 		};
 		col.at<Id("toggleHint")>().text =
 			"逐段识别更准但更慢；找回漏句能补回漏掉的台词；严格模式只收最可靠的片段。";
-		col.at<Id("toggleHint")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("toggleHint")>().textColor = mk::ColorSlot::TextDisabled;
 
 		auto& adv = col.at<Id("sliceAdvanced")>();
 		adv.title = "高级参数（一般不用改）";
@@ -812,7 +805,7 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 		// 语音段预设：只改下面「留白 / 合并 / 最短」三个数（顶部切片预设管的是另一组参数）
 		auto& vadPresetRow = advCol.at<Id("vadPresetRow")>();
 		vadPresetRow.at<Id("vadPresetLabel")>().text = "语音段预设";
-		vadPresetRow.at<Id("vadPresetLabel")>().textColor = mk::Col::TextDisabled;
+		vadPresetRow.at<Id("vadPresetLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(vadPresetRow.at<Id("vadPresetGrow")>(), 1.0f);
 		auto apply_vad = [&a](const char* preset) {
 			AppConfig::apply_vad_preset(a.cfg, preset);
@@ -825,10 +818,10 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 		vadPresetRow.at<Id("vadPresetStd")>().onClick = [apply_vad] { apply_vad("standard"); };
 		vadPresetRow.at<Id("vadPresetStrict")>().label = "严格";
 		vadPresetRow.at<Id("vadPresetStrict")>().onClick = [apply_vad] { apply_vad("strict"); };
-		advCol.at<Id("vadPresetHint")>().textColor = mk::Col::TextDisabled;
+		advCol.at<Id("vadPresetHint")>().textColor = mk::ColorSlot::TextDisabled;
 
 		advCol.at<Id("vadLabel")>().text = "语音段参数（秒）";
-		advCol.at<Id("vadLabel")>().textColor = mk::Col::TextDisabled;
+		advCol.at<Id("vadLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		auto& vadRow = advCol.at<Id("vadRow")>();
 		vadRow.spacing = fs * 0.4f;
 		auto& pad = vadRow.at<Id("vadPad")>();
@@ -869,10 +862,10 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 		};
 		advCol.at<Id("vadHint")>().text =
 			"留白：每句两端多留一点气声；合并：短于此的停顿算同一句；最短：太短的片段丢弃。";
-		advCol.at<Id("vadHint")>().textColor = mk::Col::TextDisabled;
+		advCol.at<Id("vadHint")>().textColor = mk::ColorSlot::TextDisabled;
 
 		advCol.at<Id("engineLabel")>().text = "切片引擎";
-		advCol.at<Id("engineLabel")>().textColor = mk::Col::TextDisabled;
+		advCol.at<Id("engineLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		auto& engineRow = advCol.at<Id("engineRow")>();
 		setStretch(engineRow.at<Id("engineGrow")>(), 1.0f);
 		auto& engineStd = engineRow.at<Id("engineStd")>();
@@ -890,7 +883,7 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 			a.toast("切片引擎：兼容旧版");
 		};
 		advCol.at<Id("engineHint")>().text = "标准引擎切得更准；兼容旧版仅在排查问题时使用。";
-		advCol.at<Id("engineHint")>().textColor = mk::Col::TextDisabled;
+		advCol.at<Id("engineHint")>().textColor = mk::ColorSlot::TextDisabled;
 
 		setStretch(col.at<Id("sliceFill")>(), 1.0f);
 	}
@@ -906,7 +899,7 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 		head.subtitle = "主题与界面缩放";
 
 		col.at<Id("themeLabel")>().text = "界面主题";
-		col.at<Id("themeLabel")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("themeLabel")>().textColor = mk::ColorSlot::TextDisabled;
 
 		auto& themeRow = col.at<Id("themeRow")>();
 		setStretch(themeRow.at<Id("themeGrow")>(), 1.0f);
@@ -938,7 +931,7 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 			if (hooks().apply_font_scale) hooks().apply_font_scale(a.cfg.font_scale);
 		};
 		col.at<Id("scaleHint")>().text = "调整后立即生效，所有界面一起放大/缩小。";
-		col.at<Id("scaleHint")>().textColor = mk::Col::TextDisabled;
+		col.at<Id("scaleHint")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(col.at<Id("lookFill")>(), 1.0f);
 	}
 
@@ -1030,7 +1023,7 @@ SettingsPage::SettingsPage(App& a) : app(&a) {
 
 void SettingsPage::draw(const Rect& r) {
 	if (!app) return;
-	App& a = *app;
+	DesktopApp& a = *app;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
@@ -1038,7 +1031,7 @@ void SettingsPage::draw(const Rect& r) {
 
 	auto& tabs = root.at<Id("setTabs")>();
 	// 页签条几何随字号缩放
-	tabs.padding = ImVec2{fs * 0.90f, fs * 0.36f};
+	tabs.padding = Mk::wg2::Vec2{fs * 0.90f, fs * 0.36f};
 	tabs.spacing = fs * 0.55f;
 
 	// 页签内容包 ScrollArea：高度 = 页面高 - 页签条 - 间距（内容超出时页内滚动，不再被裁）
@@ -1049,7 +1042,7 @@ void SettingsPage::draw(const Rect& r) {
 		const auto setup_scroll = [&](auto& s) {
 			s.height = scrollH;
 			s.border = false;
-			s.padding = ImVec2{fs * 0.15f, fs * 0.15f};
+			s.padding = Mk::wg2::Vec2{fs * 0.15f, fs * 0.15f};
 			s.spacing = fs * 0.55f;
 		};
 		setup_scroll(tabs.at<Id("tabGeneral"), Id("tabGeneralWrap"), Id("generalScroll")>());

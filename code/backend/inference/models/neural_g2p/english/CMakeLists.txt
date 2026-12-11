@@ -1,0 +1,3 @@
+add_library(voc_neural_g2p_english STATIC model.cpp)
+target_sources(voc_neural_g2p_english PUBLIC FILE_SET CXX_MODULES FILES model.ixx)
+target_link_libraries(voc_neural_g2p_english PUBLIC voc_gsv_frontend_types)

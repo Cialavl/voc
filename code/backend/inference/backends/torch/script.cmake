@@ -1,0 +1,10 @@
+function(voc_add_torch_script sdk_target)
+    if (TARGET voc_torch_script)
+        return()
+    endif ()
+    set(source_dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+    add_library(voc_torch_script STATIC "${source_dir}/script.cpp" "${source_dir}/runtime.cpp")
+    target_sources(voc_torch_script PUBLIC FILE_SET CXX_MODULES BASE_DIRS "${source_dir}" FILES
+        "${source_dir}/script.ixx" "${source_dir}/runtime.ixx")
+    target_link_libraries(voc_torch_script PUBLIC $<BUILD_INTERFACE:${sdk_target}>)
+endfunction()

@@ -15,13 +15,15 @@
 
 ### C++23 与代码可读性
 
-公开接口优先使用 C++23 命名模块，并在适用的模块中使用标准库模块 `import std;`。用 `struct` 表达状态和可组合部件，用组合组织职责，用模板分发实现可在编译期确定的多态。模板管理通用资源句柄，`static` 用于适合共享的注册表与线程安全初始化，智能指针和 RAII 负责资源生命周期。文件和命名应体现业务、模型族和职责，方便人直接阅读和定位。
+项目中的所有 C++ 代码均使用 C++23 命名模块和标准库模块 `import std;`。这项要求覆盖公开接口、内部接口、实现代码、测试和工具。主程序和独立 GPU 构建分别生成并共享本构建目录的标准库模块。
+
+用 `struct` 表达状态和可组合部件，用组合组织职责，用模板分发实现可在编译期确定的多态。模板管理通用资源句柄，`static` 用于适合共享的注册表与线程安全初始化，智能指针和 RAII 负责资源生命周期。文件和命名应体现业务、模型族和职责，方便人直接阅读和定位。
 
 ### UI 设计与验收
 
 根据现有的龙猫、GSV、RVC 和系统功能提供界面设计。先用模板描述整窗和页面结构，再通过具名区域分发填充。设计覆盖导航、参数、操作、进度、结果和错误状态，统一颜色、字号、间距、按钮与输入控件，并核对窄窗、滚动、焦点、禁用和深浅主题等细节。用户应能在长任务运行时切换页面、查看进度或取消任务。
 
-交付源码和界面设计后，使用本机 `..\imgui_mk` 源码构建并运行工作台，评估它对模板控件树、滚动容器、音频波形、自绘区域、主题和 DPI、原生窗口以及主线程事件回传的支持。将已经验证的能力和待解决的问题写入验证记录。[工作台设计与验证](工作台设计与验证.md)
+构建工作台时使用本机 `C:\Cpp_Libs\mt\lib\Release\mkui` 安装包，并由 CMake 查找本地 Assimp。运行工作台，验证模板控件树、滚动容器、音频波形、自绘区域、主题和 DPI、原生窗口以及主线程事件回传。将已经验证的能力和待解决的问题写入验证记录。[工作台设计与验证](工作台设计与验证.md)
 
 ### 交付位置
 
@@ -35,18 +37,17 @@
 mkvoc/
 ├── code/
 │   ├── CMakeLists.txt                     # 构建入口
-│   ├── CMakePresets.json                   # 唯一 release 预设，按顺序构建主程序与 GPU DLL
 │   ├── README.md
-│   ├── cmake/
-│   │   ├── dependencies/                  # imgui_mk、音频 SDK、模型运行时
-│   │   └── targets/                       # 应用、静态库和 GPU 构建入口
 │   ├── app/
+│   │   ├── CMakeLists.txt                  # GUI、CLI 与主程序
+│   │   ├── bundle.cmake                    # 两阶段构建与部署
 │   │   ├── main.cpp                       # GUI 主线程入口与 CLI 子命令分发
 │   │   ├── gui/                            # 见第 2 节
 │   │   └── cli/
 │   │       ├── entry.cpp                   # 命令解析、终端输出和退出码
 │   │       └── commands/                   # 按业务拆分可复用的命令入口
-│   ├── lib/
+│   ├── backend/
+│   │   ├── CMakeLists.txt                  # 加载各后端模块的构建入口
 │   │   ├── foundation/                    # 基础能力
 │   │   ├── tasks/                         # 通用后台任务
 │   │   ├── audio/                         # 音频静态库
@@ -159,7 +160,7 @@ code/app/gui/
 ## 3. 基础能力、后台任务与音频
 
 ~~~text
-code/lib/
+code/backend/
 ├── foundation/                            # voc_foundation.lib
 │   ├── paths/
 │   ├── files/
@@ -174,7 +175,7 @@ code/lib/
     ├── buffer/                            # 采样率、声道、帧与缓冲
     ├── codec/                             # 解码与 WAV 读写
     ├── resample/
-    │   ├── soxr_resampler.h
+    │   ├── soxr_resampler.ixx
     │   └── soxr_resampler.cpp             # CPU 降混和重采样
     ├── analysis/                          # 波形、频谱和响度
     ├── devices/                           # WASAPI、PortAudio 和设备枚举
@@ -191,7 +192,7 @@ GSV 训练数据准备复用音频库，对解码输入降混并重采样至 32 
 推理层统一业务入口、会话管理和设备选择。共享运行时按引擎组织，模型按族和版本组织。CPU 与 GPU 可以复用的模型代码只保留一份，由两个目标分别按设备和 SDK 配置编译。Whisper 的 GGML 和 CTranslate2 各有自己的推理实现，适用的权重格式和能力由服务区分。
 
 ~~~text
-code/lib/inference/
+code/backend/inference/
 ├── service/                               # 按模型族组织，提供业务可调用的模型能力
 │   ├── whisper/
 │   │   ├── whisper.ixx                    # Whisper 的统一 C++23 API
@@ -203,8 +204,8 @@ code/lib/inference/
 │   │   └── gpu_abi/
 │   │       ├── ggml.cpp                   # DLL 侧 GGML ABI 适配
 │   │       ├── ctranslate2.cpp             # DLL 侧 CT2 ABI 适配
-│   │       ├── voc_gpu_api.h
-│   │       └── voc_ct2_api.h
+│   │       ├── gpu_abi_api.ixx
+│   │       └── gpu_abi_api.ixx
 │   ├── longcat/
 │   │   └── longcat.ixx                    # LongCat 合成 API
 │   ├── gsv/
@@ -233,32 +234,36 @@ code/lib/inference/
 │   └── detail/
 │       ├── runtime_library.cpp            # 加载 DLL、校验 ABI、持有模块
 │       └── gpu_abi/
-│           ├── inference_gpu.h            # 各引擎 DLL 共用的能力与版本约定
+│           ├── inference_gpu.ixx            # 各引擎 DLL 共用的能力与版本约定
 │           └── exports.cpp                # 各引擎 DLL 的能力查询入口
 ├── backends/                             # 按实际推理引擎组织
 │   ├── ggml/                             # voc_ggml_cpu.lib / voc_ggml_gpu.dll
 │   │   ├── cpu.cmake
 │   │   ├── gpu.cmake
+│   │   ├── cpu_graph.ixx                 # GGUF 权重、张量和 CPU 图执行
 │   │   ├── whisper_session.cpp           # whisper.cpp 会话和执行参数
 │   │   ├── whisper_cuda_stub.cpp         # CPU SDK 条件兼容
 │   │   └── cuda_device.cpp               # GGML CUDA 设备枚举
 │   ├── ctranslate2/                      # voc_ct2_cpu.lib / voc_ct2_gpu.dll
 │   │   ├── cpu.cmake
 │   │   ├── gpu.cmake
-│   │   └── whisper_session.cpp           # CT2 原生 Whisper 会话
+│   │   └── model.ixx                     # CTranslate2 通用权重加载与设备、精度选择
 │   ├── torch/                            # voc_torch_cpu.lib / voc_torch_gpu.dll
 │   │   ├── cpu.cmake
-│   │   └── gpu.cmake
+│   │   ├── gpu.cmake
+│   │   └── script.ixx                    # TorchScript 加载与方法执行
 │   ├── onnxruntime/                      # voc_onnxruntime_cpu.lib / voc_onnxruntime_gpu.dll
 │   │   ├── cpu.cmake
 │   │   ├── gpu.cmake
-│   │   ├── ort_runtime.cpp               # 运行库加载、版本检查、CPU EP
-│   │   ├── dml_abi.h
+│   │   ├── ort_runtime.cpp               # 加载运行库、创建会话和按名称执行
+│   │   ├── onnxruntime_api.ixx
 │   │   └── dml_provider.cpp              # DirectML EP 注册和执行选项
-│   ├── funasr/
-│   │   └── cpu.cmake                     # voc_funasr_cpu.lib
+│   ├── llama_cpp/
+│   │   ├── cpu.cmake                     # voc_llama_cpu 静态库
+│   │   └── session.ixx                   # 分词、上下文、嵌入解码与生成
 │   └── sherpa_onnx/
-│       └── cpu.cmake                     # voc_sherpa_onnx_cpu.lib
+│       ├── cpu.cmake                     # voc_sherpa_onnx_cpu.lib
+│       └── runtime.ixx                  # 动态库生命周期和 C API 绑定
 └── models/
     ├── longcat/
     │   └── longcat_3.5b/
@@ -280,15 +285,13 @@ code/lib/inference/
     │   └── v2/                            # 768 维特征
     ├── whisper/
     │   ├── common/
-    │   │   └── types.h                    # 两种引擎共用的选项与转写结果
-    │   ├── ggml/
-    │   │   └── model_file.h               # whisper.cpp 权重文件读取
+    │   │   └── types.ixx                    # 两种引擎共用的选项与转写结果
     │   └── ctranslate2/
+    │       ├── native.cpp                 # Whisper CT2 词表与解码策略
     │       ├── whisper_model.cpp          # 音频分窗、Mel 特征及结果拼接
-    │       ├── model_reader.h             # CT2 权重目录读取
-    │       ├── model_tokens.h             # Whisper 提示词与词表解码
-    │       └── decoder.h                  # 模型与 CT2 执行器的数据契约
+    │       └── ctranslate2_api.ixx        # 提示词、词表解码与执行器契约
     ├── funasr/
+    │   ├── common/                        # 共用特征与 GGUF 文件约定
     │   ├── fun_asr_nano/
     │   ├── paraformer/
     │   └── uniasr_yue/
@@ -324,7 +327,7 @@ code/lib/inference/
 
 - `models/` 保存模型专属的权重约定、图结构、前后处理和多阶段推理。版本之间可复用的部分放进同族 `common/`。只更换权重的规格共享实现，例如同一引擎下的 Whisper 权重尺寸和同架构的 RVC 音色。同一模型在不同设备采用专用图或算子时，专用实现仍归该模型。
 - `backends/` 的一级目录是推理引擎。设备探测、SDK 兼容、资源管理和执行参数随实际使用这些能力的引擎维护。
-- 支持 CPU 和 GPU 的引擎分别构建 CPU 静态库和 GPU DLL，共用会话源码与模型能力接口。FunASR GGUF 和 Sherpa-ONNX 标点使用现有 CPU 入口。FastText 是文本前端的 CPU 依赖。
+- 支持 CPU 和 GPU 的引擎分别构建 CPU 静态库和 GPU DLL，共用会话源码与模型能力接口。FunASR GGUF 和 Sherpa-ONNX 标点使用现有 CPU 入口。Nano、Paraformer 和 FSMN-VAD 通过服务目录下的 `voc_funasr_cpu.dll` 与宿主在同一进程运行，该 DLL 隔离了它们与 whisper.cpp 所用的两套静态 GGML。FastText 是文本前端的 CPU 依赖。
 - `service/` 按模型族组织 API、会话和设备选择。模型服务负责接入 C ABI，按能力装载对应引擎的 DLL。RVC 的原生合成使用 LibTorch，ORT DirectML 路径使用 ONNX Runtime 模块。
 - `training/` 继续拥有训练实现，现有 CUDA 训练入口由 `voc_torch_gpu.dll` 导出。通用解码、重采样、采集和播放由 `voc_audio.lib` 提供。
 
@@ -338,7 +341,7 @@ code/lib/inference/
 | GSV v5dev | `backends/torch` 和 `models/gsv/common` | TorchScript、ATen | CUDA 合成，专用算子及图由 GSV 管理 |
 | GSV v5turbo | 同 v5dev，共用 GSV 参考音和推理组件 | Turbo 权重及配置 | CUDA 合成走 Turbo 对应模型流程 |
 | GSV 中文 RoBERTa | `backends/torch` 的 TorchScript | GSV 文本前端的特征模型 | 支持现有 CUDA 模型图，保留探测及 CPU 回退 |
-| 中文 HuBERT Base | `backends/torch` 的 TorchScript | GSV 参考音、训练特征提取 | 保留现有可选 `gsv_hubert_cuda.exe` 执行程序，按构建和会话配置启用 |
+| 中文 HuBERT Base | `backends/torch` 的 TorchScript | GSV 参考音、训练特征提取 | 使用当前 LibTorch 在进程内加载 `ssl.pt`，按设备和精度配置运行 |
 | RVC v1 | `backends/torch` 的 ATen，已有 ONNX 图复用 `backends/onnxruntime` | 原生模型，256 维特征 | CUDA 原生模型，DirectML 按现有图组合分阶段执行 |
 | RVC v2 | 同 v1，共用变声流程及后端 | 原生模型，768 维特征 | CUDA 原生模型，DirectML 按现有图组合分阶段执行 |
 | HuBERT Base | `backends/torch` 的 ATen，支持图复用 `backends/onnxruntime` | RVC 原生内容特征 | CUDA 原生模型，已有对应 ONNX 图可走 DirectML |
@@ -346,10 +349,10 @@ code/lib/inference/
 | FCPE | `backends/torch` 的 TorchScript，支持图复用 `backends/onnxruntime` | TorchScript 在 CPU 执行，包括 CUDA 变声中的该子阶段 | 兼容 ONNX 图可走 DirectML，按现有图选择规则启用 |
 | Whisper GGML | `backends/ggml`，同类 GGML 权重规格共用 | whisper.cpp 与 GGML CPU | whisper.cpp 与 GGML CUDA，经 `voc_ggml_gpu.dll` |
 | Whisper CTranslate2 | `backends/ctranslate2`，同类 CT2 权重规格共用 | 纯 CPU `voc_ct2_cpu.lib` | 经 `voc_ct2_gpu.dll`，CT2 会话选择 CUDA |
-| Fun-ASR-Nano | `backends/funasr`，现有 GGUF 外部运行程序 | `llama-funasr-cli.exe`，使用 Nano 编码器和 Qwen3-0.6B GGUF | 当前保留 CPU 路径 |
-| Paraformer | `backends/funasr`，复用进程与通信实现 | `llama-funasr-paraformer.exe` | 当前保留 CPU 路径 |
+| Fun-ASR-Nano | `backends/ggml` 执行声学编码器，`backends/llama_cpp` 执行 Qwen 解码器 | `voc_funasr_cpu.dll`，使用 Nano 编码器和 Qwen3-0.6B GGUF | 当前保留 CPU 路径 |
+| Paraformer | `backends/ggml` 加载权重并执行模型构建的计算图 | `voc_funasr_cpu.dll` | 当前保留 CPU 路径 |
 | UniASR 粤语 | `backends/torch` 的 ATen | 原生 C++ 推理，复用可独立抽取的 checkpoint 读取能力 | 当前保留 CPU 路径 |
-| FSMN VAD | `backends/funasr` | GGUF 由上述 FunASR 执行程序承载 | 随现有 CPU 执行程序 |
+| FSMN VAD | `backends/ggml` | `models/fsmn_vad` 计算语音区间 | 与转写共享 CPU 后端 |
 | Silero VAD | `backends/torch` 的 TorchScript | 本地 VAD CPU 会话 | 当前保留 CPU 路径 |
 | wav2vec2 中文 CTC | `backends/torch` 的 TorchScript，保留现有原生 ATen 实现 | 中文 CTC 对齐 | CUDA 对齐保留现有 GSV DLL 能力，由对齐服务调用 |
 | CT-Transformer 标点 | `backends/sherpa_onnx` | Sherpa ONNX C API CPU 会话 | 当前保留 CPU 路径 |
@@ -368,7 +371,7 @@ code/lib/inference/
 
 RVC 的 DirectML 离线和实时路径依现有实现分别调度。例如实时模式可在 GPU 执行特征提取，同时由 CPU 执行原生合成。ORT 的 DirectML EP 注册与配置由 `voc_onnxruntime_gpu.dll` 提供，RVC 模型和会话仍在宿主服务内组织。在无 CUDA 的 DirectML 机器验收设备和会话。CT2 的 CPU 与 CUDA 共用 Whisper 适配源码及权重格式，分别链接各自的引擎构建。
 
-当前实现参考：[CPU 静态目标](../code/cmake/targets/cpu_inference.cmake)、[各 GPU 引擎目标](../code/cmake/targets/gpu_dispatch.cmake)、[RVC 离线流程](../code/lib/inference/models/rvc/common/src/pipeline/offline.cpp)、[分离模型入口](../code/lib/inference/models/rvc/common/src/models/separation_model.cpp)、[FCPE 执行](../code/lib/inference/models/fcpe/fcpe.cpp)。
+当前实现参考：[GGML CPU 静态目标](../code/backend/inference/backends/ggml/cpu.cmake)、[各 GPU 引擎目标](../code/backend/inference/backends/CMakeLists.txt)、[RVC 离线流程](../code/backend/inference/models/rvc/common/src/pipeline/offline.cpp)、[分离模型入口](../code/backend/inference/models/rvc/common/src/models/separation_model.cpp)、[FCPE 执行](../code/backend/inference/models/fcpe/fcpe.cpp)。
 
 ### 4.3 服务调用与链接关系
 
@@ -400,7 +403,7 @@ RVC DirectML
 
 1. **先提取已证实可复用的运行时。** 从 GSV 的 `script_module.cpp`、Silero VAD 和 LongCat 的 TorchScript 加载路径提取共同的加载、设备及执行辅助，保留各模型的张量形状、输出语义和特殊图处理。再拆分 whisper.cpp/CT2 的引擎会话与模型参数，统一可复用的 ORT 资源封装。按表归位模型实现，模型资产下载和用户路径管理由业务库负责。
 2. **按推理引擎组织实现。** 引擎会话、设备参数、资源管理和 SDK 兼容归同一个引擎目录。CMake 分别选择 CPU 静态库和 GPU DLL 的 SDK。
-3. **收敛宿主与 DLL 的依赖。** 宿主加载与任务调度位于模型服务。RVC 离线、实时与训练的 CPU 和 GPU 构建共用执行会话源码。DLL 适配器直接调用会话。业务层负责配置转换，音频库负责设备和音频流。RVC DirectML 的会话仍在宿主，执行提供程序接入 ONNX Runtime GPU 模块。[LibTorch 版 RVC 的构建目标](../code/cmake/targets/rvc_gpu.cmake)
+3. **收敛宿主与 DLL 的依赖。** 宿主加载与任务调度位于模型服务。RVC 离线、实时与训练的 CPU 和 GPU 构建共用执行会话源码。DLL 适配器直接调用会话。业务层负责配置转换，音频库负责设备和音频流。RVC DirectML 的会话仍在宿主，执行提供程序接入 ONNX Runtime GPU 模块。[LibTorch 版 RVC 的构建目标](../code/backend/inference/service/rvc/gpu.cmake)
 4. **分批切换业务调用。** 先切换 Whisper GGML/CT2，再切换 GSV 合成和 RVC 离线、实时变声，随后迁移其他识别、增强和辅助模型入口。将训练中使用的 FRCRN 归位到 FRCRN 模型和服务。宿主侧训练数据准备通过该服务调用，DLL 内的执行入口复用已链接的模型组件。保留现有权重、配置与用户数据的解析规则，以及已经发布的 C ABI。
 5. **用现有 16 并行作业构建并验收。** 按第 7 节构建 Release 与 GPU。发布目录部署 GGML、CTranslate2、LibTorch 和 ONNX Runtime 的 GPU DLL。验证无 CUDA 时的静态 CPU 和 CT2 CPU、无 CUDA 环境中的 RVC DirectML、可用 CUDA 环境中的 GSV/RVC/Whisper，以及缺 DLL、ABI 版本不兼容、权重错误和显式设备不可用。对比迁移前后的既有输出和实时延迟，覆盖会话释放、取消、重新加载、界面切换与模型错误回传。再按具体模型与设备更新可用能力清单。
 
@@ -408,14 +411,14 @@ RVC DirectML
 
 - Release 使用 CTranslate2 v4.9.1 的 x64 `/MT` 静态目标。关闭 CUDA、cuDNN 和 HIP，CPU 的浮点矩阵运算使用现有 OpenBLAS，INT8 矩阵运算使用 Ruy。构建 CT2 无需安装 CUDA Toolkit。[CTranslate2 构建选项](https://github.com/OpenNMT/CTranslate2/blob/v4.9.1/docs/installation.md)
 - 在 Release 中，设备选 `cpu` 或 `auto` 时，通过 `voc_ct2_cpu.lib` 的静态入口执行，复用现有 Whisper CT2 权重、Mel 特征和解码。显式选 `cuda` 时按需加载 `voc_ct2_gpu.dll`。
-- CPU 引擎的 CMake 接入在 `code/lib/inference/backends/ctranslate2/cpu.cmake`。首次配置获取指定版本和 CPU 子模块，可用 `FETCHCONTENT_SOURCE_DIR_VOC_CT2_CPU` 指向已经准备好的同版本源码。使用 16 个并行作业构建 `ctranslate2` 和 `voc`。
+- 主程序通过 `VOC_CT2_CPU_ROOT` 链接本机 `ctranslate2-4.9.1-cpu-static-openblas` 目录中的预编译库。该 SDK 包含 CTranslate2、Ruy、cpu_features、cpuinfo、clog 和配套头文件，OpenBLAS 由 `OPENBLAS_ROOT` 提供。GPU 模块通过 `VOC_CT2_STATIC_ROOT` 使用独立的 `ctranslate2-4.9.1-static-openblas` SDK。CPU SDK 缺失时，CMake 从 `VOC_CT2_CPU_SOURCE` 指定的本地 4.9.1 源码（含子模块）以 16 个作业构建 Release，安装后清理临时构建目录。缺少本地源码会在配置阶段给出路径。
 - 验收检查 CT2 目标的编译选项及链接依赖，确认未启用 CUDA。使用只有 Release 主程序的验证目录，分别以 `cpu` 和 `auto` 运行真实 Whisper CT2 权重，检查后端报告 CPU、转写成功以及标注文件产出。
 
 本机验证使用独立的可执行文件目录及精简的系统 PATH，目录只含 `voc.exe` 和程序已有的 Intel OpenMP 运行库。Whisper `medium.en` 对同一段测试音频的 `cpu + int8` 与 `auto + float32` 转写均成功，各生成一份标注清单。静态归档及主程序的依赖检查均通过。
 
 ### 4.6 CTranslate2 CUDA 构建
 
-- `release` 工作流的 GPU 阶段将 CUDA 版 CTranslate2 静态 SDK 和 Whisper CT2 的适配入口链接进 `voc_ct2_gpu.dll`。主程序查询该引擎的能力并打开 CT2 CUDA 会话，CUDA 运行依赖由目标机提供。
+- Release 构建的 GPU 阶段将 CUDA 版 CTranslate2 静态 SDK 和 Whisper CT2 的适配入口链接进 `voc_ct2_gpu.dll`。主程序查询该引擎的能力并打开 CT2 CUDA 会话，CUDA 运行依赖由目标机提供。
 - 将 `out/gpu/bin/voc_ct2_gpu.dll` 与另外三个引擎模块部署到 `out/bin/`。CPU 主程序链接单独构建的 `voc_ct2_cpu.lib`。
 - 本机在 RTX 5060 Laptop GPU 上，通过已部署的模块使用 Whisper `medium.en` 运行 `cuda + float16`，后端报告 CUDA，转写成功并生成标注清单。
 
@@ -430,7 +433,7 @@ RVC DirectML
 ## 5. 独立训练库
 
 ~~~text
-code/lib/training/                         # voc_training.lib
+code/backend/training/                         # voc_training.lib
 ├── training.ixx
 ├── service/
 │   ├── types.ixx                          # 请求、进度、检查点和产物
@@ -464,7 +467,7 @@ code/lib/training/                         # voc_training.lib
 ## 6. 业务库
 
 ~~~text
-code/lib/workflows/
+code/backend/workflows/
 ├── synthesis/                             # voc_synthesis.lib
 │   ├── synthesis.ixx
 │   ├── training.ixx                       # 微调请求和产物登记
@@ -524,13 +527,18 @@ mkvoc/models/
     └── wav2vec2/
 ~~~
 
-项目根目录的 `models/` 保存权重和运行资源。`code/lib/inference/models/` 保存模型实现，用户训练产物放在根目录的 `training/`。发布时保留用户模型、音色、训练产物和 GUI 配置路径。
+项目根目录的 `models/` 保存权重和运行资源。`code/backend/inference/models/` 保存模型实现，用户训练产物放在根目录的 `training/`。发布时保留用户模型、音色、训练产物和 GUI 配置路径。
 
-在 `code/` 使用 CMake 4.2 或更高版本及 Visual Studio 2026 x64 运行唯一的 `release` 工作流。CPU 主程序与 GPU 模块分别使用 `out/build/voc/` 和 `out/build/voc_modules/` 的配置缓存。工作流先生成 `out/bin/voc.exe`，再独立配置 GPU 模块及其依赖，构建 `out/gpu/bin/` 下四个引擎 DLL 后部署到 `out/bin/`。两个阶段各使用 16 个并行作业。
+在项目根目录使用 CMake 4.5 或更高版本、Ninja 和 Visual Studio 2026 x64 开发者终端 直接配置并构建 Release，无需 CMake 预设。
 
 ~~~powershell
-cmake --workflow --preset release
+cmake -S code -B out/build/voc-ninja -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build out/build/voc-ninja --config Release --target voc_bundle --parallel 16
 ~~~
+
+CMake 在配置时自动检测本机的 CUDA Toolkit。第一阶段使用 `out/build/voc-ninja/` 的缓存，以 16 个并行作业生成 `out/bin/voc.exe`。未检测到兼容的 Toolkit 时，部署 CPU 运行库后即完成构建。
+
+检测到兼容的 Toolkit（与现有引擎 SDK 配套的 CUDA 13.x，最低 13.3）时，主程序构建成功后才开始第二阶段。CMake 在 `out/build/voc-ninja/gpu/` 独立配置 GPU 模块及其依赖，以 16 个并行作业在 `out/gpu/bin/` 生成 `voc_ggml_gpu.dll`、`voc_ct2_gpu.dll`、`voc_torch_gpu.dll` 和 `voc_onnxruntime_gpu.dll`。四个 DLL 全部构建成功后，统一复制到 `out/bin/`。
 
 ONNX Runtime CPU 和 DirectML 的原生依赖分别发布到 `out/bin/onnxruntime-cpu/` 和 `out/bin/onnxruntime-directml/`。DirectML 的原生依赖与许可证默认取自 `out/deps/onnxruntime-directml`，可通过 `VOC_ORT_DML_ROOT` 指定目录。[Microsoft ONNX Runtime DirectML 1.20.1](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML/1.20.1)
 

@@ -1,0 +1,6 @@
+export module voc.gui.rvc.faq;
+import std;
+
+export namespace voc::ui {
+inline constexpr std::string_view bundled_rvc_faq = R"rvc_faq(@RVC_FAQ_TEXT@)rvc_faq";
+}

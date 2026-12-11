@@ -1,5 +1,6 @@
 # Local build outputs and deployment files at the project root
 /out/
+/dist/
 /backends/
 /media/
 /*.dll

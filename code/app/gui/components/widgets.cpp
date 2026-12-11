@@ -1,14 +1,13 @@
-#include "app/gui/components/widgets.h"
-
-#include "app/gui/theme/theme.h"
-
-#include <imgui_mk/ui/wg2/widget.h>   // detail::ellipsize（按显示宽度截断文本）
-
-#include <algorithm>
+module;
 #include <cmath>
-#include <string>
-#include <string_view>
 
+module voc.gui.application;
+import std;
+import mkui;
+import voc.gui.components;
+import voc.gui.theme;
+
+extern "C++" {
 namespace voc::ui {
 namespace {
 
@@ -717,3 +716,4 @@ void empty_state(const Rect& r, int icon_kind, const char* title, const char* su
 }
 
 } // namespace voc::ui
+} // extern "C++"

@@ -1,7 +1,9 @@
-#include "app/gui/components/pages.h"
+module voc.gui.application;
+import std;
+import mkui;
+import voc.gui.components;
 
-#include "app/gui/components/widgets.h"
-
+extern "C++" {
 namespace voc::ui {
 namespace {
 
@@ -12,3 +14,4 @@ AppHooks g_hooks;
 AppHooks& hooks() { return g_hooks; }
 
 } // namespace voc::ui
+} // extern "C++"

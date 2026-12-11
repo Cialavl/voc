@@ -1,10 +1,10 @@
-#include "app/cli/entry.h"
-
 #include <windows.h>
 #include <shellapi.h>
 #include <cstdio>
 #include <cstdlib>
 #include <io.h>
+import std;
+import voc.cli;
 
 import voc.gui.application;
 

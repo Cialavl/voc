@@ -1,18 +1,12 @@
-#include "lib/tasks/tasks.h"
-#include "lib/audio/buffer/audio_clip.h"
-#include "lib/audio/resample/soxr_resampler.h"
-#include "lib/foundation/text/text.h"
-#include "lib/inference/models/whisper/common/types.h"
-#include "lib/inference/service/whisper/asr_cache.h"
-#include <chrono>
 #include <cmath>
-#include <filesystem>
-#include <fstream>
-#include <future>
-#include <iostream>
-#include <stdexcept>
-#include <thread>
-#include <vector>
+import std;
+import voc.audio.buffer.audio_clip;
+import voc.inference.service.whisper.asr_cache;
+import voc.models.whisper.common.types;
+import voc.tasks.tasks;
+import voc.audio.resampling;
+
+import voc.foundation.text;
 
 using namespace std::chrono_literals;
 template<class Test>

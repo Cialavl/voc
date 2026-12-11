@@ -1,24 +1,22 @@
-#include "app/gui/pages/gsv/gsv_i18n.h"
-#include "app/gui/pages/gsv/synthesis/page_gsv.h"
-#include "gsv/tts.h"
-#include "gsv/checkpoint_version.h"
-
-#include "lib/audio/buffer/audio_clip.h"
-#include "lib/foundation/paths/fsutil.h"
-#include "lib/foundation/text/text.h"
-#include "app/gui/platform/dialog_service.h"
-#include "app/gui/theme/theme.h"
-#include "app/gui/components/widgets.h"
-
-#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
-#include <string>
 
 // GPT-SoVITS v5 合成页：左侧模型/参考音/文本/参数，右侧运行状态与日志。
-// 引擎在 gsv_cpp 的 gsv_engine（进程内静态库），加载/编码/生成在后台线程跑（App::poll_gsv）。
+// 引擎在 gsv_cpp 的 gsv_engine（进程内静态库），加载/编码/生成在后台线程跑（DesktopApp::poll_gsv）。
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import gsv;
+import voc.audio.buffer.audio_clip;
+import voc.gui.components;
+import voc.gui.pages.gsv.gsv_i18n;
+import voc.gui.pages.gsv.synthesis;
+import voc.gui.platform;
+import voc.gui.theme;
+
+import voc.foundation.paths;
+import voc.foundation.text;
 
 namespace voc::ui {
 
@@ -113,8 +111,6 @@ int cache_dit_index_from(const std::string& value) {
 	return 0;
 }
 
-
-
 Color32 level_color(int level) {
 	const Palette& p = pal();
 	switch (level) {
@@ -125,9 +121,6 @@ Color32 level_color(int level) {
 	default: return rgba(p.text_muted);
 	}
 }
-
-
-
 
 WidgetStyle soft_button_style(float fs, Vec4 fill, Color32 text) {
 	const Palette& p = pal();
@@ -163,7 +156,7 @@ void set_text_color(W& w, const Vec4& color) {
 }
 
 // ChildRegion 渲染回调：GSV 运行日志（只画放得下的最后若干行）
-void draw_gsv_log(App& app) {
+void draw_gsv_log(DesktopApp& app) {
 	const Palette& p = pal();
 	const float fs = metrics::fontSize();
 	Canvas dl = Canvas::window();
@@ -216,7 +209,7 @@ bool gsv_model_dir_complete(const std::string& dir, std::string& missing) {
     return true;
 }
 
-GsvPage::GsvPage(App& a) : app(&a), slice_panel(a), enhance_panel(a), asr_panel(a), annotation_panel(a),
+GsvPage::GsvPage(DesktopApp& a) : app(&a), slice_panel(a), enhance_panel(a), asr_panel(a), annotation_panel(a),
 	prepare_panel(a), training_panel(a) {
 	data_views.at<Id("gsvSliceView")>().label = gsv_caption("音频切片", "语音切分");
 	data_views.at<Id("gsvSliceView")>().onClick = [this] { data_tool = DataTool::Slice; };
@@ -265,13 +258,13 @@ GsvPage::GsvPage(App& a) : app(&a), slice_panel(a), enhance_panel(a), asr_panel(
 		};
 		auto setup_combo_label = [](auto& label, const char* text) {
 			label.text = text;
-			label.textColor = mk::Col::TextDisabled;
+			label.textColor = mk::ColorSlot::TextDisabled;
 		};
 		// 采样参数行：左侧标签固定宽，右侧滑条铺满（数值显示在滑条内）
 		auto setup_slider = [&a](auto& label, const char* text, auto& slider, auto* value, auto mn, auto mx,
 			const char* fmt) {
 			label.text = text;
-			label.textColor = mk::Col::TextDisabled;
+			label.textColor = mk::ColorSlot::TextDisabled;
 			sizeOf(label).fixedWEm = 7.2f;
 			slider.name = "";
 			slider.value = value;
@@ -403,7 +396,7 @@ GsvPage::GsvPage(App& a) : app(&a), slice_panel(a), enhance_panel(a), asr_panel(
 
 		auto& ref_label = col.at<Id("gsvRefTextLabel")>();
 		ref_label.text = gsv_caption("参考文本（与参考音频内容一致）", "参考音频的文本");
-		ref_label.textColor = mk::Col::TextDisabled;
+		ref_label.textColor = mk::ColorSlot::TextDisabled;
 		auto& ref_text = col.at<Id("gsvRefText")>();
 		ref_text.name = "##gsvRefTextEdit";
 		ref_text.placeholder = gsv_caption("例如：大家好，这是一段用于测试的参考音频。");
@@ -415,7 +408,7 @@ GsvPage::GsvPage(App& a) : app(&a), slice_panel(a), enhance_panel(a), asr_panel(
 
 		auto& text_label = col.at<Id("gsvTextLabel")>();
 		text_label.text = gsv_caption("待合成文本", "需要合成的文本");
-		text_label.textColor = mk::Col::TextDisabled;
+		text_label.textColor = mk::ColorSlot::TextDisabled;
 
 		// 语音合成页内 Tab：合成参数 / 待合成文本
 		synth_tabs_.spacing = fs * 0.40f;
@@ -457,7 +450,7 @@ GsvPage::GsvPage(App& a) : app(&a), slice_panel(a), enhance_panel(a), asr_panel(
 		auto& done = editor_actions.at<Id("gsvTextEditorDone")>();
 		done.label = gsv_caption("返回参数");
 		done.onClick = [this] { synth_tab_ = 0; };
-		editor_head.at<Id("gsvTextEditorCount")>().textColor = mk::Col::TextDisabled;
+		editor_head.at<Id("gsvTextEditorCount")>().textColor = mk::ColorSlot::TextDisabled;
 
 		auto& split_row = col.at<Id("gsvSplitRow")>();
 		split_row.spacing = fs * 0.45f;
@@ -523,7 +516,7 @@ GsvPage::GsvPage(App& a) : app(&a), slice_panel(a), enhance_panel(a), asr_panel(
 			cache_row.spacing = fs * 0.45f;
 			auto& cache_label = cache_row.at<Id("gsvCacheDitLabel")>();
 			cache_label.text = "cache-dit";
-			cache_label.textColor = mk::Col::TextDisabled;
+			cache_label.textColor = mk::ColorSlot::TextDisabled;
 			sizeOf(cache_label).fixedWEm = 6.5f;
 			auto& cache_combo = cache_row.at<Id("gsvCacheDit")>();
 			cache_combo.name = "";
@@ -594,7 +587,7 @@ GsvPage::GsvPage(App& a) : app(&a), slice_panel(a), enhance_panel(a), asr_panel(
 	(void)p;
 }
 
-void GsvPage::select_weight(App& a, int type, const std::string& picked) {
+void GsvPage::select_weight(DesktopApp& a, int type, const std::string& picked) {
 	auto& selected = gsv_weight_path(a.cfg,type);
 	if (selected == picked) return;
 	if (type == 1) {
@@ -612,7 +605,7 @@ void GsvPage::select_weight(App& a, int type, const std::string& picked) {
 	a.request_gsv_weight_reload();
 }
 
-void GsvPage::rescan_weights(App& a) {
+void GsvPage::rescan_weights(DesktopApp& a) {
     weight_preset_type_ = weight_index;
     weight_preset_root_ = a.cfg.gsv_root;
     weight_preset_models_ = a.cfg.gsv_models;
@@ -625,7 +618,7 @@ void GsvPage::rescan_weights(App& a) {
     });
 }
 
-void GsvPage::poll_weights(App& a) {
+void GsvPage::poll_weights(DesktopApp& a) {
     auto result = weight_scan_.poll();
     if (!result) {
         if (scanning_weights_) requestFrame();
@@ -660,7 +653,7 @@ void GsvPage::poll_weights(App& a) {
 
 void GsvPage::draw(const Rect& available) {
 	if (!app) return;
-	App& a = *app;
+	DesktopApp& a = *app;
 	// 侧栏按模块导航：NavItem 的 view 请求在这里落到页内视图，并把当前视图回写给侧栏高亮
 	if (a.gsv_view_request >= 0) {
 		view = a.gsv_view_request == 1 ? View::Data
@@ -822,7 +815,6 @@ void GsvPage::draw(const Rect& available) {
 		open.label = gsv_caption("输出目录", "输出文件夹路径");
 		apply_button_style(open, soft_button_style(fs, p.hover, rgba(p.text_muted)), fs);
 	}
-
 
 	// 进阶参数：运行中禁用；FlashAttention / CUDA Graph 仅 CUDA 会话有意义（CPU 置灰）
 	{

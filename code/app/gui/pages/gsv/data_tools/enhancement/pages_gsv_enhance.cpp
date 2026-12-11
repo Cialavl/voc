@@ -1,16 +1,14 @@
-#include "app/gui/pages/gsv/gsv_i18n.h"
-#include "app/gui/pages/gsv/data_tools/enhancement/page_gsv_enhance.h"
-
-#include "lib/foundation/paths/fsutil.h"
-#include "app/gui/platform/dialog_service.h"
-#include "app/gui/theme/theme.h"
-#include "app/gui/components/widgets.h"
-
-#include <algorithm>
 #include <cctype>
-#include <exception>
-#include <format>
-#include <utility>
+import std;
+import mkui;
+import voc.gui.desktop_state;
+import voc.gui.components;
+import voc.gui.pages.gsv.data_tools.enhancement.page_gsv_enhance;
+import voc.gui.pages.gsv.gsv_i18n;
+import voc.gui.platform;
+import voc.gui.theme;
+
+import voc.foundation.paths;
 
 namespace voc::ui {
 
@@ -34,7 +32,7 @@ std::string weight_extension(const std::filesystem::path& path) {
 	return text;
 }
 
-void set_folder_row(auto& row, App& app, const char* label, std::string& path, bool open = true) {
+void set_folder_row(auto& row, DesktopApp& app, const char* label, std::string& path, bool open = true) {
 	row.label = label;
 	row.valueFn = [&path] { return path; };
 	row.showOpen = open;
@@ -68,7 +66,7 @@ void set_slider(auto& slider, int& value, int minimum, int maximum, const char* 
 
 } // namespace
 
-GsvEnhancePanel::GsvEnhancePanel(App& app) : app_(app),
+GsvEnhancePanel::GsvEnhancePanel(DesktopApp& app) : app_(app),
 	models_dir_(app.cfg.gsv_uvr.empty() ? path_join(app.cfg.gsv_root, "out/models/uvr") : app.cfg.gsv_uvr),
 	vocal_dir_(path_join(path_join(path_join(app.cfg.output_dir, "gsv"), "uvr"), "vocal")),
 	instrument_dir_(path_join(path_join(path_join(app.cfg.output_dir, "gsv"), "uvr"), "instrument")),

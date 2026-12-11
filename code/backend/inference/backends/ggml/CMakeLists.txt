@@ -1,0 +1,11 @@
+if (NOT VOC_GPU_BUILD_ONLY)
+    include(graph.cmake)
+endif ()
+add_library(voc_ggml_device_modules STATIC)
+target_sources(voc_ggml_device_modules PUBLIC FILE_SET CXX_MODULES FILES cuda_device.ixx)
+if (VOC_BUILD_VOC_GPU)
+    add_library(voc_ggml_cuda_device STATIC cuda_device.cpp)
+    target_include_directories(voc_ggml_cuda_device SYSTEM PRIVATE "${CUDA_INCLUDE_DIR}")
+    target_link_libraries(voc_ggml_cuda_device PUBLIC voc_ggml_device_modules
+        PRIVATE "${CUDA_LIB_DIR}/cudart_static.lib")
+endif ()
