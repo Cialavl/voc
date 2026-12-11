@@ -11,6 +11,7 @@
 # Local configuration, model weights, recordings and generated work
 /config/
 /models/
+/downloaded_models/
 /voices/
 /input/
 /output/
