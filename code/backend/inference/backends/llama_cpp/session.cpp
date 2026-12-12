@@ -36,7 +36,7 @@ struct Session::State {
     }
 };
 
-Session::Session(const std::filesystem::path &weights, int context_size, ggml::Stop stop)
+Session::Session(const std::filesystem::path &weights, int context_size, ggml::Execution stop)
     : state_(std::make_unique<State>()) {
     if (context_size <= 0) throw std::invalid_argument("llama.cpp 上下文长度无效");
     ggml::initialize();
@@ -44,7 +44,11 @@ Session::Session(const std::filesystem::path &weights, int context_size, ggml::S
     state.stop = stop;
     stop.check();
     auto loading = llama_model_default_params();
-    loading.n_gpu_layers = 0;
+    // Use the same device for the encoder and Qwen, including on multi-GPU machines.
+    ggml_backend_dev_t devices[]{stop.gpu ? ggml_backend_get_device(stop.gpu) : nullptr, nullptr};
+    loading.devices = devices;
+    loading.split_mode = LLAMA_SPLIT_MODE_NONE;
+    loading.n_gpu_layers = stop.gpu ? std::numeric_limits<int>::max() : 0;
     loading.progress_callback = [](float, void *user) { return !ggml::Stop::poll(user); };
     loading.progress_callback_user_data = &state.stop;
     const auto path = weights.u8string();
@@ -53,6 +57,7 @@ Session::Session(const std::filesystem::path &weights, int context_size, ggml::S
     if (!state.model) throw std::runtime_error("llama.cpp 无法加载语言模型");
     auto params = llama_context_default_params();
     params.n_ctx = params.n_batch = params.n_ubatch = context_size;
+    if (stop.gpu) params.n_ubatch = std::min(params.n_batch, 512u);
     params.abort_callback = ggml::Stop::poll;
     params.abort_callback_data = &state.stop;
     state.context.reset(llama_init_from_model(state.model.get(), params));

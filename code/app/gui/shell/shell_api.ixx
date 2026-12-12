@@ -165,12 +165,9 @@ struct Shell {
 
 	using ContentCard = mk::Card<mk::Id("vocContentCard"), PageHost>;
 	using Body = mk::HBox<mk::Id("vocBody"), SidebarWidget, ContentCard>;
-	using Column = mk::VBox<mk::Id("vocColumn"),
-		TickWidget<mk::Id("vocShellTick")>,   // 每帧同步字号相关几何（内容卡片内边距）
-		HeaderWidget,
-		Body,
-		StatusWidget>;
-	using Root = mk::Overlay<mk::Id("vocRoot"), Column, mk::ToastHost>;
+	using Column = mk::VBox<mk::Id("vocColumn"), HeaderWidget, Body, StatusWidget>;
+	// 先更新间距，再测量整列。Tick 不作为 VBox 的一行参与间距计算。
+	using Root = mk::Overlay<mk::Id("vocRoot"), TickWidget<mk::Id("vocShellTick")>, Column, mk::ToastHost>;
 
 	Root root;
 	Pages pages;

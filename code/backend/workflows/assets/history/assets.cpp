@@ -94,7 +94,7 @@ std::vector<ResultItem> scan_results(const std::string &directory, std::stop_tok
             results.push_back(std::move(r));
         }
     };
-    // 模块子目录（新布局）：out\longcat、out\gsv、out\rvc
+    // 模块子目录（新布局）：output\longcat、output\gsv、output\rvc
     scan(path_join(directory, "longcat"), "longcat");
     scan(path_join(directory, "gsv"), "gsv");
     scan(path_join(directory, "rvc"), "rvc");
@@ -134,6 +134,7 @@ void App::poll_assets() {
     if (auto update = voice_job_.poll()) {
         if (update->first) {
             library = std::move(*update->first);
+            ++library_revision;
             if (!selected_voice.empty() && !voice()) {
                 selected_voice.clear();
                 invalidate_engine("音色库已变化");
@@ -185,7 +186,11 @@ void App::poll_assets() {
     }
 }
 
-void App::select_voice(const std::string &dir) {
+void App::select_voice(const std::string &dir, bool reload_if_ready) {
+    if (reload_if_ready && (runner.busy() || run.active() || factory.active() || engine.loading())) {
+        toast("当前任务结束后才能切换音色");
+        return;
+    }
     selected_voice = dir;
     cfg.selected_voice = dir;
     load_clip(path_join(dir, "source.wav"));
@@ -193,6 +198,8 @@ void App::select_voice(const std::string &dir) {
     if (v) {
         out_name = suggested_out_name();
         if ((engine.ready() || engine.loading()) && engine.voice_dir != dir) {
+            // 在同一个后台加载请求里释放旧引擎，避免与异步卸载竞争。
+            if (reload_if_ready && engine.ready() && can_load() && reload_engine()) return;
             invalidate_engine("音色已切换");
         } else {
             set_status("已选音色 · " + v->name);

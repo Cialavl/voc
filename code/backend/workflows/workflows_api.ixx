@@ -1,8 +1,7 @@
 export module voc.workflows;
 import std;
 export import gsv;
-import voc.inference.service.gsv;
-import voc.inference.service.gsv.cpu_session;
+import voc.inference.service.gsv.synthesis_session;
 export import tvlib.runtime;
 export import voc.audio.playback.preview;
 export import voc.inference.service.rvc;
@@ -261,6 +260,7 @@ struct EngineState {
 struct App {
 	AppConfig cfg;
 	VoiceLibrary library;
+	std::size_t library_revision = 0;
 	tvlib::Runner runner;   // 推理在后台线程跑，事件排队回 UI 线程
 	FactoryRunner factory_runner;
 	FactoryState factory;
@@ -293,26 +293,17 @@ struct App {
 	audio::RealtimeHost realtime_host;
 	RealtimeState realtime;
 	GsvState gsv;
-	TrainingJob training_job;
+    bool gsv_training_busy() const { return training_job.busy(); }
+    TrainingStatus gsv_training_status() const { return training_job.snapshot(); }
+    void start_gsv_training(gsv::train::TrainingJobOptions options, std::string label, bool gpu_available);
+    void cancel_gsv_training() { training_job.cancel(); }
+
+private:
+    TrainingJob training_job;
+
+public:
 
 
-	// GPU 路径（gsv_gpu.dll 动态加载；CUDA 依赖不进主 exe）
-	bool gsv_gpu_mode = false;
-	std::thread gsv_gpu_thread;
-	std::atomic<bool> gsv_gpu_finished{false};
-	std::atomic<int> gsv_gpu_result{0};      // 0 成功 / 1 取消 / <0 失败
-	std::atomic<int> gsv_gpu_stage{0};
-	std::atomic<int> gsv_gpu_percent{0};
-	std::atomic<int> gsv_gpu_chunk{0};
-	std::atomic<int> gsv_gpu_chunks{0};
-	std::atomic<std::uint64_t> gsv_gpu_pcm_samples{0};
-	std::atomic<unsigned> gsv_gpu_pcm_blocks{0};
-	std::atomic<int> gsv_gpu_cancel{0};
-	std::mutex gsv_gpu_mutex;
-	std::deque<LogLine> gsv_gpu_logs;
-	std::string gsv_gpu_error;
-	std::string gsv_gpu_out;
-	double gsv_gpu_seconds = 0.0;
 	RunState run;
 	EngineState engine;              // 模型加载状态（与 run 分开）
 
@@ -355,7 +346,7 @@ struct App {
     void init(const std::function<void()>& apply_startup_options = {});
     void poll(bool refresh_model_catalog = false);
 	void shutdown();
-	void save_settings();
+	bool save_settings();
 
 	// —— 模型加载（与生成分开）——
 	bool load_engine(bool discard_previous = false);                         // 只加载模型 + 编码音色，不生成
@@ -406,10 +397,7 @@ struct App {
 	void probe_rvc_output_formats();
 	void cancel_gsv();
 	void poll_gsv();
-	bool start_gsv_gpu();
-	bool start_gsv_cpu();
 	void poll_gsv_gpu();
-	void stop_gsv_gpu();
 	gsv::Request make_gsv_request() const;
 
 	// —— RVC 训练 ——
@@ -431,7 +419,7 @@ struct App {
 	void import_script(const std::string& path);
 	void rescan_library();
 	void rescan_results();
-	void select_voice(const std::string& dir);
+	void select_voice(const std::string& dir, bool reload_if_ready = false);
 	void select_result(const std::string& path);
 	void load_clip(const std::string& path);   // 加载参考/结果波形（WAV 直读，非 WAV 走 Media Foundation）
 	// 试听当前选中的生成结果：WAV 直接播；其它格式先解码成 24k WAV 临时文件再播
@@ -478,16 +466,15 @@ private:
     bool scanning_models_ = false;
     double next_model_scan_ = 0.0;
 
-	inference::GsvGpuSession gsv_gpu_session_;
-	inference::GsvCpuSession gsv_cpu_session_;
+	inference::GsvSynthesisSession gsv_session_;
 	gsv::Request gsv_req_;
 	void log_gsv_cpu_mode(inference::GsvCpuMode mode);
-	gsv::WeightSources gsv_weights_;
+	void report_gsv_fallback(const inference::GsvStart& started);
 	tasks::Latest<GpuSupport> gpu_probe_;
     bool probing_gpu_ = false, waiting_gsv_start_ = false;
     bool gsv_weight_reload_pending_ = false;
     struct GsvFrontendResult {
-        std::string models, warning;
+        std::string models, frontend, warning;
         bool preload = false;
     };
     tasks::Latest<GsvFrontendResult> gsv_frontend_job_;

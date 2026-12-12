@@ -86,13 +86,13 @@ bool check_onnx_models(const std::string& workspace, const std::string& input, c
     if (!directml_selected) throw std::runtime_error("RVC 自检未确认 DirectML 执行提供程序");
     if (auto error = g2pw->predict("银行", {1}, &readings)) throw std::runtime_error(error->message);
     const bool ok = readings == std::vector<std::string>{"hang2"} && outcome.audio_seconds > 0.0f;
-    std::println("[{}] G2PW CPU 与 RVC DirectML 同进程", ok ? "OK" : "FAIL");
+    std::println("[{}] G2PW 与 RVC DirectML 同进程", ok ? "OK" : "FAIL");
     return ok;
 }
 }
 
 int selftest_command(const std::vector<std::string>& args) {
-    if (args.size() > 1 && (args[1] == "--gsv-cancel" || args[1] == "--gsv-train" ||
+    if (args.size() > 1 && (args[1] == "--gsv-cancel" || args[1] == "--gsv-train" || args[1] == "--rvc-train" ||
                             args[1] == "--rvc-duplex"))
         return integration_selftest(std::span(args).subspan(1));
     std::string probe;
@@ -276,7 +276,7 @@ int eval_command(const std::vector<std::string>& args) {
         return 1;
     }
     if (whisper_model.empty()) {
-        whisper_model = "downloaded_models\\whisper\\ggml-large-v3.bin";
+        whisper_model = voc::AppConfig::load().whisper_model;
         if (!voc::path_exists(whisper_model)) {
             std::println(stderr, "找不到 whisper 模型（--whisper 指定）");
             return 1;

@@ -37,6 +37,7 @@ void Pages::draw(int index, const Rect &bounds) {
                               &Pages::workshop>;
     if ((index != 5 && index != 10) || workshop.app.craft_tab_index != 0)
         workshop.editor.leave_preview();
+    if (index != 8) gsv.leave();
     const TabColors colors;
     Layout::draw(*this, index, bounds);
 }

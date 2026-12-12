@@ -1,10 +1,5 @@
-module;
-#include <cctype>
-#include <cstdio>
-#include <cstdlib>
-
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/inference/models/rvc/common（合并自 rvc_cpp），转换在 DesktopApp::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 DesktopApp::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
@@ -27,12 +22,10 @@ using namespace Mk::wg2;
 using namespace rvc_page;
 
 void RvcPage::setup_separation(SeparationCol& col) {
-	col.spacing = metrics::fontSize() * 0.42f;
 	col.at<Id("rvcSepTitle")>().title = "PyMSS 音源分离";
-	const auto workspace = find_workspace_root();
 	separation_models_ = app->cfg.gsv_uvr.empty() ? std::string{} : path_join(app->cfg.gsv_uvr, "roformer");
 	if (!is_directory(separation_models_))
-		separation_models_ = path_join(workspace, "gsv_cpp/out/models/uvr/roformer");
+		separation_models_ = path_join(AppConfig::auto_gsv_uvr(), "roformer");
 	if (!is_directory(separation_models_))
 		separation_models_ = path_join(app->cfg.rvc_root, "assets/pymss_weights");
 	separation_primary_ = path_join(path_join(app->cfg.output_dir, "rvc"), "separation");
@@ -58,7 +51,7 @@ void RvcPage::setup_separation(SeparationCol& col) {
 	input.valueFn = [this] {
 		if (separation_inputs_.size() == 1) return separation_inputs_.front();
 		if (!separation_inputs_.empty()) return "已选择 " + std::to_string(separation_inputs_.size()) + " 个音频";
-		return separation_input_;
+		return separation_input_.empty() ? std::string("（未选择）") : separation_input_;
 	};
 	input.showOpen = false;
 	input.onBrowse = [this] {
@@ -79,7 +72,18 @@ void RvcPage::setup_separation(SeparationCol& col) {
 	for (const auto& preset : SeparationJob::presets()) {
 		separation_preset_items_.push_back(preset.id.data());
 	}
-	auto& preset = col.at<Id("rvcSepPreset")>();
+	const auto label_choice = [](auto& row, const char* text) {
+		row.marginX = row.marginY = 0.0f;
+		auto& label = row.template at<Id("caption")>();
+		label.text = text;
+		label.textColor = mk::ColorSlot::TextDisabled;
+		sizeOf(label).fixedWEm = 4.5f;
+		setStretch(row.template child<1>(), 1.0f);
+	};
+	label_choice(col.at<Id("rvcSepPresetRow")>(), "分离模型");
+	label_choice(col.at<Id("rvcSepDeviceRow")>(), "运行设备");
+	label_choice(col.at<Id("rvcSepFormatRow")>(), "输出格式");
+	auto& preset = col.at<Id("rvcSepPresetRow"), Id("rvcSepPreset")>();
 	preset.current = &separation_preset_;
 	preset.items = separation_preset_items_.data();
 	preset.count = static_cast<int>(separation_preset_items_.size());
@@ -88,12 +92,12 @@ void RvcPage::setup_separation(SeparationCol& col) {
 	file_row(col.at<Id("rvcSepYaml")>(), separation_yaml_, "YAML 配置（可选，同名自动读取）", "*.yaml;*.yml");
 	folder_row(col.at<Id("rvcSepPrimary")>(), separation_primary_, "主音轨输出目录", true);
 	folder_row(col.at<Id("rvcSepSecondary")>(), separation_secondary_, "附属音轨目录（默认同主音轨）", true);
-	auto& device = col.at<Id("rvcSepDevice")>();
+	auto& device = col.at<Id("rvcSepDeviceRow"), Id("rvcSepDevice")>();
 	static constexpr const char* devices[] = {"CPU", "CUDA", "DirectML（使用所选适配器）"};
 	device.current = &separation_device_;
 	device.items = devices;
 	device.count = static_cast<int>(std::size(devices));
-	auto& format = col.at<Id("rvcSepFormat")>();
+	auto& format = col.at<Id("rvcSepFormatRow"), Id("rvcSepFormat")>();
 	static constexpr const char* formats[] = {"WAV 浮点", "FLAC 无损", "MP3", "M4A"};
 	format.current = &separation_format_;
 	format.items = formats;
@@ -111,9 +115,14 @@ void RvcPage::setup_separation(SeparationCol& col) {
 }
 
 void RvcPage::draw_separation(SeparationCol& col, float fs) {
+	col.marginX = col.spacing = fs * kFormGapEm;
+	auto& input_dir = col.at<Id("rvcSepInputDir")>();
+	sizeOf(input_dir).fixedH = fs * 1.8f;
+	apply_button_style(input_dir, style_secondary(pal(), fs), fs);
 	const bool busy = app->rvc_separation.snapshot().running;
 	const auto style_path = [&](auto& row) {
 		mk::styleOf(row.browse_) = path_button_style(fs);
+		if (row.showOpen) mk::styleOf(row.open_) = path_button_style(fs);
 		sizeOf(row).fixedHEm = 3.15f;
 		setEnabled(row, !busy);
 	};
@@ -134,10 +143,10 @@ void RvcPage::draw_separation(SeparationCol& col, float fs) {
 	setVisible(col.at<Id("rvcSepWeights")>(), custom);
 	setVisible(col.at<Id("rvcSepYaml")>(), custom);
 	setVisible(col.at<Id("rvcSepBitrate")>(), separation_format_ >= 2);
-	setEnabled(col.at<Id("rvcSepInputDir")>(), !busy);
-	setEnabled(col.at<Id("rvcSepPreset")>(), !busy);
-	setEnabled(col.at<Id("rvcSepDevice")>(), !busy);
-	setEnabled(col.at<Id("rvcSepFormat")>(), !busy);
+	setEnabled(input_dir, !busy);
+	setEnabled(col.at<Id("rvcSepPresetRow")>(), !busy);
+	setEnabled(col.at<Id("rvcSepDeviceRow")>(), !busy);
+	setEnabled(col.at<Id("rvcSepFormatRow")>(), !busy);
 	setEnabled(col.at<Id("rvcSepBitrate")>(), !busy);
 	auto& actions = col.at<Id("rvcSepActions")>();
 	auto& start = actions.at<Id("rvcSepStart")>();

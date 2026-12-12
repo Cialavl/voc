@@ -1,4 +1,5 @@
 add_library(voc_torch_cuda OBJECT link_stubs.cpp)
+voc_configure_msvc(voc_torch_cuda)
 target_link_libraries(voc_torch_cuda PUBLIC voc_torch_script cudart_static.lib)
 target_include_directories(voc_torch_cuda INTERFACE "${CUDA_INCLUDE_DIR}")
 target_link_options(voc_torch_cuda INTERFACE

@@ -1,4 +1,3 @@
-#include <cctype>
 import std;
 import mkui;
 import voc.gui.desktop_state;
@@ -67,11 +66,12 @@ void set_slider(auto& slider, int& value, int minimum, int maximum, const char* 
 } // namespace
 
 GsvEnhancePanel::GsvEnhancePanel(DesktopApp& app) : app_(app),
-	models_dir_(app.cfg.gsv_uvr.empty() ? path_join(app.cfg.gsv_root, "out/models/uvr") : app.cfg.gsv_uvr),
+	models_dir_(app.cfg.gsv_uvr.empty() ? AppConfig::auto_gsv_uvr() : app.cfg.gsv_uvr),
+	project_root_(app.cfg.gsv_root), project_uvr_(app.cfg.gsv_uvr),
 	vocal_dir_(path_join(path_join(path_join(app.cfg.output_dir, "gsv"), "uvr"), "vocal")),
 	instrument_dir_(path_join(path_join(path_join(app.cfg.output_dir, "gsv"), "uvr"), "instrument")),
 	denoise_dir_(path_join(path_join(app.cfg.output_dir, "gsv"), "denoise")) {
-	const auto default_denoise = path_join(app.cfg.gsv_root, "out/models/denoise/pytorch_model.bin");
+	const auto default_denoise = AppConfig::auto_denoise_model(app.cfg.gsv_root);
 	if (path_exists(default_denoise)) denoise_weight_ = default_denoise;
 	auto& form = panel_.child.at<Id("enhanceForm")>();
 	auto& input = form.at<Id("input")>();
@@ -134,16 +134,40 @@ GsvEnhancePanel::GsvEnhancePanel(DesktopApp& app) : app_(app),
 }
 
 void GsvEnhancePanel::refresh_presets() {
-	const bool same_dir = models_dir_ == scanned_dir_;
-	const auto previous = preset_path() ? *preset_path() : std::filesystem::path{};
-	scanned_dir_ = models_dir_;
+	submitted_dir_ = models_dir_;
 	scan_pending_ = false;
 	preset_error_.clear();
-	try {
-		presets_ = gsv::train::list_uvr_presets(to_path(models_dir_));
+	preset_scan_.submit([dir = models_dir_](std::stop_token stop) {
+		return gsv::train::list_uvr_presets(to_path(dir), stop);
+	});
+}
+
+void GsvEnhancePanel::leave_presets() {
+	if (!submitted_dir_) return;
+	preset_scan_.cancel();
+	submitted_dir_.reset();
+	scan_pending_ = true;
+}
+
+void GsvEnhancePanel::poll_presets() {
+	if (!submitted_dir_) return;
+	auto outcome = preset_scan_.poll();
+	if (!outcome) {
+		requestFrame();
+		return;
+	}
+	const bool same_dir = scanned_dir_ == submitted_dir_;
+	const auto* selected = selected_preset();
+	const auto previous = selected ? selected->path : std::filesystem::path{};
+	scanned_dir_ = std::exchange(submitted_dir_, std::nullopt);
+	presets_.clear();
+	if (outcome->first) presets_ = std::move(*outcome->first);
+	else try {
+		std::rethrow_exception(outcome->second);
 	} catch (const std::exception& error) {
-		presets_.clear();
 		preset_error_ = error.what();
+	} catch (...) {
+		preset_error_ = gsv_caption("模型预设扫描失败");
 	}
 	preset_ = 0;
 	preset_labels_ = {gsv_caption("手动选择权重")};
@@ -156,9 +180,9 @@ void GsvEnhancePanel::refresh_presets() {
 	for (const auto& label : preset_labels_) preset_names_.push_back(label.c_str());
 }
 
-const std::filesystem::path* GsvEnhancePanel::preset_path() const {
+const gsv::train::UvrPreset* GsvEnhancePanel::selected_preset() const {
 	if (preset_ < 1 || static_cast<std::size_t>(preset_) > presets_.size()) return nullptr;
-	return &presets_[static_cast<std::size_t>(preset_ - 1)].path;
+	return &presets_[static_cast<std::size_t>(preset_ - 1)];
 }
 
 void GsvEnhancePanel::start() {
@@ -168,15 +192,17 @@ void GsvEnhancePanel::start() {
 	gsv::train::DenoiseOptions denoise_request;
 	try {
 		if (uvr) {
+			if (submitted_dir_ || scanned_dir_ != models_dir_) return;
+			const auto* preset = selected_preset();
 			for (const auto& path : paths) uvr_request.inputs.push_back(to_path(path));
-			uvr_request.weights = preset_path() ? *preset_path() : to_path(uvr_weight_);
+			uvr_request.weights = preset ? preset->path : to_path(uvr_weight_);
 			if (weight_extension(uvr_request.weights) == ".ckpt") uvr_request.config = to_path(config_);
 			if (write_vocal_) uvr_request.vocal_dir = to_path(vocal_dir_);
 			if (write_instrument_) uvr_request.instrument_dir = to_path(instrument_dir_);
 			uvr_request.device = kDeviceValues[uvr_device_];
 			uvr_request.format = kFormatValues[format_];
 			uvr_request.bitrate = bitrate_;
-			uvr_request.aggression = preset_path() ? 10 : aggression_;
+			uvr_request.aggression = preset ? 10 : aggression_;
 		} else {
 			for (const auto& path : paths) denoise_request.inputs.push_back(to_path(path));
 			denoise_request.weights = to_path(denoise_weight_);
@@ -191,7 +217,19 @@ void GsvEnhancePanel::cancel() { job_.cancel(); }
 
 void GsvEnhancePanel::draw(const Rect& rect, bool uvr) {
 	uvr_ = uvr;
-	if (uvr && (scan_pending_ || models_dir_ != scanned_dir_)) refresh_presets();
+	if (uvr) {
+		if (project_root_ != app_.cfg.gsv_root || project_uvr_ != app_.cfg.gsv_uvr) {
+			project_root_ = app_.cfg.gsv_root;
+			project_uvr_ = app_.cfg.gsv_uvr;
+			models_dir_ = project_uvr_.empty() ? AppConfig::auto_gsv_uvr() : project_uvr_;
+			scan_pending_ = true;
+		}
+		if (scan_pending_ || (submitted_dir_ ? submitted_dir_ != models_dir_ : scanned_dir_ != models_dir_))
+			refresh_presets();
+		poll_presets();
+	} else {
+		leave_presets();
+	}
 	const auto state = job_.snapshot();
 	const bool active_tab = state.uvr == uvr;
 	if (state.running) requestFrame();
@@ -209,16 +247,16 @@ void GsvEnhancePanel::draw(const Rect& rect, bool uvr) {
 	auto& models = form.at<Id("enhanceModels")>();
 	auto& preset = models.at<Id("preset")>();
 	preset.items = preset_names_.data();
-	preset.count = static_cast<int>(preset_names_.size());
-	const auto weight = preset_path() ? *preset_path() : to_path(uvr_weight_);
+	preset.count = submitted_dir_ ? 0 : static_cast<int>(preset_names_.size());
+	const auto* selected = scanned_dir_ == models_dir_ ? selected_preset() : nullptr;
+	const auto weight = selected ? selected->path : to_path(uvr_weight_);
 	const auto extension = weight_extension(weight);
-	std::error_code ec;
-	const bool onnx = extension == ".onnx" || (preset_path() && std::filesystem::is_directory(weight, ec));
+	const bool onnx = extension == ".onnx" || (selected && selected->directory);
 	const bool roformer = extension == ".ckpt";
-	if (!onnx && uvr_device_ == 2) uvr_device_ = 0;
+	if (!submitted_dir_ && !onnx && uvr_device_ == 2) uvr_device_ = 0;
 	setVisible(form.at<Id("modelsDirectory")>(), uvr);
 	setVisible(models, uvr);
-	setVisible(form.at<Id("uvrWeight")>(), uvr && !preset_path());
+	setVisible(form.at<Id("uvrWeight")>(), uvr && !selected);
 	setVisible(form.at<Id("roformerConfig")>(), uvr && roformer);
 	setVisible(form.at<Id("denoiseWeight")>(), !uvr);
 	auto& stems = form.at<Id("enhanceStems")>();
@@ -234,7 +272,7 @@ void GsvEnhancePanel::draw(const Rect& rect, bool uvr) {
 	setVisible(parameters.at<Id("formatLabel")>(), uvr);
 	setVisible(parameters.at<Id("format")>(), uvr);
 	auto& quality = form.at<Id("enhanceQuality")>();
-	const bool has_aggression = uvr && !preset_path() && !onnx && !roformer;
+	const bool has_aggression = uvr && !selected && !onnx && !roformer;
 	const bool has_bitrate = uvr && format_ >= 2;
 	setVisible(quality, has_aggression || has_bitrate);
 	setVisible(quality.at<Id("aggressionLabel")>(), has_aggression);
@@ -257,7 +295,7 @@ void GsvEnhancePanel::draw(const Rect& rect, bool uvr) {
 	const bool ready = uvr ? !uvr_inputs_.empty() && !weight.empty() &&
 		((write_vocal_ && !vocal_dir_.empty()) || (write_instrument_ && !instrument_dir_.empty()))
 		: !denoise_inputs_.empty() && !denoise_weight_.empty() && !denoise_dir_.empty();
-	setEnabled(actions.at<Id("run")>(), ready && !state.running);
+	setEnabled(actions.at<Id("run")>(), ready && !state.running && (!uvr || !submitted_dir_));
 	setEnabled(actions.at<Id("cancel")>(), active_tab && state.running && !state.cancelling);
 	auto& progress = form.at<Id("progress")>();
 	const float fraction = state.total ? static_cast<float>(state.finished) / static_cast<float>(state.total) : 0.0f;
@@ -269,6 +307,7 @@ void GsvEnhancePanel::draw(const Rect& rect, bool uvr) {
 		(state.running ? (state.uvr ? gsv_caption("UVR5 正在运行") : gsv_caption("FRCRN 正在运行")) : "");
 	if (active_tab && !state.last_error.empty()) status.text += "\n" + state.last_error;
 	if (uvr && !preset_error_.empty()) status.text += "\n" + preset_error_;
+	if (uvr && submitted_dir_) status.text += "\n" + std::string(gsv_caption("正在扫描模型预设"));
 	layout(panel_, rect);
 }
 

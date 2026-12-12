@@ -30,7 +30,8 @@ struct ModelReader final : ctranslate2::models::ModelReader {
 
 }
 
-Models load_model(const std::filesystem::path& folder, const std::string& device, const std::string& precision) {
+Models load_model(const std::filesystem::path& folder, const std::string& device, const std::string& precision,
+                  int device_index) {
 #ifdef VOC_CT2_LEGACY_MKL_COMPAT
     // Preserve the prebuilt GPU SDK's default GEMM preference.
     static std::once_flag once;
@@ -42,6 +43,7 @@ Models load_model(const std::filesystem::path& folder, const std::string& device
 #endif
     ctranslate2::models::ModelLoader loader(std::make_shared<ModelReader>(folder));
     loader.device = ctranslate2::str_to_device(device);
+    loader.device_indices = {device_index};
     loader.compute_type = ctranslate2::str_to_compute_type(precision);
     return loader.load();
 }

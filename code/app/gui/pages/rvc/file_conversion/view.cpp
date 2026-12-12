@@ -1,10 +1,5 @@
-module;
-#include <cctype>
-#include <cstdio>
-#include <cstdlib>
-
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/inference/models/rvc/common（合并自 rvc_cpp），转换在 DesktopApp::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 DesktopApp::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
@@ -28,7 +23,7 @@ using namespace rvc_page;
 namespace {
 // 重采样下拉：索引 0..4 ↔ 目标采样率（0 = 保持模型采样率）
 const char* const kDeviceItems[] = {"CPU", "CUDA", "自动", "DirectML"};
-// 推理输入支持的文件（非 WAV 由 backend/inference/models/rvc/common 的 Media Foundation 解码；扩展名仅用于文件对话框过滤，
+// 推理输入支持的文件（非 WAV 由 backend/models/torch/rvc/common 的 Media Foundation 解码；扩展名仅用于文件对话框过滤，
 // 真正的容器/编解码支持由 MF 决定，错误会以可读文本回到日志）。
 bool is_supported_input_ext(const std::string& path) {
 	std::string ext = path_extension(path);
@@ -45,9 +40,8 @@ const char* const kFormatItems[6] = {"WAV 16-bit（默认）", "WAV 24-bit", "WA
 const char* const kHalfItems[3] = {"auto（官方规则自动）", "on（强制 fp16）", "off（强制 fp32）"};
 }
 
-void RvcPage::setup_conversion(ConvertCol& col, float fs) {
+void RvcPage::setup_conversion(ConvertCol& col) {
 	auto& a = *app;
-	col.spacing = fs * 0.42f;
 	auto& head = col.at<Id("rvcParamsTitle")>();
 	head.title = "RVC 变声";
 	head.subtitle = "用 RVC 模型把任意音频转成目标音色（进程内推理，无需 Python）";
@@ -76,6 +70,7 @@ void RvcPage::setup_conversion(ConvertCol& col, float fs) {
 	single.label = "单次推理";
 	single.onClick = [this] { switch_conversion_mode(false); };
 	auto& batch = mode.at<Id("rvcBatchMode")>();
+	sizeOf(single).fixedWEm = sizeOf(batch).fixedWEm = 6.5f;
 	batch.label = "批量推理";
 	batch.onClick = [this] { switch_conversion_mode(true); };
 
@@ -123,7 +118,6 @@ void RvcPage::setup_conversion(ConvertCol& col, float fs) {
 		}, "选择输入目录");
 	};
 	auto& batch_output = col.at<Id("rvcBatchOutput")>();
-	batch_output.spacing = fs * 0.35f;
 	auto& batch_path = batch_output.at<Id("rvcBatchOutputPath")>();
 	batch_path.placeholder = "批量输出目录（留空使用通用目录）";
 	setStretch(batch_path, 1.0f);
@@ -325,7 +319,6 @@ void RvcPage::setup_conversion(ConvertCol& col, float fs) {
 	advanced.title = "进阶（复现种子 / CUDA 卡号 / 切段覆盖 / 编码器探测）";
 	advanced.defaultOpen = false;
 	auto& adv = advanced.at<Id("rvcAdvancedCol")>();
-	adv.spacing = fs * 0.35f;
 	auto setup_adv_slider = [&a](auto& label, const char* text, auto& slider, auto* value, auto mn, auto mx,
 		const char* fmt) {
 		label.text = text;
@@ -342,19 +335,16 @@ void RvcPage::setup_conversion(ConvertCol& col, float fs) {
 	};
 	{
 		auto& row = adv.at<Id("rvcSeedRow")>();
-		row.spacing = fs * 0.40f;
 		setup_adv_slider(row.at<Id("rvcSeedLabel")>(), "种子(-1=不固定)", row.at<Id("rvcSeed")>(),
 			&a.cfg.rvc_seed, -1, 999999, "%d");
 	}
 	{
 		auto& row = adv.at<Id("rvcCudaIndexRow")>();
-		row.spacing = fs * 0.40f;
 		setup_adv_slider(row.at<Id("rvcCudaIndexLabel")>(), "CUDA 卡号", row.at<Id("rvcCudaIndex")>(),
 			&a.cfg.rvc_device_index, 0, 15, "%d");
 	}
 	{
 		auto& row = adv.at<Id("rvcXSegRow1")>();
-		row.spacing = fs * 0.40f;
 		setup_adv_slider(row.at<Id("rvcXPadLabel")>(), "x_pad", row.at<Id("rvcXPad")>(), &a.cfg.rvc_x_pad,
 			-1, 200, "%d");
 		setup_adv_slider(row.at<Id("rvcXQueryLabel")>(), "x_query", row.at<Id("rvcXQuery")>(),
@@ -362,7 +352,6 @@ void RvcPage::setup_conversion(ConvertCol& col, float fs) {
 	}
 	{
 		auto& row = adv.at<Id("rvcXSegRow2")>();
-		row.spacing = fs * 0.40f;
 		setup_adv_slider(row.at<Id("rvcXCenterLabel")>(), "x_center", row.at<Id("rvcXCenter")>(),
 			&a.cfg.rvc_x_center, -1, 200, "%d");
 		setup_adv_slider(row.at<Id("rvcXMaxLabel")>(), "x_max", row.at<Id("rvcXMax")>(), &a.cfg.rvc_x_max,
@@ -370,7 +359,6 @@ void RvcPage::setup_conversion(ConvertCol& col, float fs) {
 	}
 	{
 		auto& row = adv.at<Id("rvcProbeRow")>();
-		row.spacing = fs * 0.50f;
 		setStretch(row.at<Id("rvcProbeGrow")>(), 1.0f);
 		auto& probe = row.at<Id("rvcProbeFormats")>();
 		probe.label = "探测输出格式编码器（--probe-formats）";
@@ -405,7 +393,6 @@ void RvcPage::setup_conversion(ConvertCol& col, float fs) {
 	setStretch(col.at<Id("rvcParamsFill")>(), 1.0f);
 
 	auto& actions = col.at<Id("rvcActions")>();
-	actions.spacing = fs * 0.60f;
 	actions.at<Id("rvcRun")>().label = "开始转换";
 	actions.at<Id("rvcRun")>().onClick = [&a] { a.start_rvc(); };
 	actions.at<Id("rvcCancel")>().label = "取消";

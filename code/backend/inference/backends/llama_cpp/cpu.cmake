@@ -3,6 +3,9 @@ if (LLAMA_SHARED_LIB)
     message(FATAL_ERROR "VOC_LLAMA_ROOT requires a static llama.cpp SDK")
 endif ()
 
-add_library(voc_llama_cpu STATIC session.cpp)
-target_sources(voc_llama_cpu PUBLIC FILE_SET CXX_MODULES FILES session.ixx)
-target_link_libraries(voc_llama_cpu PUBLIC voc_ggml_graph_cpu PRIVATE llama)
+add_library(voc_llama_session STATIC session.cpp)
+voc_configure_msvc(voc_llama_session)
+target_sources(voc_llama_session PUBLIC FILE_SET CXX_MODULES FILES session.ixx)
+# llama's imported target also pulls in its CPU registry. Only take its archive here.
+get_target_property(voc_llama_archive llama IMPORTED_LOCATION)
+target_link_libraries(voc_llama_session PUBLIC voc_ggml_graph PRIVATE "${voc_llama_archive}")

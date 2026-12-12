@@ -1,7 +1,0 @@
-add_library(voc_g2pw_model STATIC g2pw.cpp)
-target_link_libraries(voc_g2pw_model PUBLIC voc_g2pw_modules PRIVATE voc_gsv_frontend_types)
-if (EXISTS "${CPP_LIBS_ROOT}/onnxruntime/include/onnxruntime_c_api.h")
-    target_compile_definitions(voc_g2pw_model PRIVATE GSV_WITH_G2PW=1)
-    target_include_directories(voc_g2pw_model SYSTEM PRIVATE "${CPP_LIBS_ROOT}/onnxruntime/include")
-    target_link_libraries(voc_g2pw_model PRIVATE voc_onnxruntime_cpu)
-endif ()

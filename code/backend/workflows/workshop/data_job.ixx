@@ -8,6 +8,9 @@ export import voc.workflows.transcription.gsv_asr;
 export extern "C++" {
 
 namespace voc {
+std::string review_annotations(const std::string& input, const std::string& output, bool in_place,
+                               std::stop_token stop, const gsv::train::AnnotationView& view);
+
 struct DataProgress {
     bool running = false, cancelling = false, uvr = false;
     std::size_t finished = 0, total = 0;

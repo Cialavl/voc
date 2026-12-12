@@ -14,6 +14,7 @@ import voc.assets.whisper_weights;
 
 import voc.inference.whisper;
 import voc.foundation.paths;
+import voc.workflows.settings.config;
 import voc.foundation.text;
 
 extern "C++" {
@@ -105,12 +106,29 @@ bool publish_manifest(const fs::path& output, std::string_view contents, std::st
 
 } // namespace
 
+Transcription transcribe_file(const std::string& path, const std::string& model,
+                              const std::string& language, bool force_cpu) {
+    const auto weights = model.empty() ? AppConfig::load().whisper_model : model;
+    if (!path_exists(weights)) throw std::runtime_error("找不到 Whisper 模型：" + weights);
+    auto audio = decode_audio(path, 24000);
+    if (audio.empty()) throw std::runtime_error("读不出音频：" + path);
+    resample_sinc(audio, kRate);
+    std::string error;
+    auto session = WhisperSession::open({.model_path = weights,
+        .device = force_cpu ? WhisperDevice::Cpu : WhisperDevice::Auto}, error);
+    if (!session) throw std::runtime_error("whisper 初始化失败：" + error);
+    Transcription output{session->backend_name()};
+    if (!session->transcribe(audio.mono, language, output.result, error))
+        throw std::runtime_error("转写失败：" + error);
+    return output;
+}
+
 GsvAsrOptions default_gsv_asr_options() {
-    const auto models = path_join(find_workspace_root(), "downloaded_models");
+    const auto config = AppConfig::load();
     GsvAsrOptions options;
-    options.whisper_model = path_join(models, "whisper/ggml-large-v3.bin");
-    options.vad_model = path_join(models, "silero/silero_vad.jit");
-    options.funasr_models = path_join(models, "funasr");
+    options.whisper_model = config.whisper_model;
+    options.vad_model = config.vad_model;
+    options.funasr_models = AppConfig::auto_asr_dir("funasr");
     return options;
 }
 
@@ -138,7 +156,6 @@ GsvAsrResult run_gsv_asr(const GsvAsrOptions& options, std::stop_token stop,
     }
     if (!whisper_language_supported(options.language)) throw std::invalid_argument("未知 Whisper 语言：" + options.language);
     if (use_funasr) {
-        if (options.device == "cuda") throw std::invalid_argument("当前原生 FunASR 运行包使用 CPU");
         if (options.funasr_variant == "paraformer" && options.language != "zh") {
             throw std::invalid_argument("达摩 Paraformer 的标注语言请选择 zh");
         }
@@ -165,28 +182,35 @@ GsvAsrResult run_gsv_asr(const GsvAsrOptions& options, std::stop_token stop,
     if (progress) progress(update);
 
     std::unique_ptr<inference::SpeechActivitySession> vad;
-    if (!use_funasr && !options.vad_model.empty()) vad = std::make_unique<inference::SpeechActivitySession>(options.vad_model);
+    if (!use_funasr && !options.vad_model.empty()) vad = std::make_unique<inference::SpeechActivitySession>(options.vad_model, options.device == "cpu" ? "cpu" : "auto");
     if (stop.stop_requested()) return {.cancelled = true};
     std::string error;
     std::unique_ptr<WhisperSession> model;
     std::unique_ptr<inference::PunctuationSession> punctuation;
     std::unique_ptr<inference::CantoneseSession> uniasr;
+    std::optional<FunAsrSession> funasr;
+    const auto report_funasr_device = [&] {
+        const auto name = options.funasr_variant == "nano" ? "Fun-ASR-Nano" : "Paraformer";
+        update.backend = std::format("{} · {}", name, funasr->using_cuda() ? "CUDA" : "CPU");
+        if (!funasr->fallback_reason().empty()) update.note = "已回退 CPU，" + funasr->fallback_reason();
+    };
     const auto uniasr_path = to_path(options.funasr_models) / L"uniasr-yue";
     if (use_funasr) {
+        if (!use_uniasr) funasr.emplace(options.device);
         if (use_uniasr) {
             update.note = "正在准备粤语 UniASR 权重";
             if (progress) progress(update);
             if (!prepare_uniasr_assets(uniasr_path, stop)) return {.cancelled = true};
-            uniasr = std::make_unique<inference::CantoneseSession>(uniasr_path);
+            uniasr = std::make_unique<inference::CantoneseSession>(uniasr_path, options.device);
             update.note.clear();
-            update.backend = "UniASR 粤语 · CPU";
+            update.backend = uniasr->using_cuda() ? "UniASR 粤语 · CUDA" : "UniASR 粤语 · CPU";
         } else if (!funasr_assets_available(options.funasr_models, options.funasr_variant)) {
             update.note = "正在准备原生 FunASR 权重";
             if (progress) progress(update);
             if (!prepare_funasr_assets(options.funasr_models, options.funasr_variant, stop)) return {.cancelled = true};
             update.note.clear();
         }
-        if (!use_uniasr) update.backend = options.funasr_variant == "nano" ? "Fun-ASR-Nano · CPU" : "Paraformer · CPU";
+        if (!use_uniasr) report_funasr_device();
     } else {
         WhisperRequest request{.model_path = options.whisper_model, .require_extended = true};
         if (options.device == "cpu") request.device = WhisperDevice::Cpu;
@@ -228,8 +252,9 @@ GsvAsrResult run_gsv_asr(const GsvAsrOptions& options, std::stop_token stop,
             try {
                 if (is_yue) {
                     if (!prepare_uniasr_assets(uniasr_path, stop)) return {};
-                    uniasr = std::make_unique<inference::CantoneseSession>(uniasr_path);
+                    uniasr = std::make_unique<inference::CantoneseSession>(uniasr_path, options.device);
                 } else {
+                    funasr.emplace(options.device);
                     if (!prepare_funasr_assets(options.funasr_models, "nano", stop)) return {};
                     nano_ready = true;
                 }
@@ -240,10 +265,11 @@ GsvAsrResult run_gsv_asr(const GsvAsrOptions& options, std::stop_token stop,
         try {
             if (!unavailable.empty()) throw std::runtime_error(unavailable);
             auto text = is_yue ? uniasr->transcribe(audio, stop)
-                : transcribe_funasr(options.funasr_models, "nano", audio, stop);
+                : funasr->transcribe(options.funasr_models, "nano", audio, stop);
             if (stop.stop_requested()) return {};
             if (text.empty() || !is_valid_utf8(text)) throw std::runtime_error("模型未返回有效文本");
-            update.note = std::string(is_yue ? "粤语转写使用 " : "普通话转写使用 ") + name;
+            update.note = std::string(is_yue ? "粤语转写使用 " : "普通话转写使用 ") + name +
+                          ((is_yue ? uniasr->using_cuda() : funasr->using_cuda()) ? " · CUDA" : " · CPU");
             return text;
         } catch (const std::exception& failure) {
             update.note = std::string(name) + " 转写失败，使用 CTranslate2 结果：" + failure.what();
@@ -271,18 +297,22 @@ GsvAsrResult run_gsv_asr(const GsvAsrOptions& options, std::stop_token stop,
             if (use_funasr) {
                 transcript.language = options.language;
                 transcript.text = use_uniasr ? uniasr->transcribe(audio.mono, stop)
-                    : transcribe_funasr(options.funasr_models, options.funasr_variant, audio.mono, stop);
+                    : funasr->transcribe(options.funasr_models, options.funasr_variant, audio.mono, stop);
+                if (!use_uniasr) report_funasr_device();
+                else update.backend = uniasr->using_cuda() ? "UniASR 粤语 · CUDA" : "UniASR 粤语 · CPU";
                 if (options.funasr_variant == "paraformer" && !transcript.text.empty() && !stop.stop_requested()) {
                     if (!punctuation) {
                         const auto directory = to_path(options.funasr_models) / L"punc";
                         update.note = "正在准备达摩标点模型";
                         if (progress) progress({.finished = update.finished, .total = update.total, .note = update.note});
                         if (!prepare_punctuation_assets(directory, stop)) break;
-                        punctuation = std::make_unique<inference::PunctuationSession>(directory / L"model.onnx");
+                        punctuation = std::make_unique<inference::PunctuationSession>(
+                            directory / L"model.onnx", options.device == "cpu" ? "cpu" : "auto");
                         update.note.clear();
                     }
                     if (stop.stop_requested()) break;
                     transcript.text = punctuation->restore(transcript.text);
+                    update.backend += punctuation->using_directml() ? " · 标点 DirectML" : " · 标点 CPU";
                 }
             } else if (use_ct2) {
                 transcript.text = route(options.language, audio.mono);

@@ -44,6 +44,10 @@ struct StudioPage {
 	// Combo 的绑定值（shadow）：只有用户在下拉里真正改动才回写 app.cfg.encoder 并 invalidate_engine，
 	// 避免 app 内部回退编码器（如 mean 文件缺失时）被误判成用户修改。
 	int encoder_index = 0;
+	int voice_index = -1;
+	std::size_t voice_revision = 0;
+	std::string last_voice;
+	std::vector<std::string> recent_voices, voice_dirs;
 
 	// ============================ 左列 ============================
 
@@ -70,7 +74,8 @@ struct StudioPage {
 	// —— 当前音色卡：标题行（试听 / 更换）+ 自绘信息区（头像 / 名称 / chips / 参考台词）——
 	using VoiceHead = mk::HBox<mk::Id("voiceHead"),
 		mk::Label<mk::Id("voiceHeadLabel")>,
-		mk::Spacer<mk::Id("voiceHeadGrow")>,
+		mk::SearchCombo<mk::Id("voicePicker")>,
+		mk::Button<mk::Id("refreshVoices")>,
 		mk::Button<mk::Id("previewVoice")>,
 		mk::Button<mk::Id("gotoLibrary")>>;
 

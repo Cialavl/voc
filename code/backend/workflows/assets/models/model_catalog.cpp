@@ -64,7 +64,7 @@ ModelStatus inspect_longcat(const AppConfig &cfg) {
     if (st.package.empty()) {
         st.issues.push_back("没找到 dit_lt*_pkg 模型包");
     } else {
-        // 尺寸必须与 backend/inference/models/longcat/longcat_3.5b 内编的 AOT 静态模型一致（固定 LT=TL=256）；
+        // 尺寸必须与 backend/models/torch/longcat/longcat_3.5b 内编的 AOT 静态模型一致（固定 LT=TL=256）；
         // 不符说明模型包是别的导出尺寸，需按 aoti_static/README.md 重新生成源码并重编。
         st.package_ok = st.lt == 256 && st.tl == 256;
         if (!st.package_ok) {
@@ -86,23 +86,6 @@ std::string first_file_in(const std::string &dir, std::string_view extension) {
             continue;
         if (path_extension(entry.name) != extension)
             continue;
-        return entry.path;
-    }
-    return {};
-}
-
-std::string first_subdir_in(const std::string &dir, std::string_view prefix, std::string_view suffix) {
-    for (const DirEntry &entry : list_directory(dir)) {
-        if (!entry.directory)
-            continue;
-        if (!prefix.empty() && entry.name.rfind(prefix, 0) != 0)
-            continue;
-        if (!suffix.empty()) {
-            if (entry.name.size() < suffix.size())
-                continue;
-            if (entry.name.compare(entry.name.size() - suffix.size(), suffix.size(), suffix) != 0)
-                continue;
-        }
         return entry.path;
     }
     return {};
@@ -135,23 +118,25 @@ ModelFileInfo dir_block(const std::string &dir, const char *display_name, bool r
     return info;
 }
 
-std::vector<ModelFileInfo> longcat_blocks(const AppConfig &cfg) {
-    return {
-        file_block_in(cfg.models_dir, "text_encoder.pt", "text_encoder.pt", true),
-        file_block_in(cfg.models_dir, "vae_encoder.pt", "vae_encoder.pt", true),
-        file_block_in(cfg.models_dir, "vae_decoder.pt", "vae_decoder.pt", true),
-        dir_block(first_subdir_in(cfg.models_dir, "dit_", "_pkg"), "DiT 模型包（dit_*_pkg）", true),
-        file_block_in(cfg.models_dir, "umt5_spiece.model", "umt5_spiece.model", true),
-    };
-}
-
 std::vector<ModelFileInfo> gsv_blocks(const AppConfig &cfg) {
+    auto encp = file_block_in(cfg.gsv_models, "encp.pt", "encp.pt（或完整分片）", true);
+    if (!encp.present) {
+        const bool split = path_exists(path_join(cfg.gsv_models, "encp_s1.pt")) &&
+                           path_exists(path_join(cfg.gsv_models, "encp_s2.pt")) &&
+                           path_exists(path_join(cfg.gsv_models, "encp_bridge.pt"));
+        if (split) {
+            encp.present = true;
+            encp.name = "encp（s1 / s2 / bridge）";
+        }
+    }
     return {
         file_block_in(cfg.gsv_models, "ssl.pt", "ssl.pt（HuBERT 语义）", true),
         file_block_in(cfg.gsv_models, "bert.pt", "bert.pt（BERT 文本）", true),
         file_block_in(cfg.gsv_models, "cfm.pt", "cfm.pt（扩散 CFM）", true),
         file_block_in(cfg.gsv_models, "vocoder.pt", "vocoder.pt（声码器）", true),
         file_block_in(cfg.gsv_models, "vq.pt", "vq.pt（VQ 语义）", true),
+        file_block_in(cfg.gsv_models, "refprep.pt", "refprep.pt（参考音处理）", true),
+        encp,
         file_block_in(cfg.gsv_models, "t2s.pt", "t2s.pt（T2S 声学）", true),
     };
 }
@@ -170,19 +155,6 @@ std::vector<ModelFileInfo> rvc_blocks(const AppConfig &cfg) {
     };
 }
 
-bool gsv_model_files_ready(const std::string &dir) {
-    if (!is_directory(dir))
-        return false;
-    for (const char *name : {"ssl.pt", "bert.pt", "vq.pt", "refprep.pt", "t2s.pt", "cfm.pt", "vocoder.pt"}) {
-        if (!path_exists(path_join(dir, name)))
-            return false;
-    }
-    const bool split_encp = path_exists(path_join(dir, "encp_s1.pt")) &&
-                            path_exists(path_join(dir, "encp_s2.pt")) &&
-                            path_exists(path_join(dir, "encp_bridge.pt"));
-    return split_encp || path_exists(path_join(dir, "encp.pt"));
-}
-
 std::string file_state(const std::string &path) {
     if (path.empty())
         return std::string("未设置");
@@ -198,10 +170,10 @@ std::string file_state(const std::string &path) {
 ModelCatalog scan_models(const AppConfig &cfg) {
     ModelCatalog result;
     result.longcat = inspect_longcat(cfg);
-    result.longcat_blocks = longcat_blocks(cfg);
     result.gsv_blocks = gsv_blocks(cfg);
     result.rvc_blocks = rvc_blocks(cfg);
-    result.gsv_ready = gsv_model_files_ready(cfg.gsv_models);
+    result.gsv_ready = is_directory(cfg.gsv_models) && std::ranges::all_of(result.gsv_blocks,
+        [](const ModelFileInfo &file) { return !file.required || file.present; });
     result.automatic.models_dir = AppConfig::auto_models_dir();
     result.automatic.gsv_models = AppConfig::auto_gsv_models(cfg.gsv_version);
     result.automatic.gsv_frontend = AppConfig::auto_gsv_frontend();
@@ -210,32 +182,11 @@ ModelCatalog scan_models(const AppConfig &cfg) {
     result.automatic.rvc_root = AppConfig::auto_rvc_root();
     result.automatic.rvc_model = AppConfig::auto_rvc_model();
     result.automatic.rvc_index = AppConfig::auto_rvc_index();
-    std::string denoise_weight;
-    {
-        std::vector<std::string> candidates;
-        candidates.push_back(
-            path_join(path_join(path_join(exe_directory(), "models"), "gsv"), "denoise/pytorch_model.bin"));
-        candidates.push_back(path_join(path_join(path_join(path_join(exe_directory(), ".."), "models"), "gsv"),
-                                       "denoise/pytorch_model.bin"));
-        candidates.push_back(
-            path_join(path_join(path_join(cfg.gsv_root, "out/models"), "denoise"), "pytorch_model.bin"));
-        candidates.push_back(
-            path_join(path_join(path_join(path_parent(cfg.gsv_root), "GPT-SoVITS/tools/denoise-model"),
-                                "speech_frcrn_ans_cirm_16k"),
-                      "pytorch_model.bin"));
-        for (const std::string &candidate : candidates) {
-            if (path_exists(candidate)) {
-                denoise_weight = candidate;
-                break;
-            }
-        }
-        if (denoise_weight.empty())
-            denoise_weight = candidates.front();
-    }
-    result.denoise = std::move(denoise_weight);
+    result.denoise = AppConfig::auto_denoise_model(cfg.gsv_root);
     for (const auto &path : {path_join(cfg.models_dir, "text_encoder.pt"),
                              path_join(cfg.models_dir, "vae_decoder.pt"), cfg.gsv_models, cfg.gsv_frontend,
-                             cfg.gsv_uvr, result.denoise, cfg.whisper_model, cfg.vad_model, cfg.ctc_model}) {
+                             cfg.gsv_uvr, result.denoise, cfg.whisper_model, cfg.vad_model, cfg.ctc_model,
+                             cfg.ctc_vocab, cfg.gsv_training_base, cfg.rvc_index}) {
         result.path_state.emplace(path, file_state(path));
     }
     return result;

@@ -1,6 +1,7 @@
 #include <ctime>
 import std;
 import voc.audio.codec;
+import voc.inference.service.enhancement.denoise;
 import voc.inference.service.enhancement.enhancement;
 import voc.workflows.workshop.slicing;
 

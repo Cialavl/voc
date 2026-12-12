@@ -391,7 +391,7 @@ void App::poll_rvc_model_tool() {
 
 void App::probe_rvc_output_formats() {
     // 对 flac/mp3/m4a 各试写 0.05s 静音，报告本机 MF 编码器能力。
-    // 纯只读探测（临时文件由 backend/inference/models/rvc/common 实现自行清理），不加载模型、不进入后台线程。
+    // 纯只读探测（临时文件由 backend/models/torch/rvc/common 实现自行清理），不加载模型、不进入后台线程。
     const auto probe = probe_rvc_encoders();
     append_log("--- 输出格式编码器探测（Media Foundation；WAV 为纯 C++ 不依赖 MF）---", 1);
     int available = 0;

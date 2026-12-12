@@ -1,10 +1,5 @@
-module;
-#include <cctype>
-#include <cstdio>
-#include <cstdlib>
-
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/inference/models/rvc/common（合并自 rvc_cpp），转换在 DesktopApp::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 DesktopApp::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
@@ -112,25 +107,23 @@ void draw_rvc_log(DesktopApp& app) {
 } // namespace
 
 RvcPage::RvcPage(DesktopApp& a) : app(&a) {
-	const float fs = metrics::fontSize();
-	const Palette& p = pal();
-
 	device_index = a.cfg.rvc_device;
 	batch_mode_ = !a.rvc_inputs.empty() || is_directory(a.rvc_input);
 
 	// —— 外层两列：左参数 / 右状态（1.25 : 1.0）——
 	root.marginX = 0.0f;
 	root.marginY = 0.0f;
-	root.spacing = fs * 0.90f;
 	setStretch(root.at<Id("rvcParamsCard")>(), 1.0f);
 
 	// ============================ 左：输入 / 资源 / 参数 ============================
 	{
 		auto& card = root.at<Id("rvcParamsCard")>();
-		style_card(card, fs);
 		// —— 左卡切换由侧栏导航驱动（转换 / 模型工具 / 音源分离 / 常见问题）——
 		auto& tabs = card.child.at<Id("rvcParamsCol")>();
-        setup_faq(tabs.at<Id("rvcTabFaq"), Id("rvcFaqWrap"), Id("rvcFaqScroll"), Id("rvcFaqText")>());
+		// 页面切换容器只负责显隐，内边距留给外层卡片与滚动区。
+		card.child.marginX = card.child.marginY = 0.0f;
+		tabs.marginX = tabs.marginY = 0.0f;
+		setup_faq(tabs.at<Id("rvcTabFaq"), Id("rvcFaqWrap"), Id("rvcFaqScroll"), Id("rvcFaqText")>());
 		// 冒烟/截图钩子：VOC_RVC_START_TAB=1..3 启动时切到对应侧栏页面
 		if (const char* start_tab = std::getenv("VOC_RVC_START_TAB"); start_tab != nullptr) {
 			const std::string value(start_tab);
@@ -139,14 +132,13 @@ RvcPage::RvcPage(DesktopApp& a) : app(&a) {
 			if (value == "faq" || value == "3") a.rvc_tab_index = 3;
 		}
 		setup_separation(tabs.at<Id("rvcTabSep"), Id("rvcSepWrap"), Id("rvcSepScroll"), Id("rvcSepCol")>());
-		setup_conversion(tabs.at<Id("rvcTabConvert"), Id("rvcConvertTabWrap"), Id("rvcConvertScroll"), Id("rvcConvertCol")>(), fs);
-        setup_model_tools(tabs.at<Id("rvcTabTools"), Id("rvcToolTabWrap"), Id("rvcToolScroll"), Id("rvcToolCol")>(), fs);
-    }
+		setup_conversion(tabs.at<Id("rvcTabConvert"), Id("rvcConvertTabWrap"), Id("rvcConvertScroll"), Id("rvcConvertCol")>());
+		setup_model_tools(tabs.at<Id("rvcTabTools"), Id("rvcToolTabWrap"), Id("rvcToolScroll"), Id("rvcToolCol")>());
+	}
 
 	// 结果操作条：试听 / 打开输出目录（固定在参数卡底部；状态在窗口底部状态栏）
 	{
 		auto& doneRow = root.at<Id("rvcParamsCard")>().child.at<Id("rvcDoneRow")>();
-		doneRow.spacing = fs * 0.60f;
 		doneRow.at<Id("rvcPlay")>().label = "试听结果";
 		doneRow.at<Id("rvcPlay")>().onClick = [&a] {
 			if (a.rvc.out_path.empty() || !path_exists(a.rvc.out_path)) {
@@ -169,12 +161,14 @@ RvcPage::RvcPage(DesktopApp& a) : app(&a) {
 void RvcPage::draw(const Rect& r) {
 	if (!app) return;
 	DesktopApp& a = *app;
+	device_index = a.cfg.rvc_device;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
 	root.spacing = fs * 0.90f;
 	auto& paramsCard = root.at<Id("rvcParamsCard")>();
 	style_card(paramsCard, fs);
+	paramsCard.child.spacing = fs * kFormGapEm;
 
 	// —— 左卡内容：由侧栏导航切换（转换 / 模型工具 / 音源分离 / 常见问题），页面内不再重复页签 ——
 	auto& params = paramsCard.child.at<Id("rvcParamsCol")>();
@@ -204,6 +198,7 @@ void RvcPage::draw(const Rect& r) {
 	draw_separation(tabs.at<Id("rvcTabSep"), Id("rvcSepWrap"), Id("rvcSepScroll"), Id("rvcSepCol")>(), fs);
 	auto& cvt = tabs.at<Id("rvcTabConvert"), Id("rvcConvertTabWrap"), Id("rvcConvertScroll"),
 		Id("rvcConvertCol")>();
+	cvt.marginX = cvt.spacing = fs * kFormGapEm;
 
 	if (catalog_root_ != a.cfg.rvc_root || catalog_model_ != a.cfg.rvc_model) refresh_inference_models();
 	poll_inference_models();
@@ -216,13 +211,13 @@ void RvcPage::draw(const Rect& r) {
 		applied_catalog_index_ = catalog_index_;
 	}
 	auto& model_menu = cvt.at<Id("rvcModelMenu")>();
-	model_menu.spacing = fs * 0.35f;
+	model_menu.spacing = fs * kFormGapEm;
 	setEnabled(model_menu, !a.rvc_runner.busy());
 	setEnabled(model_menu.at<Id("rvcModelUnload")>(), !a.cfg.rvc_model.empty());
 	apply_button_style(model_menu.at<Id("rvcModelRefresh")>(), style_secondary(p, fs), fs);
 	apply_button_style(model_menu.at<Id("rvcModelUnload")>(), style_secondary(p, fs), fs);
 	auto& mode = cvt.at<Id("rvcConvertMode")>();
-	mode.spacing = fs * 0.35f;
+	style_action_row(mode, fs);
 	setEnabled(mode, !a.rvc.running && !dialogs().busy());
 	apply_button_style(mode.at<Id("rvcSingleMode")>(), batch_mode_ ? style_secondary(p, fs) : style_primary(p, fs), fs);
 	apply_button_style(mode.at<Id("rvcBatchMode")>(), batch_mode_ ? style_primary(p, fs) : style_secondary(p, fs), fs);
@@ -280,9 +275,12 @@ void RvcPage::draw(const Rect& r) {
 	{
 		auto& tools = tabs.at<Id("rvcTabTools"), Id("rvcToolTabWrap"), Id("rvcToolScroll"),
 			Id("rvcToolCol")>();
+		tools.marginX = fs * kFormGapEm;
+		tools.spacing = fs * 0.75f;
 		auto& merge_group = tools.at<Id("rvcMergeGroup")>();
 		auto& extract_group = tools.at<Id("rvcExtractGroup")>();
 		auto& info_group = tools.at<Id("rvcInfoGroup")>();
+		merge_group.child.spacing = extract_group.child.spacing = info_group.child.spacing = fs * kFormGapEm;
 		auto& tool_a = merge_group.child.at<Id("rvcToolA")>();
 		mk::styleOf(tool_a.browse_) = path_button_style(fs);
 		auto& tool_b = merge_group.child.at<Id("rvcToolB")>();
@@ -336,6 +334,7 @@ void RvcPage::draw(const Rect& r) {
 
 	// 结果操作条：试听 / 打开输出目录（固定在参数卡底部；状态在窗口底部状态栏）
 	auto& doneRow = paramsCard.child.at<Id("rvcDoneRow")>();
+	doneRow.spacing = fs * 0.50f;
 	const bool has_result = (a.rvc.done || a.rvc.batch_ok > 0) && !a.rvc.out_path.empty()
 		&& path_exists(a.rvc.out_path);
 	setVisible(doneRow, has_result);
@@ -348,7 +347,7 @@ void RvcPage::draw(const Rect& r) {
 	// —— 固定底部操作条（随侧栏子页面切换含义）——
 	{
 		auto& footer = paramsCard.child.at<Id("rvcFooter")>();
-		footer.spacing = fs * 0.60f;
+		style_action_row(footer, fs);
 		const bool faq = a.rvc_tab_index == 3;
 		setVisible(footer, !faq);
 		auto& primary = footer.at<Id("rvcFooterPrimary")>();
@@ -476,6 +475,7 @@ void RvcPage::draw(const Rect& r) {
 	// —— 推理进阶：种子 / CUDA 卡号 / 切段覆盖 / 编码器探测（CUDA-only 项在 CPU 下置灰；运行中禁用）——
 	{
 		auto& adv = cvt.at<Id("rvcAdvanced")>().at<Id("rvcAdvancedCol")>();
+		adv.spacing = fs * kFormGapEm;
 		auto& seed_row = adv.at<Id("rvcSeedRow")>();
 		auto& cuda_row = adv.at<Id("rvcCudaIndexRow")>();
 		auto& x_row1 = adv.at<Id("rvcXSegRow1")>();

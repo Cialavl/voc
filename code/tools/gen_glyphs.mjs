@@ -28,7 +28,7 @@ const walk = (dir) => {
 	}
 };
 walk(srcRoot);
-const gsvCore = path.resolve(appRoot, "backend/inference/models/gsv/common/src/core");
+const gsvCore = path.resolve(appRoot, "backend/models/torch/gsv/common/src/core");
 for (const name of ["gsv_i18n.cpp", "gsv_i18n_data.inc", "gsv_desktop_terms.inc"]) {
     addText(fs.readFileSync(path.join(gsvCore, name), "utf8"));
 }

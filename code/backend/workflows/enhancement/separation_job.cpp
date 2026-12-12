@@ -5,6 +5,11 @@ import voc.inference.separation;
 
 namespace voc {
 
+SeparationResult run_separation(const SeparationRequest& request, std::stop_token stop,
+    const std::function<void(SeparationProgress)>& progress) {
+    return inference::separate(request, stop, progress);
+}
+
 std::span<const SeparationPreset> SeparationJob::presets() {
     return inference::separation_model_presets();
 }
@@ -27,7 +32,7 @@ void SeparationJob::start(SeparationRequest request) {
                 finish("已取消");
                 return;
             }
-            const auto result = inference::separate(request, stop, [this](SeparationProgress event) {
+            const auto result = run_separation(request, stop, [this](SeparationProgress event) {
                 const std::lock_guard update(mutex_);
                 if (event.total > 0) {
                     status_.progress = std::clamp((static_cast<float>(event.processed) + event.file_fraction) /

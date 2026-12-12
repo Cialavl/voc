@@ -1,6 +1,14 @@
+#include "../../backend/inference/service/runtime/gpu_abi/onnxruntime.h"
+#include <windows.h>
 #include <cmath>
+import voc.inference.service.runtime;
 import std;
 import voc.audio.buffer.audio_clip;
+import voc.audio.wav;
+import gsv;
+import gsv.cache;
+import voc.inference.service.rvc.cache;
+import voc.models.audio_batch;
 import voc.inference.service.whisper.asr_cache;
 import voc.models.whisper.common.types;
 import voc.tasks.tasks;
@@ -14,7 +22,8 @@ void require(Test condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-auto completion(voc::tasks::Latest<int>& task) {
+template<class Value>
+auto completion(voc::tasks::Latest<Value>& task) {
     const auto deadline = std::chrono::steady_clock::now() + 5s;
     do {
         if (auto result = task.poll()) return *result;
@@ -89,7 +98,164 @@ void check_whisper_cache_keys() {
     require(key(fixture.root / "missing.bin").empty(), "missing model produced a cache key");
 }
 
-int main() {
+void check_session_keys() {
+    namespace fs = std::filesystem;
+    const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+    struct Fixture {
+        fs::path root;
+        ~Fixture() {
+            std::error_code ec;
+            for (const auto* file : {"bundle/t2s.pt", "bundle", "gpt.ckpt", "net.pth", "base.pth", "a.index", "ref.wav"})
+                fs::remove(root / file, ec);
+            fs::remove(root, ec);
+        }
+    } fixture{fs::temp_directory_path() / ("voc-session-" + std::to_string(tick))};
+    fs::create_directories(fixture.root / "bundle");
+    const auto path = [&](const char* item) { return voc::wide_to_utf8((fixture.root / item).wstring()); };
+    for (const auto* file : {"bundle/t2s.pt", "gpt.ckpt", "net.pth", "base.pth", "a.index", "ref.wav"})
+        std::ofstream(fixture.root / file) << "first";
+    const auto replace = [&](const char* item) {
+        const auto file = fixture.root / item;
+        const auto previous = fs::last_write_time(file);
+        std::ofstream(file) << "other"; // same path and size
+        fs::last_write_time(file, previous + 2s);
+    };
+    gsv::Request request;
+    request.models_dir = path("bundle");
+    request.ref_wav = path("ref.wav");
+    const gsv::WeightSources weights{path("gpt.ckpt"), path("net.pth"), path("base.pth")};
+    const auto model = [&] { return gsv::model_key(request, weights); };
+    const auto ref = [&] { return gsv::reference_key(request); };
+    const auto rvc = [&] {
+        return voc::inference::conversion_key(path(""), path("net.pth"), path("a.index"), "cpu", 0, "fp32");
+    };
+    auto conversion = rvc();
+    require(conversion == rvc(), "unchanged RVC cache miss");
+    replace("a.index");
+    require(conversion != rvc(), "replaced index reused");
+    conversion = rvc();
+    auto previous = model();
+    for (const auto* file : {"bundle/t2s.pt", "gpt.ckpt", "net.pth", "base.pth"}) {
+        require(previous == model(), "unchanged GSV model cache miss");
+        replace(file);
+        require(previous != model(), "replaced GSV weight reused");
+        previous = model();
+    }
+    require(conversion != rvc(), "replaced RVC model reused");
+    const auto reference = ref();
+    require(reference == ref(), "unchanged reference cache miss");
+    replace("ref.wav");
+    require(reference != ref() && previous == model(), "reference change must only invalidate reference");
+    const auto current = ref();
+    request.ref_text = "new prompt";
+    require(current != ref(), "reference text ignored");
+    fs::remove(fixture.root / "gpt.ckpt");
+    require(previous != model(), "removed weight reused");
+}
+
+void check_gsv_input_validation() {
+    namespace fs = std::filesystem;
+    const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+    struct Fixture {
+        fs::path root;
+        ~Fixture() {
+            std::error_code ignored;
+            for (const auto* path : {"ref.wav", "a/model.ckpt", "a", "b/onnx-model", "b"})
+                fs::remove(root / path, ignored);
+            fs::remove(root, ignored);
+        }
+    } fixture{fs::temp_directory_path() / ("voc-gsv-inputs-" + std::to_string(tick))};
+    const auto reference = fixture.root / "ref.wav";
+    fs::create_directories(fixture.root / "a");
+    fs::create_directories(fixture.root / "b/onnx-model");
+    std::ofstream(fixture.root / "a/model.ckpt") << "fixture";
+    const auto ref_path = voc::wide_to_utf8(reference.wstring());
+    for (const auto frames : {47999, 48000, 160000, 160001}) {
+        const std::vector<std::int16_t> samples(frames, 100);
+        voc::audio::write_wav_pcm16(reference, samples, 16000);
+        const auto validated = gsv::validate_reference_audio(ref_path);
+        require(validated.ok == (frames >= 48000 && frames <= 160000), "GSV reference time boundary");
+    }
+    std::ofstream(reference, std::ios::binary) << "invalid WAV";
+    require(!gsv::validate_reference_audio(ref_path).ok, "GSV accepted broken reference audio");
+
+    std::promise<void> started, resume;
+    const auto gate = resume.get_future().share();
+    voc::tasks::Latest<std::vector<gsv::train::UvrPreset>> scan;
+    scan.submit([dir = fixture.root / "a", &started, gate](std::stop_token stop) {
+        started.set_value();
+        gate.wait_for(5s);
+        return gsv::train::list_uvr_presets(dir, stop);
+    });
+    require(started.get_future().wait_for(5s) == std::future_status::ready, "UVR scan did not start");
+    scan.submit([dir = fixture.root / "b"](std::stop_token stop) {
+        return gsv::train::list_uvr_presets(dir, stop);
+    });
+    resume.set_value();
+    const auto [presets, error] = completion(scan);
+    require(!error && presets && presets->size() == 1 && presets->front().directory &&
+            presets->front().name == "onnx-model", "UVR returned a stale preset or lost directory metadata");
+    fs::remove(fixture.root / "b/onnx-model");
+    require(gsv::train::list_uvr_presets(fixture.root / "b").empty(), "removed UVR preset still present");
+}
+
+int check_gpu_abi(const std::filesystem::path& dll) {
+    using Library = std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)>;
+    const Library library(LoadLibraryW(dll.c_str()), &FreeLibrary);
+    if (!library) {
+        std::cerr << "Cannot load GPU module, Win32 error " << GetLastError() << '\n';
+        return 1;
+    }
+    const auto open = reinterpret_cast<VocInferenceGpuOpen>(GetProcAddress(library.get(), "voc_inference_gpu_open"));
+    if (!open) return 1;
+    std::vector<unsigned> supported;
+    if (dll.filename() == "voc_ggml_gpu.dll") {
+        if (!GetProcAddress(library.get(), "voc_funasr_transcribe")) return 1;
+        supported = {VOC_INFERENCE_WHISPER, VOC_INFERENCE_FUNASR};
+    }
+    if (dll.filename() == "voc_ct2_gpu.dll") supported = {VOC_INFERENCE_CT2};
+    if (dll.filename() == "voc_torch_gpu.dll") {
+        if (!GetProcAddress(library.get(), "voc_torch_asr_v1")) return 1;
+        supported = {VOC_INFERENCE_GSV, VOC_INFERENCE_RVC, VOC_INFERENCE_RVC_REALTIME,
+                     VOC_INFERENCE_RVC_TRAINING, VOC_INFERENCE_TORCH_ASR};
+    }
+    if (dll.filename() == "voc_onnxruntime_gpu.dll") {
+        const auto query = reinterpret_cast<VocOrtQuery>(GetProcAddress(library.get(), "voc_ort_service_query"));
+        if (!query || query(VOC_ORT_SERVICE_ABI + 1) || GetProcAddress(library.get(), "OrtGetApiBase")) return 1;
+        const auto* api = query(VOC_ORT_SERVICE_ABI);
+        if (!api || api->abi != VOC_ORT_SERVICE_ABI || api->size < sizeof(VocOrtService) ||
+            !api->create || !api->release || !api->open || !api->close || !api->run || !api->release_outputs)
+            return 1;
+        supported = {VOC_INFERENCE_ONNXRUNTIME};
+    }
+    if (supported.empty()) return 1;
+    // Every capability must be reachable through the shared host loader,
+    // including both RVC inference and training on the same Torch image.
+    for (auto id : supported) {
+        const auto backend = static_cast<VocInferenceBackend>(id);
+        auto service = voc::gpu::RuntimeLibrary::open_engine(backend, dll.parent_path());
+        if (!service || !std::filesystem::equivalent(service.path(), dll)) return 1;
+        if (backend == VOC_INFERENCE_GSV && (!service.symbol<void*>("gsv_gpu_run") ||
+            !service.symbol<void*>("gsv_train_run") || !service.symbol<void*>("gsv_prepare_dataset_gpu"))) return 1;
+        if (backend == VOC_INFERENCE_RVC && !service.symbol<void*>("voc_rvc_gpu_convert")) return 1;
+        if (backend == VOC_INFERENCE_RVC_TRAINING && !service.symbol<void*>("voc_rvc_train_gpu_run")) return 1;
+    }
+    for (auto version : {VOC_INFERENCE_GPU_ABI, VOC_INFERENCE_GPU_ABI + 1u}) {
+        for (unsigned id = 1; id <= VOC_INFERENCE_TORCH_ASR + 1; ++id) {
+            const Library reference(static_cast<HMODULE>(open(version, id)), &FreeLibrary);
+            const bool expected = version == VOC_INFERENCE_GPU_ABI && std::ranges::contains(supported, id);
+            if (bool(reference) != expected || (reference && reference.get() != library.get())) {
+                std::cerr << "Unexpected module for ABI " << version << ", capability " << id << '\n';
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--abi")
+        return check_gpu_abi(std::filesystem::current_path() / argv[2]);
     voc::tasks::Latest<int> slow, independent;
     std::promise<void> entered, release;
     auto gate = release.get_future().share();
@@ -129,5 +295,9 @@ int main() {
     }
     check_whisper_cache_keys();
     std::cout << "Whisper model, backend and decode cache identity checks passed.\n";
+    check_session_keys();
+    std::cout << "GSV / RVC replacement and reuse checks passed.\n";
+    check_gsv_input_validation();
+    std::cout << "GSV reference boundaries and UVR preset refresh checks passed.\n";
     std::cout << "Independent pages, latest result, failure, cancellation and waveform checks passed.\n";
 }

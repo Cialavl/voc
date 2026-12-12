@@ -10,7 +10,7 @@ import voc.foundation.text;
 namespace voc {
 
 // ---------------------------------------------------------------------------
-// RVC 实时变声（WASAPI 设备链路 + backend/inference/models/rvc/common RealtimeEngine + TorchGate）
+// RVC 实时变声（WASAPI 设备链路 + backend/models/torch/rvc/common RealtimeEngine + TorchGate）
 // 状态机：start_realtime() 起 worker 线程（加载模型/打开设备/推理循环）；
 //         poll_realtime() 每帧把主机统计镜像到 realtime，并把可热更新参数推回主机；
 //         stop_realtime() 请求停止并 join（阻塞约 0.1~0.5 s，官方 stop_stream 同口径）。

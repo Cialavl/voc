@@ -54,12 +54,12 @@ void configure_slider(auto& slider, int min, int max) {
 
 GsvTrainingPanel::GsvTrainingPanel(DesktopApp& app) : app_(app),
     graphs_(AppConfig::auto_gsv_train_graphs()),
-    frontend_(app.cfg.gsv_frontend.empty() ? path_join(app.cfg.gsv_root, "out/models/frontend")
+    frontend_(app.cfg.gsv_frontend.empty() ? AppConfig::auto_gsv_frontend()
         : app.cfg.gsv_frontend),
     version_(std::clamp(app.cfg.gsv_version, 0, 1)),
     device_(0) {
     const auto base_root = app.cfg.gsv_training_base.empty()
-        ? to_path(app.cfg.gsv_root).parent_path() / "GPT-SoVITS/GPT_SoVITS/pretrained_models/gsv-v5-pretrained"
+        ? to_path(AppConfig::auto_gsv_training_base())
         : to_path(app.cfg.gsv_training_base);
     bases_ = {display_path(base_root / "s2Gv5turbo.pth"), display_path(base_root / "s2Gv5dev.pth")};
 
@@ -95,9 +95,9 @@ GsvTrainingPanel::GsvTrainingPanel(DesktopApp& app) : app_(app),
     };
     auto& output = form.at<Id("output")>();
     configure_folder(output, gsv_caption("训练输出根目录", "输出文件夹路径"), output_);
-    output.valueFn = [this] { return output_.empty() ? dataset_ : output_; };
+    output.valueFn = [this] { return output_.empty() ? path_join(app_.cfg.root, "training/gsv") : output_; };
     output.showOpen = true;
-    output.onOpen = [this] { open_path(app_, output_.empty() ? dataset_ : output_); };
+    output.onOpen = [this] { open_path(app_, output_.empty() ? path_join(app_.cfg.root, "training/gsv") : output_); };
 
     auto& schedule = form.at<Id("trainSchedule")>();
     schedule.at<Id("epochsLabel")>().text = gsv_caption("总轮次", "总训练轮数total_epoch");
@@ -130,7 +130,7 @@ GsvTrainingPanel::GsvTrainingPanel(DesktopApp& app) : app_(app),
     actions.at<Id("report")>().label = gsv_caption("定位训练报告");
     actions.at<Id("report")>().onClick = [this] {
         std::string output_path;
-        output_path = app_.training_job.snapshot().output;
+        output_path = app_.gsv_training_status().output;
         open_path(app_, path_join(output_path, "train_report.txt"));
     };
     auto& checkpoint = form.at<Id("checkpoint")>();
@@ -138,7 +138,7 @@ GsvTrainingPanel::GsvTrainingPanel(DesktopApp& app) : app_(app),
     checkpoint.showBrowse = false;
     checkpoint.onOpen = [this] {
         std::string path;
-        path = app_.training_job.snapshot().output;
+        path = app_.gsv_training_status().output;
         open_path(app_, path);
     };
     auto& weights = form.at<Id("weights")>();
@@ -167,7 +167,7 @@ GsvTrainingPanel::GsvTrainingPanel(DesktopApp& app) : app_(app),
 
 void GsvTrainingPanel::start() {
     if (app_.gsv_busy()) return;
-    if (app_.training_job.busy()) return;
+    if (app_.gsv_training_busy()) return;
     using namespace gsv::train;
     const auto& params = params_[kind_];
     const bool s1 = kind_ == 0;
@@ -175,33 +175,24 @@ void GsvTrainingPanel::start() {
     const auto dataset = to_path(dataset_);
     const auto kind = static_cast<TrainingKind>(kind_);
     const auto version = static_cast<TrainingVersion>(version_);
-    const auto root = output_.empty() ? dataset : to_path(output_) / dataset.filename();
-    auto log_dir = training_log_directory(root,kind,version,rank);
-    if (params.resume) {
-        const auto previous_root = output_.empty() ? to_path(path_join(app_.cfg.output_dir,"gsv_training")) : to_path(output_);
-        const auto previous = previous_root / dataset.filename() / (version_ == 0 ? "v5turbo" : "v5dev") /
-            (s1 ? "s1" : kind_ == 1 ? std::format("s2-lora-r{}",rank) : "s2-full");
-        std::error_code ec;
-        if (!std::filesystem::exists(log_dir,ec) && std::filesystem::is_directory(previous,ec)) log_dir = previous;
-    }
     TrainingJobOptions options{
         .kind = kind, .version = version,
         .dataset = dataset, .frontend = to_path(frontend_), .train_models = to_path(graphs_),
         .sovits_base = to_path(bases_[version_]),
-        .output = log_dir,
+        .output = to_path(output_),
         .resume_from = to_path(params.resume_from), .epochs = params.epochs, .batch = params.batch,
         .save_every = params.save_every, .lora_rank = rank, .max_steps = params.max_steps, .cuda = device_ != 0,
         .amp = static_cast<AmpMode>(amp_), .resume = params.resume, .keep_latest = params.keep_latest,
         .save_weights = params.save_weights, .grad_checkpointing = !s1 && grad_checkpointing_,
         .dpo = s1 && dpo_, .devices = device_ == 2 ? "all" : ""};
-    app_.training_job.start(std::move(options), std::format("{} · {}", kVersions[version_], kKinds[kind_]),
-                            gpu_train_available_ && device_ != 0);
+    app_.start_gsv_training(std::move(options), std::format("{} · {}", kVersions[version_], kKinds[kind_]),
+                            gpu_train_available_);
 }
 
-void GsvTrainingPanel::cancel() { app_.training_job.cancel(); }
+void GsvTrainingPanel::cancel() { app_.cancel_gsv_training(); }
 
 void GsvTrainingPanel::draw(const Rect& rect, const std::string& suggested_dataset) {
-    const auto state = app_.training_job.snapshot();
+    const auto state = app_.gsv_training_status();
     if (!state.running && !manual_dataset_ && dataset_ != suggested_dataset) {
         dataset_ = suggested_dataset;
         requestFrame();

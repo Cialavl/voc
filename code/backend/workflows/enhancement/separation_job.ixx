@@ -7,6 +7,9 @@ export extern "C++" {
 
 namespace voc {
 
+SeparationResult run_separation(const SeparationRequest& request, std::stop_token stop,
+    const std::function<void(SeparationProgress)>& progress);
+
 struct SeparationStatus {
     bool running = false;
     float progress = 0.0f;

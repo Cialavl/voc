@@ -1,6 +1,3 @@
-#include <cmath>
-#include <cstddef>
-#include <cstdio>
 import std;
 import mkui;
 import voc.gui.desktop_state;
@@ -330,9 +327,12 @@ void draw_sidebar_body(DesktopApp& a, const Rect& r) {
 	const NavGroup& pinned = kNavGroups[kGroupCount - 1];
 	const float pinned_h = fs * 0.8f + static_cast<float>(pinned.count) * (item_h + item_gap) + fs * 0.2f;
 	const float pinned_top = r.y + r.h - pinned_h - fs * 0.25f;
-	const Rect nav_view{r.x, r.y, r.w, std::max(fs * 4.0f, pinned_top - r.y)};
+	// 滚动区域和命中区域都在固定的系统组上方结束。
+	const float divider_y = pinned_top - fs * 0.35f;
+	const Rect nav_view{r.x, r.y, r.w, std::max(0.0f, divider_y - fs * 0.35f - r.y)};
 
 	static ScrollList nav_scroll;
+	if (needed <= nav_view.h) nav_scroll.scroll = 0.0f;
 	const Rect content = scroll_begin("##vocSidebarNav", nav_view, needed, nav_scroll, dl);
 
 	float offset = fs * 0.8f;
@@ -385,6 +385,7 @@ void draw_sidebar_body(DesktopApp& a, const Rect& r) {
 	// 分组标题：字距拉开 + 降低对比，和导航行文字区分层级
 	auto section = [&](const char* label) {
 		const Rect row = row_rect(fs * 0.8f);
+		if (row.y < nav_view.y || row.y + row.h > nav_view.y + nav_view.h) return;
 		text_tracked(dl, Vec2{item_x + fs * 0.45f, row.y + fs * 0.12f}, label, rgba(p.text_dim), fs * 0.66f,
 			fs * 0.075f);
 	};
@@ -407,10 +408,7 @@ void draw_sidebar_body(DesktopApp& a, const Rect& r) {
 	scroll_end(dl);
 
 	// —— 底部固定「系统」组（不受滚动影响，设置始终可见）——
-	// 先用面板色盖住滚动区边界处的半行内容，再画一条分隔线，层级更清晰
-	const float pinned_cover_top = pinned_top - fs * 0.35f;
-	dl.rectFilled(Vec2{r.x, pinned_cover_top}, Vec2{r.x + r.w, r.y + r.h}, rgba(p.panel));
-	dl.line(Vec2{r.x + fs * 0.55f, pinned_cover_top}, Vec2{r.x + r.w - fs * 0.55f, pinned_cover_top},
+	dl.line(Vec2{r.x + fs * 0.55f, divider_y}, Vec2{r.x + r.w - fs * 0.55f, divider_y},
 		rgba(p.border, 0.75f), 1.0f);
 	float pinned_y = pinned_top;
 	text_tracked(dl, Vec2{item_x + fs * 0.45f, pinned_y + fs * 0.12f}, pinned.title, rgba(p.text_dim), fs * 0.66f,
@@ -507,7 +505,7 @@ void draw_status_body(DesktopApp& a, const Rect& r) {
 	}
 	case 4: {   // 设置
 		s.dot = a.dirty_settings ? rgba(p.warning) : rgba(p.success);
-		s.text = a.dirty_settings ? "设置已修改 · 自动保存中" : "设置已保存 · 修改后自动保存";
+		s.text = a.dirty_settings ? "设置已修改 · 点击「保存设置」写入" : "设置已保存";
 		break;
 	}
 	case 5:       // 龙猫 · 音色工坊（切片工作台）
@@ -614,7 +612,7 @@ void draw_status_body(DesktopApp& a, const Rect& r) {
 		if (a.gsv_view_index == 1) {
 			s.text = "GSV 数据工具 · 音频切片 / UVR5 / 降噪 / 识别 / 标注 / 数据集准备";
 		} else if (a.gsv_view_index == 2) {
-			const bool active = a.training_job.busy();
+			const bool active = a.gsv_training_busy();
 			s.busy = active;
 			s.dot = active ? rgba(p.accent) : rgba(p.text_dim);
 			s.text = active ? "GSV 微调训练 · 进行中" : "GSV 微调训练 · 待命";
@@ -949,7 +947,6 @@ void Shell::setup(Mk::UiContext& ctx) {
 	Column& column = root.at<mk::Id("vocColumn")>();
 	column.marginX = 0.0f;
 	column.marginY = 0.0f;
-	column.spacing = 0.0f;
 
 	root.marginX = 0.0f;
 	root.marginY = 0.0f;
@@ -960,7 +957,6 @@ void Shell::setup(Mk::UiContext& ctx) {
 	Body& body = column.at<mk::Id("vocBody")>();
 	body.marginX = 0.0f;
 	body.marginY = 0.0f;
-	body.spacing = 0.0f;
 
 	SidebarWidget& sidebar = body.at<mk::Id("vocSidebar")>();
 	sidebar.app = app_;
@@ -982,13 +978,13 @@ void Shell::setup(Mk::UiContext& ctx) {
 	StatusWidget& status = column.at<mk::Id("vocStatus")>();
 	status.app = app_;
 
-	// 每帧 tick：内容卡片内边距 = 旧 page_area(r, 1.15f, 0.9f) 的等效值（随字号同步）
-	auto& tick = column.at<mk::Id("vocShellTick")>();
-	tick.fn = [this] {
+	root.at<mk::Id("vocShellTick")>().fn = [this] {
 		const float fs = mk::metrics::fontSize();
-		auto& contentCard = root.at<mk::Id("vocColumn"), mk::Id("vocBody"), mk::Id("vocContentCard")>();
-		contentCard.paddingX = fs * 1.15f;
-		contentCard.paddingY = fs * 0.9f;
+		auto& stack = root.at<mk::Id("vocColumn")>();
+		auto& main = stack.at<mk::Id("vocBody")>();
+		stack.spacing = main.spacing = fs * 0.42f;
+		auto& content = main.at<mk::Id("vocContentCard")>();
+		content.paddingX = content.paddingY = fs * 0.55f;
 	};
 
 	mk::sizeOf(header).fixedHEm = 3.1f;

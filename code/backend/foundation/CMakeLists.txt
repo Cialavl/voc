@@ -4,6 +4,7 @@ add_library(voc_foundation STATIC
     text/text.cpp
     text/similarity.cpp
     text/text_blocks.cpp)
+voc_configure_msvc(voc_foundation)
 target_sources(voc_foundation PUBLIC FILE_SET CXX_MODULES BASE_DIRS . FILES
     paths/fsutil.ixx
     paths/file_identity.ixx

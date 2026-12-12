@@ -1,8 +1,3 @@
-module;
-#include <cmath>
-#include <cstdio>
-#include <cstdlib>
-#include <ctime>
 module voc.gui.pages.longcat.workshop.slice_editor.page_slice_workbench;
 import std;
 import mkui;
@@ -204,7 +199,7 @@ void SliceWorkbenchPage::start_alignment() {
 
 void SliceWorkbenchPage::refresh_uvr_presets() {
     const std::string models_dir = app->cfg.gsv_uvr.empty()
-        ? path_join(path_join(app->cfg.gsv_root, "out/models"), "uvr")
+        ? AppConfig::auto_gsv_uvr()
         : app->cfg.gsv_uvr;
     if (models_dir == scanned_uvr_dir) return;
     scanned_uvr_dir = models_dir;

@@ -11,7 +11,7 @@ export extern "C++" {
 // 结构：根 HBox = 左卡（页签：转换 / 模型工具）+ 右卡（进度 / 阶段 / 结果 / 日志）。
 //   · 「转换」页签：输入（文件或目录，目录走批量）、RVC 包/模型/索引、推理参数、批量选项、操作；
 //   · 「模型工具」页签：官方 merge / extract-small（两个模型融合、提取小模型），后台线程执行。
-// 引擎来自 backend/inference/models/rvc/common（合并自 rvc_cpp）：进程内离线推理，后台线程跑 RvcRunner / RvcModelToolRunner。
+// 引擎来自 backend/models/torch/rvc/common（合并自 rvc_cpp）：进程内离线推理，后台线程跑 RvcRunner / RvcModelToolRunner。
 //
 // 页面只负责：路径选择（文件对话框）、参数滑条、按钮事件、状态展示；
 // 转换流程在 DesktopApp::start_rvc()/poll_rvc()，模型工具在 DesktopApp::start_rvc_model_tool()/poll_rvc_model_tool()
@@ -275,13 +275,16 @@ struct RvcPage {
 
 	using SeparationActions = mk::HBox<mk::Id("rvcSepActions"),
 		mk::Button<mk::Id("rvcSepStart")>, mk::Button<mk::Id("rvcSepStop")>>;
+	template<mk::FixedString Row, mk::FixedString Field>
+	using SeparationChoice = mk::HBox<Row, mk::Label<mk::Id("caption")>, mk::Combo<Field>>;
 	using SeparationCol = mk::VBox<mk::Id("rvcSepCol"),
 		SectionTitle<mk::Id("rvcSepTitle")>,
 		PathRow<mk::Id("rvcSepInput")>, mk::Button<mk::Id("rvcSepInputDir")>,
-		mk::Combo<mk::Id("rvcSepPreset")>, mk::Label<mk::Id("rvcSepModelInfo")>, PathRow<mk::Id("rvcSepModels")>,
+		SeparationChoice<mk::Id("rvcSepPresetRow"), mk::Id("rvcSepPreset")>, mk::Label<mk::Id("rvcSepModelInfo")>, PathRow<mk::Id("rvcSepModels")>,
 		PathRow<mk::Id("rvcSepWeights")>, PathRow<mk::Id("rvcSepYaml")>,
 		PathRow<mk::Id("rvcSepPrimary")>, PathRow<mk::Id("rvcSepSecondary")>,
-		mk::Combo<mk::Id("rvcSepDevice")>, mk::Combo<mk::Id("rvcSepFormat")>,
+		SeparationChoice<mk::Id("rvcSepDeviceRow"), mk::Id("rvcSepDevice")>,
+		SeparationChoice<mk::Id("rvcSepFormatRow"), mk::Id("rvcSepFormat")>,
 		mk::SliderInt<mk::Id("rvcSepBitrate")>, SeparationActions>;
 	using SeparationTab = mk::VBox<mk::Id("rvcSepWrap"),
 		mk::ScrollArea<mk::Id("rvcSepScroll"), SeparationCol>>;
@@ -323,8 +326,8 @@ struct RvcPage {
 	void draw(const Rect& r);
 
 private:
-    void setup_conversion(ConvertCol& col, float fs);
-    void setup_model_tools(ToolCol& tools, float fs);
+    void setup_conversion(ConvertCol& col);
+    void setup_model_tools(ToolCol& tools);
     void setup_faq(mk::TextWrapped<mk::Id("rvcFaqText")>& label);
 	void switch_conversion_mode(bool batch);
 	void refresh_inference_models();

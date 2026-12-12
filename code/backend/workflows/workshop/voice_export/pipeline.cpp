@@ -8,6 +8,7 @@
 #include <cstdint>
 import std;
 import voc.inference.service.asr_auxiliary;
+import voc.inference.service.runtime;
 import tvlib.profile;
 import voc.audio.codec;
 import voc.inference.service.wav2vec2.ctc_align;
@@ -122,47 +123,6 @@ private:
     std::vector<std::unique_ptr<WhisperSession>> extras_;
 };
 
-struct GpuMemoryInfo {
-    bool ok = false;
-    std::uint64_t free_bytes = 0;
-    std::uint64_t total_bytes = 0;
-};
-
-// 运行时动态查询 NVIDIA 显存（不链接 CUDA）：nvcuda.dll 由驱动提供。
-GpuMemoryInfo query_gpu_memory() {
-#if defined(_WIN32)
-    HMODULE lib = LoadLibraryW(L"nvcuda.dll");
-    if (lib == nullptr) return {};
-    // nvcuda.dll 是 CUDA Driver API，不导出 runtime 的 cudaMemGetInfo。
-    using CuInitFn = int (*)(unsigned int);
-    using CuMemGetInfoFn = int (*)(std::size_t*, std::size_t*);
-    const auto cu_init = reinterpret_cast<CuInitFn>(GetProcAddress(lib, "cuInit"));
-    auto mem_get_info = reinterpret_cast<CuMemGetInfoFn>(GetProcAddress(lib, "cuMemGetInfo_v2"));
-    if (mem_get_info == nullptr)
-        mem_get_info = reinterpret_cast<CuMemGetInfoFn>(GetProcAddress(lib, "cuMemGetInfo"));
-    if (cu_init == nullptr || mem_get_info == nullptr) {
-        FreeLibrary(lib);
-        return {};
-    }
-    if (cu_init(0) != 0) {
-        FreeLibrary(lib);
-        return {};
-    }
-    std::size_t free_bytes = 0;
-    std::size_t total_bytes = 0;
-    const int rc = mem_get_info(&free_bytes, &total_bytes);
-    FreeLibrary(lib);
-    if (rc != 0 || total_bytes == 0) return {};
-    GpuMemoryInfo info;
-    info.ok = true;
-    info.free_bytes = static_cast<std::uint64_t>(free_bytes);
-    info.total_bytes = static_cast<std::uint64_t>(total_bytes);
-    return info;
-#else
-    return {};
-#endif
-}
-
 // 自动决定本机并行度：
 //   - GPU：按模型大小和当前空闲显存自动算，最多 2 个上下文；
 //   - 短音频（<60s）直接串行；
@@ -188,7 +148,7 @@ int auto_asr_workers(const WhisperSession& primary, const Options& options,
             raw_size + raw_size / 8 + 512ull * 1024 * 1024, 2ull * 1024 * 1024 * 1024);
         constexpr std::uint64_t kGiB = 1024ull * 1024 * 1024;
         constexpr std::uint64_t kReserve = 1ull * kGiB;
-        const GpuMemoryInfo memory = query_gpu_memory();
+        const auto memory = voc::gpu::query_gpu_memory();
         int workers = 1;
         if (memory.ok) {
             const std::uint64_t spare = memory.free_bytes > kReserve ? memory.free_bytes - kReserve : 0;
@@ -820,7 +780,7 @@ Summary generate(const Options& options, const Events& events, std::stop_token s
                             emit(events, Level::Warning, "  CTC 精修不可用：" + ctc_error);
                         } else if (v5.segments.size() > 1) {
                             emit(events, Level::Info, aligner->using_gpu()
-                                ? "  CTC 边界精修：GPU（gsv_gpu.dll）"
+                                ? "  CTC 边界精修：GPU（voc_torch_gpu.dll）"
                                 : "  CTC 边界精修：CPU");
                             const std::size_t count = v5.segments.size();
                             // 第一遍：逐刀独立精修（不能用「下一段的 end」当上界——v5 的下一段 end 本身可能就是错的）

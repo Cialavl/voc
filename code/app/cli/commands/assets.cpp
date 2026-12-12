@@ -31,7 +31,7 @@ int models_command(const std::vector<std::string>&) {
     const voc::AppConfig auto_cfg = voc::AppConfig::defaults();
     const std::string program_root = voc::AppConfig::program_models_root();
     std::println("程序目录：{}", voc::exe_directory());
-    std::println("程序模型根：{}", program_root.empty() ? "（未找到 <exe>\\models）" : program_root);
+    std::println("默认模型根：{}", program_root.empty() ? "（未找到 models）" : program_root);
     std::println("工作区根：{}", voc::find_workspace_root());
     const auto check_dir = [](const char* label, const std::string& path, const std::string& auto_path) {
         const bool ok = voc::is_directory(path);
@@ -70,5 +70,8 @@ int models_command(const std::vector<std::string>&) {
     check_file("ctc_vocab", cfg.ctc_vocab, auto_cfg.ctc_vocab);
     std::println("—— 数据 ——");
     check_dir("voices", cfg.voices_dir, auto_cfg.voices_dir);
+    check_dir("input", cfg.raw_dir, auto_cfg.raw_dir);
+    check_dir("output", cfg.output_dir, auto_cfg.output_dir);
+    check_dir("rvc_train", cfg.rvc_train_output, auto_cfg.rvc_train_output);
     return 0;
 }

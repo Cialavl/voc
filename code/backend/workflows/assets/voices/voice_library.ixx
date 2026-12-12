@@ -3,7 +3,7 @@ import std;
 
 export extern "C++" {
 
-// 音色库：扫描 audio_text/voices 下的音色包（profile.pt / source.wav / source.txt / from.txt）。
+// 音色库：扫描 voices 下的音色包（profile.pt / source.wav / source.txt / from.txt）。
 
 namespace voc {
 

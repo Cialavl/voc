@@ -1,4 +1,5 @@
 add_library(voc_workshop_emotion STATIC voice_export/emotion.cpp)
+voc_configure_msvc(voc_workshop_emotion)
 target_sources(voc_workshop_emotion PUBLIC FILE_SET CXX_MODULES FILES voice_export/emotion.ixx)
 
 voc_library(voc_workshop
@@ -25,4 +26,4 @@ target_sources(voc_workshop PRIVATE FILE_SET CXX_MODULES BASE_DIRS . FILES
 
 target_link_libraries(voc_workshop
     PUBLIC voc_audio voc_audio_batch_modules voc_audio_torch voc_tasks
-    PRIVATE voc_gsv_contracts voc_inference voc_wav voc_whisper_modules)
+    PRIVATE voc_gpu_runtime voc_frcrn_service voc_gsv_contracts voc_inference voc_wav voc_whisper_modules)

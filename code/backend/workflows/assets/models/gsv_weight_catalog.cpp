@@ -29,7 +29,7 @@ void scan_weight_dir(std::vector<WeightCandidate>& out, const std::string& dir, 
 
 std::string pretrained_s2_path(const AppConfig& cfg, int version) {
 	const std::string dir = cfg.gsv_training_base.empty()
-		? path_join(cfg.root, "GPT-SoVITS/GPT_SoVITS/pretrained_models/gsv-v5-pretrained")
+		? AppConfig::auto_gsv_training_base()
 		: cfg.gsv_training_base;
 	return path_join(dir, version == 0 ? "s2Gv5turbo.pth" : "s2Gv5dev.pth");
 }
@@ -40,9 +40,15 @@ std::vector<WeightCandidate> collect_weight_candidates(const AppConfig& cfg, int
 	out.push_back({std::string(), gsv_caption("（不指定：用模型包默认权重）")});
 	const std::string models_root = is_directory(path_parent(cfg.gsv_models))
 		? path_parent(cfg.gsv_models)
-		: path_join(path_join(path_join(cfg.gsv_root, "out"), "models"), "");
+		: path_join(cfg.root, "models/gsv");
 	const std::string assets = path_join(path_join(cfg.gsv_root, "assets"), "weights");
 	const std::string ref_repo = path_join(cfg.root, "GPT-SoVITS");
+	for (const auto* version : {"v5turbo", "v5dev"}) {
+		const auto folder = std::format("{}_weights_{}", type == 0 ? "GPT" : "SoVITS", version);
+		scan_weight_dir(out, path_join(cfg.root, "training/gsv/" + folder), type == 0 ? ".ckpt" : ".pth",
+		                "training/gsv/" + folder + "/");
+		scan_weight_dir(out, path_join(exe_directory(), folder), type == 0 ? ".ckpt" : ".pth", folder + "/");
+	}
 	if (type == 0) {
 		// GPT S1：模型包目录 + *.ckpt（官方 GPT_weights* 同口径）
 		if (is_directory(models_root)) {

@@ -16,17 +16,47 @@ void initialize() {
     });
 }
 
-Weights::Weights(const std::filesystem::path &file) {
+Backend cuda_backend() {
+    initialize();
+    Backend gpu(ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_GPU, nullptr), ggml_backend_free);
+    if (!gpu) throw std::runtime_error("无法初始化 FunASR CUDA 后端");
+    return gpu;
+}
+
+Weights::Weights(const std::filesystem::path &file, Execution run) {
     initialize();
     std::FILE *stream = nullptr;
     if (_wfopen_s(&stream, file.c_str(), L"rb") != 0)
         throw std::runtime_error("无法打开 GGUF 权重");
     const std::unique_ptr<std::FILE, decltype(&std::fclose)> input(stream, std::fclose);
     ggml_context *context = nullptr;
-    metadata.reset(gguf_init_from_file_ptr(stream, {false, &context}));
+    metadata.reset(gguf_init_from_file_ptr(stream, {run.gpu != nullptr, &context}));
     tensors.reset(context);
     if (!metadata || !tensors)
         throw std::runtime_error("读取 GGUF 权重失败");
+    if (!run.gpu) return;
+
+    // Read straight into a device-backed GGUF context. Keep only a bounded upload buffer on the host.
+    run.check();
+    buffer.reset(ggml_backend_alloc_ctx_tensors(context, run.gpu));
+    if (!buffer) throw std::runtime_error("CUDA 显存不足，无法分配 GGUF 权重");
+    ggml_backend_buffer_set_usage(buffer.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+    std::vector<std::byte> staging(4 * 1024 * 1024);
+    auto *gg = metadata.get();
+    for (int64_t i = 0; i < gguf_get_n_tensors(gg); ++i) {
+        auto *tensor = g(gguf_get_tensor_name(gg, i));
+        const auto offset = gguf_get_data_offset(gg) + gguf_get_tensor_offset(gg, i);
+        if (_fseeki64(stream, static_cast<__int64>(offset), SEEK_SET) != 0)
+            throw std::runtime_error("GGUF 权重偏移无效");
+        for (std::size_t pos = 0; pos < ggml_nbytes(tensor);) {
+            run.check();
+            const auto n = std::min(staging.size(), ggml_nbytes(tensor) - pos);
+            if (std::fread(staging.data(), 1, n, stream) != n)
+                throw std::runtime_error("GGUF 权重被截断");
+            ggml_backend_tensor_set(tensor, staging.data(), pos, n);
+            pos += n;
+        }
+    }
 }
 ggml_tensor *Weights::g(const std::string &key) const {
     auto *tensor = ggml_get_tensor(tensors.get(), key.c_str());
@@ -38,7 +68,11 @@ const float *Weights::floats(const std::string &key, std::size_t count) const {
     const auto *value = g(key);
     if (value->type != GGML_TYPE_F32 || !value->data || ggml_nelements(value) != count)
         throw std::runtime_error("GGUF 张量维度或精度无效：" + key);
-    return static_cast<const float *>(value->data);
+    if (!buffer) return static_cast<const float *>(value->data);
+    // CMVN and Paraformer CIF run on the host. Never dereference a CUDA pointer here.
+    auto [it, inserted] = host_values.try_emplace(key, count);
+    if (inserted) ggml_backend_tensor_get(value, it->second.data(), 0, ggml_nbytes(value));
+    return it->second.data();
 }
 bool Weights::has(const std::string &key) const {
     return ggml_get_tensor(tensors.get(), key.c_str()) != nullptr;
@@ -78,7 +112,7 @@ Context graph_context() {
     return ctx;
 }
 std::vector<float> run_graph(ggml_context *ctx, ggml_tensor *output, std::initializer_list<GraphInput> inputs,
-                             Stop stop) {
+                             Execution stop) {
     stop.check();
     std::unique_ptr<ggml_backend, decltype(&ggml_backend_free)> cpu(ggml_backend_cpu_init(),
                                                                     ggml_backend_free);
@@ -86,10 +120,27 @@ std::vector<float> run_graph(ggml_context *ctx, ggml_tensor *output, std::initia
         throw std::runtime_error("无法初始化 GGML CPU 后端");
     auto *graph = ggml_new_graph_custom(ctx, 32768, false);
     ggml_build_forward_expand(graph, output);
-    std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)> alloc(
-        ggml_gallocr_new(ggml_backend_cpu_buffer_type()), ggml_gallocr_free);
-    if (!alloc || !ggml_gallocr_alloc_graph(alloc.get(), graph))
-        throw std::bad_alloc();
+    std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)> alloc(nullptr, ggml_gallocr_free);
+    std::unique_ptr<ggml_backend_sched, decltype(&ggml_backend_sched_free)> scheduler(nullptr, ggml_backend_sched_free);
+    if (stop.gpu) {
+        ggml_backend_t backends[]{stop.gpu, cpu.get()};
+        scheduler.reset(ggml_backend_sched_new(backends, nullptr, 2, 32768, false, true));
+        if (!scheduler || !ggml_backend_sched_alloc_graph(scheduler.get(), graph))
+            throw std::runtime_error("无法分配 FunASR CUDA 计算图");
+        // Do not advertise CUDA if the entire model would run on the CPU.
+        bool accelerated = false;
+        for (int i = 0; i < ggml_graph_n_nodes(graph); ++i) {
+            auto *node = ggml_graph_node(graph, i);
+            if (node->op == GGML_OP_MUL_MAT && ggml_backend_sched_get_tensor_backend(scheduler.get(), node) == stop.gpu) {
+                accelerated = true;
+                break;
+            }
+        }
+        if (!accelerated) throw std::runtime_error("FunASR 计算图没有可用的 CUDA 矩阵运算");
+    } else {
+        alloc.reset(ggml_gallocr_new(ggml_backend_cpu_buffer_type()));
+        if (!alloc || !ggml_gallocr_alloc_graph(alloc.get(), graph)) throw std::bad_alloc();
+    }
     if (output->type != GGML_TYPE_F32 || !ggml_is_contiguous(output))
         throw std::invalid_argument("GGML 图输出需要连续的 F32 张量");
     for (const auto &[tensor, values] : inputs) {
@@ -99,8 +150,10 @@ std::vector<float> run_graph(ggml_context *ctx, ggml_tensor *output, std::initia
         ggml_backend_tensor_set(tensor, values.data(), 0, values.size_bytes());
     }
     ggml_backend_cpu_set_n_threads(cpu.get(), 8);
-    ggml_backend_cpu_set_abort_callback(cpu.get(), Stop::poll, &stop);
-    const auto status = ggml_backend_graph_compute(cpu.get(), graph);
+    ggml_backend_cpu_set_abort_callback(cpu.get(), Stop::poll, static_cast<Stop *>(&stop));
+    stop.check();
+    const auto status = scheduler ? ggml_backend_sched_graph_compute(scheduler.get(), graph)
+                                  : ggml_backend_graph_compute(cpu.get(), graph);
     stop.check();
     if (status != GGML_STATUS_SUCCESS)
         throw std::runtime_error("GGML 计算图执行失败");

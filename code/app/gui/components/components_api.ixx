@@ -45,6 +45,18 @@ struct TickWidget {
 	Mk::wg2::ChromeSlot chromeSlot{};
 };
 
+// MKUI 在首帧之前还没有有效字号。普通横排沿用主题间距，表单和操作条在 draw 中同步。
+inline constexpr float kFormGapEm = 0.45f;
+
+template<mk::FixedString Id, class... Buttons>
+inline void style_action_row(mk::HBox<Id, Buttons...>& row, float fs) {
+	row.spacing = fs * 0.50f;
+	// Button 只对显式像素尺寸按布局矩形绘制和命中。用当前字号换算，宽度仍由 HBox 分配。
+	std::apply([fs](auto&... buttons) {
+		((mk::sizeOf(buttons).fixedH = fs * 1.8f, mk::sizeOf(buttons).prefW = fs * 6.0f), ...);
+	}, row.children);
+}
+
 // 统一卡片样式：所有页面卡片共用一套内外边距/圆角/底色，避免逐页漂移。
 template<class CardT>
 inline void style_card(CardT& card, float fs, bool elevated = false) {
@@ -126,8 +138,8 @@ struct PathRow {
 
 	void draw(const Rect& r) {
 		const float fs = mk::metrics::fontSize();
-		const float bw = fs * 4.6f, bh = fs * 2.0f, gap = fs * 0.35f;
-		const float pad = fs * 0.75f;
+		const float bw = fs * 4.6f, bh = std::min(r.h, fs * 1.8f), gap = fs * kFormGapEm;
+		const float pad = compact && !label.empty() ? fs * 0.45f : 0.0f;
 
 		label_.text = label;
 		label_.textColor = mk::ColorSlot::TextDisabled;
@@ -139,8 +151,10 @@ struct PathRow {
 		mk::setVisible(open_, showOpen);
 		mk::setVisible(browse_, showBrowse);
 
+		mk::sizeOf(open_).fixedW = mk::sizeOf(browse_).fixedW = bw;
+		mk::sizeOf(open_).fixedH = mk::sizeOf(browse_).fixedH = bh;
 		Rect browse{r.x + r.w - pad - bw, r.y + (r.h - bh) * 0.5f, bw, bh};
-		Rect open{browse.x - bw - gap, browse.y, bw, bh};
+		Rect open{showBrowse ? browse.x - bw - gap : browse.x, browse.y, bw, bh};
 		// 文本右边界 = 最左侧可见按钮（否则长路径会压到「打开」按钮下面）
 		float textRight = showOpen ? open.x : (showBrowse ? browse.x : r.x + r.w - pad);
 		if (compact) {
@@ -152,8 +166,11 @@ struct PathRow {
 			mk::layout(value_, Rect{r.x + pad + lw + gap, y,
 				std::max(0.0f, textRight - r.x - pad - lw - gap * 2.0f), h});
 		} else {
-			Rect text{r.x + pad, r.y + fs * 0.42f, std::max(0.0f, textRight - r.x - pad - gap), fs * 1.4f};
-			Rect value{r.x + pad, r.y + fs * 1.32f, std::max(0.0f, textRight - r.x - pad - gap), fs * 1.4f};
+			const float h = mk::metrics::lineHeight();
+			const float mid = r.y + r.h * 0.5f;
+			const float width = std::max(0.0f, textRight - r.x - gap);
+			Rect text{r.x, mid - h - fs * 0.10f, width, h};
+			Rect value{r.x, mid + fs * 0.10f, width, h};
 			mk::layout(label_, text);
 			mk::layout(value_, value);
 		}

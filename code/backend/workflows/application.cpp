@@ -70,16 +70,16 @@ void App::shutdown() {
 	rvc_speakers_task_.cancel();
 	rvc_train_runner.cancel();
 	training_job.cancel();
-	gsv_cpu_session_.cancel();
 	gsv_frontend_job_.cancel();
-	stop_gsv_gpu();
-	gsv_gpu_session_.close();
+	gsv_session_.close();
 }
 
-void App::save_settings() {
+bool App::save_settings() {
 	cfg.script = script;
 	cfg.selected_voice = selected_voice;
-	cfg.save();
+	const bool saved = cfg.save();
+	dirty_settings = !saved;
+	return saved;
 }
 
 void App::set_status(std::string text) {
@@ -134,9 +134,10 @@ void App::refresh_models() {
 }
 
 void App::poll_models(bool refresh_model_catalog) {
-    const std::string key = std::format("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+    const std::string key = std::format("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         cfg.models_dir, cfg.encoder, cfg.gsv_models, cfg.gsv_version, cfg.gsv_frontend,
-        cfg.gsv_uvr, cfg.gsv_root, cfg.rvc_root, cfg.rvc_model, cfg.whisper_model, cfg.vad_model, cfg.ctc_model);
+        cfg.gsv_uvr, cfg.gsv_root, cfg.rvc_root, cfg.rvc_model, cfg.whisper_model, cfg.vad_model, cfg.ctc_model,
+        cfg.gsv_training_base, cfg.rvc_index, cfg.ctc_vocab);
     if (key != model_key_) {
         model_key_ = key;
         models = {};

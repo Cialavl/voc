@@ -1,76 +1,21 @@
-add_library(voc_backend_api STATIC)
-target_sources(voc_backend_api PUBLIC FILE_SET CXX_MODULES BASE_DIRS . FILES
-    detail/gpu_abi/inference_gpu.ixx
-    rvc/gpu_abi/gpu_abi_api.ixx
-    whisper/gpu_abi/gpu_abi_api.ixx)
-add_library(voc_rvc_service_modules STATIC)
-target_sources(voc_rvc_service_modules PUBLIC FILE_SET CXX_MODULES BASE_DIRS . FILES
-    rvc/rvc_api.ixx)
-include(whisper/gpu.cmake)
-include(rvc/gpu.cmake)
-if (VOC_BUILD_GSV_GPU)
-    target_sources(voc_torch_gpu PRIVATE
-        gsv/gpu_abi/gsv.def
-        gsv/gpu_abi/synthesis.cpp
-        wav2vec2/gpu_abi/ctc.cpp)
-    target_compile_definitions(voc_torch_gpu PRIVATE gsv_gpu_EXPORTS VOC_GPU_HAS_GSV=1)
-    target_link_libraries(voc_torch_gpu PRIVATE gsv_engine_cuda voc_gsv_modules)
-endif ()
+function(voc_add_gpu_engine target)
+    add_library(${target} SHARED "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/runtime/gpu_abi/exports.cpp")
+    voc_configure_msvc(${target})
+    target_link_libraries(${target} PRIVATE voc_backend_api)
+    target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}")
+    set_target_properties(${target} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${VOC_BIN_DIR}>"
+        CXX_SCAN_FOR_MODULES ON)
+    add_dependencies(voc_gpu_engines ${target})
+endfunction()
 
-voc_library(voc_backends gsv/session.cpp gsv/detail/gsv_gpu_client.cpp detail/runtime_library.cpp)
-target_sources(voc_backends PUBLIC FILE_SET CXX_MODULES BASE_DIRS . FILES
-    detail/runtime_library.ixx
-    gsv/session.ixx
-    gsv/detail/gsv_gpu_client.ixx)
-target_link_libraries(voc_backends PUBLIC voc_gsv_contracts voc_foundation voc_backend_api)
-target_include_directories(voc_backends PUBLIC "${PROJECT_SOURCE_DIR}/backend/inference/models/gsv/common/include")
-
-if (VOC_GPU_BUILD_ONLY)
-    return()
+if (TARGET voc_torch_cuda)
+    voc_add_gpu_engine(voc_torch_gpu)
+    target_link_libraries(voc_torch_gpu PRIVATE voc_torch_cuda)
 endif ()
-voc_library(voc_gsv_cpu_session gsv/cpu_session.cpp)
-target_sources(voc_gsv_cpu_session PUBLIC FILE_SET CXX_MODULES FILES gsv/cpu_session.ixx)
-target_link_libraries(voc_gsv_cpu_session PUBLIC voc_gsv_contracts PRIVATE gsv_engine voc_backends)
+include(training/gpu.cmake)
+add_subdirectory(inference)
 
-add_subdirectory(funasr)
-voc_library(voc_inference
-    funasr/transcription.cpp
-    funasr/auxiliary.cpp
-    rvc/rvc_runner.cpp
-    rvc/utilities.cpp
-    rvc/conversion_session.cpp
-    rvc/realtime_host.cpp
-    rvc/realtime_session.cpp
-    enhancement/enhancement.cpp
-    rvc/separation.cpp
-    wav2vec2/ctc_align.cpp
-    whisper/detail/ct2_gpu_client.cpp
-    whisper/detail/whisper_gpu_client.cpp
-    whisper/asr_cache.cpp
-    whisper/whisper.cpp
-    "${PROJECT_SOURCE_DIR}/backend/inference/models/whisper/ctranslate2/whisper_model.cpp")
-target_sources(voc_inference PUBLIC FILE_SET CXX_MODULES BASE_DIRS .
-    FILES whisper/whisper.ixx
-          rvc/separation.ixx
-          rvc/utilities.ixx
-          longcat/longcat.ixx
-          funasr/transcription.ixx
-          funasr/auxiliary.ixx
-          enhancement/enhancement.ixx
-          wav2vec2/ctc_align.ixx
-          whisper/asr_cache.ixx
-          whisper/detail/detail_api.ixx)
-target_link_libraries(voc_inference PUBLIC tvlib gsv_engine voc_audio voc_backends
-    PRIVATE voc_whisper_ggml_cpu voc_funasr_native voc_uniasr_cpu voc_silero_vad_model
-    voc_ct_transformer_modules voc_sherpa_onnx_cpu voc_audio_models voc_torch)
-if (TARGET voc_ct2_whisper_cpu)
-    target_link_libraries(voc_inference PRIVATE voc_ct2_whisper_cpu)
-    set_property(SOURCE whisper/whisper.cpp
-        APPEND PROPERTY COMPILE_DEFINITIONS VOC_HAS_CT2_CPU)
+if (NOT VOC_GPU_BUILD_ONLY)
+    add_subdirectory(training)
 endif ()
-if(TARGET rvc::engine)
-    target_link_libraries(voc_inference PUBLIC rvc::engine)
-endif()
-target_link_libraries(voc_inference
-    PUBLIC tvlib_modules voc_audio_batch_modules voc_rvc_service_modules voc_whisper_modules
-    PRIVATE voc_funasr_modules)

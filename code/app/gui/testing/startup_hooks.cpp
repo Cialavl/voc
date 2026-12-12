@@ -1,7 +1,5 @@
-module;
 // Environment-driven integration hooks for GUI smoke tests.
 
-#include <cstdlib>
 
 module voc.gui.desktop_state;
 import std;

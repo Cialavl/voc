@@ -5,6 +5,7 @@ import std;
 import voc.workflows.assets.models;
 import voc.inference.whisper;
 import voc.foundation.paths;
+import voc.workflows.settings.config;
 import voc.foundation.text;
 
 namespace voc::vocsp {
@@ -54,7 +55,7 @@ const Preset& by_name(std::string_view name) {
 
 std::string ct2_preset_path(const std::string& preset) {
     by_name(preset);
-    return path_join(path_join(find_workspace_root(), "downloaded_models/whisper/ct2"), preset);
+    return AppConfig::auto_asr_dir("whisper/ct2/" + preset);
 }
 
 bool prepare_ct2_preset(const std::string& name, const std::string& folder, std::stop_token stop) {

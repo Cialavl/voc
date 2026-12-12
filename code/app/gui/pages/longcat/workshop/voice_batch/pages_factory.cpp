@@ -1,9 +1,3 @@
-#include <windows.h>
-#include <shellapi.h>
-
-
-#include <cstdio>
-
 // 音色工厂页（精简版）：只保留「目录 + 切片预设 + 开始」。
 // 切片参数（识别模型 / 置信度门槛 / VAD / 开关 / 引擎）统一在 设置 → 声音切片 页签里调。
 //   左卡 ParamsCol —— 素材目录 / 输出音色库 / 三个预设按钮 / 说明与设置入口 / 操作按钮；
@@ -98,7 +92,7 @@ void draw_factory_log(DesktopApp& app, bool slice_mode) {
 			static const char* kSliceSteps[] = {
 				"三步完成切片：",
 				"1. 选择原始素材目录（每个角色一个子文件夹：音频 + 同名 .txt 台词）",
-				"2. 选择切片输出目录（默认 out\\output_audio\\longcat\\slices）",
+				"2. 选择切片输出目录（默认 output\\longcat\\slices）",
 				"3. 选择切片预设后点「开始切片」；运行中可随时取消",
 				"",
 				"产物结构：<输出目录>\\<角色>\\<切片名>\\source.wav + source.txt + from.txt",
@@ -107,7 +101,7 @@ void draw_factory_log(DesktopApp& app, bool slice_mode) {
 			static const char* kFactorySteps[] = {
 				"三步生成音色包：",
 				"1. 选择素材目录（每个角色一个子文件夹：音频 + 同名 .txt 台词）",
-				"2. 选择输出音色库目录（默认 audio_text\\voices）",
+				"2. 选择输出音色库目录（默认 voices）",
 				"3. 选择切片预设后点「开始生成」；运行中可随时取消",
 				"",
 				"产物结构：<音色库>\\<角色_情绪_场景>\\source.wav + source.txt + profile.pt + from.txt",

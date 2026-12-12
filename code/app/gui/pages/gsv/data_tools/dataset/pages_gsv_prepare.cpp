@@ -30,8 +30,8 @@ void dataset_folder(auto& row, const char* title, std::string& path) {
 } // namespace
 
 GsvPreparePanel::GsvPreparePanel(DesktopApp& app) : app_(app),
-    output_(path_join(path_join(app.cfg.output_dir, "gsv"), "datasets")), models_(app.cfg.gsv_models),
-    frontend_(app.cfg.gsv_frontend.empty() ? path_join(app.cfg.gsv_root, "out/models/frontend")
+    output_(path_join(app.cfg.root, "training/gsv/datasets")), models_(app.cfg.gsv_models),
+    frontend_(app.cfg.gsv_frontend.empty() ? AppConfig::auto_gsv_frontend()
         : app.cfg.gsv_frontend) {
     auto& form = panel_.child.at<Id("prepareForm")>();
     form.at<Id("title")>().title = gsv_caption("V5 数据集准备", "训练集格式化工具");

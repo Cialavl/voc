@@ -27,5 +27,5 @@ if (EXISTS "${GSV_SNDFILE_ROOT}/cmake/SndFileConfig.cmake")
 endif ()
 
 if (TARGET voc_ffmpeg)
-    configure_file("${RVC_FFMPEG_ROOT}/LICENSE.txt" "${VOC_BIN_DIR}/media/LICENSE.FFmpeg.txt" COPYONLY)
+    file(GENERATE OUTPUT "${VOC_BIN_DIR}/media/LICENSE.FFmpeg.txt" INPUT "${RVC_FFMPEG_ROOT}/LICENSE.txt")
 endif ()

@@ -7,7 +7,7 @@ using Token = std::int32_t;
 
 class Session {
 public:
-    Session(const std::filesystem::path &weights, int context_size, ggml::Stop stop);
+    Session(const std::filesystem::path &weights, int context_size, ggml::Execution stop);
     ~Session();
 
     int embedding_size() const;

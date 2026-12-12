@@ -4,16 +4,6 @@ module;
 export module voc.inference.backends.onnxruntime;
 import std;
 
-// ABI shared with voc_onnxruntime_gpu.dll.
-export extern "C++" {
-inline constexpr std::uint32_t voc_ort_dml_abi = 1;
-struct VocOrtDmlProvider {
-    int (*supports)(void* ort_module);
-    OrtStatus* (*append)(const OrtApi* api, void* ort_module, OrtSessionOptions* options, int adapter);
-};
-using VocOrtDmlProviderQuery = int (*)(std::uint32_t version, VocOrtDmlProvider* functions);
-}
-
 export namespace voc::onnxruntime {
 enum class Provider { DefaultCpu, Cpu, DirectMl, Cuda };
 struct Options {
@@ -25,10 +15,9 @@ struct Options {
 
 class Runtime {
 public:
-    static std::shared_ptr<Runtime> load(std::span<const std::filesystem::path> candidates,
-                                         std::string_view log_id,
-                                         std::uint32_t min_api = ORT_API_VERSION,
-                                         const std::filesystem::path& directml_plugin = {});
+    static std::shared_ptr<Runtime> cpu(std::string_view log_id);
+    static std::shared_ptr<Runtime> directml(std::string_view log_id);
+    static std::shared_ptr<Runtime> load(const std::filesystem::path& library, std::string_view log_id);
     ~Runtime();
     const std::string& version() const;
     const std::filesystem::path& path() const;
@@ -74,6 +63,7 @@ public:
 
     std::vector<std::string> input_names() const;
     std::vector<std::string> output_names() const;
+    std::string metadata(const char* key) const;
     TensorInfo input_info(std::size_t index) const;
     std::vector<Value> run(std::span<const char* const> inputs, std::span<const TensorInput> tensors,
                            std::span<const char* const> outputs) const;

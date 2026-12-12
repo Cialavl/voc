@@ -3,7 +3,7 @@ import std;
 
 export extern "C++" {
 
-// 应用配置：工作区路径发现 + 生成参数 + 轻量持久化（<工作区>\out\gui\settings.ini，跟随工作区，便携）。
+// 应用配置：工作区路径发现 + 生成参数 + 轻量持久化（<工作区>\config\settings.ini，跟随工作区，便携）。
 
 namespace voc {
 
@@ -13,7 +13,7 @@ struct AppConfig {
 	std::string voices_dir;
 	std::string output_dir;
 	std::string raw_dir;          // 音色工厂素材目录（每个角色一个子目录）
-	// RVC 变声（backend/inference/models/rvc/common）：RVC 包资源路径与默认推理参数
+	// RVC 变声（backend/models/torch/rvc/common）：RVC 包资源路径与默认推理参数
 	std::string rvc_root;         // RVC 包根目录（含 assets/hubert_base、assets/rmvpe）
 	std::string rvc_model;        // 默认 .pth
 	std::string rvc_index;        // 可选 .index
@@ -105,7 +105,7 @@ struct AppConfig {
 	bool        segment_asr = true;    // 逐段转写（文本证据）
 	bool        recover_missed = true; // 未匹配行回收
 	std::string aligner = "v5";          // v5 = 多特征 DP；v4 = 旧对齐（A/B 对照）
-	bool        asr_gpu = true;          // ASR 优先用 GPU 模块（voc_gpu.dll；不可用自动回退 CPU）
+	bool        asr_gpu = true;          // ASR 优先用 GPU 模块（voc_ggml_gpu.dll；不可用自动回退 CPU）
 	bool        strict_quality = false;  // true = 只收 accepted（质量优先，数量减少）
 	double      vad_padding = 0.02;      // 语音岛两端外扩（秒）
 	double      vad_min_gap = 0.10;      // 静音合并阈值（秒）
@@ -121,7 +121,7 @@ struct AppConfig {
 	int   encoder = 0;   // 0 = vae_encoder.pt, 1 = vae_encoder_mean.pt
 	// GPT-SoVITS v5 语音合成（lib 来自 gsv_cpp 的 gsv_engine）
 	std::string gsv_root;        // 开发期 gsv_cpp 工程根；部署无此目录时回退工作区根，模型从 models/gsv 解析
-	std::string gsv_models;      // 模型目录（out/models/v5turbo 或 v5dev）
+	std::string gsv_models;      // 模型目录（models/gsv/v5turbo 或 v5dev）
 	// —— 模型加载：程序目录模型根下的各区块目录（空 = 自动探测）——
 	std::string gsv_frontend;      // GSV 文本前端目录（en/ja/ko/zh/g2pw…）
 	std::string gsv_uvr;           // GSV/PyMSS 分离模型根（含 roformer/ 等预设子目录）
@@ -148,7 +148,7 @@ struct AppConfig {
 	int   gsv_sample_steps = 0;
 	float gsv_cfg_rate = -1.0f;
 	std::string gsv_use_fp16 = "auto";   // fp16 三态："auto"（默认）/ "on" / "off"（持久化；CPU 恒 fp32）
-	int   gsv_device = 1;        // 0 = CPU，1 = CUDA（需要 GPU 版 gsv_cpp / gsv_gpu.dll；不可用回退 CPU）
+	int   gsv_device = 1;        // 0 = CPU，1 = CUDA（通过 voc_torch_gpu.dll 执行；不可用回退 CPU）
 	int   uvr_device = 2;        // 0 = CPU，1 = CUDA，2 = 自动（GPU 优先，失败回退 CPU）
 	int   denoise_device = 2;    // 同上：UVR5 / FRCRN 预处理设备
 	// —— 官方 TTS.run / WebUI 高级参数（INTEGRATION G19/G20/G23/G24/G25）——
@@ -171,14 +171,16 @@ struct AppConfig {
 	std::string selected_voice;
 
 	// —— 模型加载：自动探测解析器 ——
-	// 约定：优先程序目录（voc.exe 所在目录）下的 models\ 结构；找不到时回退旧工作区路径。
-	static std::string program_models_root();          // <exe>\models（不存在返回空）
+	// 约定：手选路径 > 工作区 > 便携包 > 旧布局。
+	static std::string program_models_root();          // 工作区或程序目录的 models（不存在返回空）
 	static std::string auto_models_dir();              // 龙猫 longcat_3.5b
 	static std::string auto_voices_dir();
 	static std::string auto_gsv_root();
 	static std::string auto_gsv_models(int version);   // 0=v5turbo 1=v5dev
 	static std::string auto_gsv_frontend();
 	static std::string auto_gsv_uvr();
+	static std::string auto_denoise_model(const std::string& gsv_root);
+	static std::string auto_asr_dir(const std::string& relative);
 	static std::string auto_gsv_training_base();
 	static std::string auto_gsv_train_graphs();   // models\gsv\train 优先
 	static std::string auto_rvc_root();
@@ -191,8 +193,8 @@ struct AppConfig {
 
 	static AppConfig defaults();      // 仅按工作区推导默认路径（不读设置文件）
 	static AppConfig load();          // 发现路径 → 读取设置覆盖
-	void save() const;
-	std::string settings_path() const;                          // <root>/out/gui/settings.ini（跟随工作区，便携）
+	bool save() const;
+	std::string settings_path() const;                          // <root>/config/settings.ini（跟随工作区，便携）
 	static std::string settings_path_for(const std::string& root);
 
 	// 预设：只改对应字段，界面负责刷新与提示

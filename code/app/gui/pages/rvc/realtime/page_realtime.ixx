@@ -16,7 +16,7 @@ export extern "C++" {
 //   · 「性能设置」：采样长度（block_time）/ 淡入淡出（crossfade）/ 额外推理时长 /
 //     输入降噪 / 输出降噪（TorchGate）；
 //   · 「运行」：输出变声 / 输入监听、开始/停止、算法延迟与推理时间（右卡实时统计）。
-// 引擎是 backend/inference/models/rvc/common 的 RealtimeEngine（进程内 worker 线程），设备链路走 src/audio/wasapi_audio，
+// 引擎是 backend/models/torch/rvc/common 的 RealtimeEngine（进程内 worker 线程），设备链路走 src/audio/wasapi_audio，
 // 主机在 src/audio/realtime_host；本页只做参数编辑、设备选择与状态展示。
 
 namespace voc::ui {

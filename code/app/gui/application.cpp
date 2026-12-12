@@ -2,7 +2,7 @@ module;
 // 声匠 · 音色克隆工作台 —— mkui（ImGui + GLFW + OpenGL3）桌面应用。
 //
 // 结构：DesktopApp（状态/流程）→ Shell（顶栏/侧栏/内容/状态栏）→ Pages（六个页面）
-//       推理引擎（backend/inference/models/longcat/longcat_3.5b）编译进本进程，后台线程 + 事件队列回传进度与日志。
+//       推理引擎（backend/models/torch/longcat/longcat_3.5b）编译进本进程，后台线程 + 事件队列回传进度与日志。
 //
 // 本文件只做进程级装配：初始化 DesktopApp / 字形 / 主题 → 建窗 → 挂载 Shell → 跑引擎循环。
 // 窗口级注册（全局快捷键 / 文件对话框轮询 / 系统文件拖入 / 主题字号钩子）全部在
@@ -12,9 +12,6 @@ module;
 #include <commctrl.h>
 #include <GL/gl.h>
 
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
 
 module voc.gui.application;
 import std;
@@ -22,6 +19,7 @@ import mkui;
 import voc.gui.desktop_state;
 import voc.gui.platform;
 import voc.gui.shell;
+import voc.gui.annotation_window;
 import voc.gui.theme;
 import voc.workflows;
 
@@ -127,7 +125,8 @@ int voc::ui::run_application() {
 	voc::ui::apply_native_window_theme(app.cfg.light_theme);
 	voc::ui::apply_window_icon();
 	const std::string layout_path = voc::path_join(voc::path_parent(app.cfg.settings_path()), "layout.txt");
-	window.loadLayout(layout_path);   // 记住上次的窗口位置/尺寸（无存档/坏存档时 mkui 会居中到主显示器工作区）
+	voc::ensure_directory(voc::path_parent(layout_path));
+	window.loadLayout(voc::path_exists(layout_path) ? layout_path : voc::path_join(app.cfg.root, "out/gui/layout.txt"));   // 记住上次的窗口位置/尺寸（无存档/坏存档时 mkui 会居中到主显示器工作区）
 	const auto hwnd = reinterpret_cast<HWND>(window.nativeWindowHandle());
 	const bool completion_messages = hwnd && SetWindowSubclass(hwnd, on_rvc_training_completed,
 		kRvcTrainingSubclass, reinterpret_cast<DWORD_PTR>(&app));
@@ -178,7 +177,7 @@ int voc::ui::run_application() {
 	if (const char* selftest_dir = std::getenv("VOC_GUI_SELFTEST")) {
 		const std::string dir = selftest_dir;
 		bool frames_ok = !dir.empty() && voc::ensure_directory(dir);
-		if (!frames_ok) std::fprintf(stderr, "[voc] cannot create GUI screenshot directory\n");
+		if (!frames_ok) std::cerr << "[voc] cannot create GUI screenshot directory\n";
 		window.show();
 		auto shot = [&window, &dir, &frames_ok](const std::string& name) {
 			for (int i = 0; i < 6; ++i) {
@@ -187,7 +186,7 @@ int voc::ui::run_application() {
 				window.render();
 			}
 			if (dir.empty() || !capture_frame(window, voc::path_join(dir, name + ".bmp"))) {
-				std::fprintf(stderr, "[voc] GUI screenshot failed: %s\n", name.c_str());
+				std::cerr << "[voc] GUI screenshot failed: " << name << '\n';
 				frames_ok = false;
 			}
 		};
@@ -202,6 +201,20 @@ int voc::ui::run_application() {
             return finished();
         };
         bool passed = until([&] { return app.catalog_ready(); }, std::chrono::seconds(20));
+        if (const auto* manifest = std::getenv("VOC_GUI_ANNOTATION_LIST")) {
+            auto& editor = shell.pages.gsv.annotation_panel;
+            editor.open_review(manifest);
+            app.page = 8;
+            window.render();
+            app.page = 0;
+            window.render();
+            const bool opened = until([] { return exercise_annotation_window(); }, std::chrono::seconds(10));
+            const bool saved = opened && until([&] {
+                editor.poll({});
+                return voc::path_exists(editor.saved_manifest());
+            }, std::chrono::seconds(10));
+            passed = passed && opened && saved && IsWindowEnabled(hwnd);
+        }
         if (std::getenv("VOC_GSV_AUTORUN")) {
             until([&] { return app.gsv.done || app.gsv.failed; }, std::chrono::seconds(150));
             passed = passed && app.gsv.done;

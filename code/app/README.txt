@@ -1,14 +1,38 @@
 声匠工作台
 
-双击 voc.exe 启动图形界面。运行 voc.exe --help 查看命令行用法。
-在设置中选择模型目录和音色目录。可用 voc.exe gsv-models --group asr 安装或校验识别权重。
+双击 voc.exe 打开工作台。在程序目录打开 PowerShell 可运行以下命令。
 
-主程序提供 CPU 推理。Intel OpenMP 运行库 libiomp5md.dll 可放在 voc.exe 同目录，
-也可通过目标机的 Intel oneAPI 运行库提供。CPU 推理可在无 CUDA 环境下运行。
-支持 AVX2 和 AVX512 的机器会自动选择对应的 LongCat CPU 内核。
+  .\voc.exe --help     查看命令和参数
+  .\voc.exe models     检查模型路径
+  .\voc.exe selftest   检查音频和文本处理
 
-voc_*_gpu.dll 是按需加载的引擎。使用 CUDA 功能需要兼容的 NVIDIA 驱动和 CUDA 运行库。
-onnxruntime-cpu 和 onnxruntime-directml 目录分别存放 ONNX Runtime 的 CPU 和 DirectML 运行库。
-media 目录存放音频处理组件。voc_funasr_cpu.dll 在进程内运行 Nano 和 Paraformer，funasr/punc 目录提供中文标点。
-GSV 通过当前 LibTorch 在进程内运行 HuBERT、声学模型和自回归解码。CUDA 合成使用 voc_torch_gpu.dll。
-运行 voc.exe separate --help 查看 PyMSS 分离用法，命令行和图形界面共享进程内服务。
+模型与文件
+
+在设置页选择模型和音色目录。手动指定的有效路径优先。自动查找使用工作区中的 models、voices 和 input 等目录。
+models\asr 存放识别权重，models\gsv、models\rvc 和 models\longcat 分别存放合成、变声和克隆模型。
+运行 .\voc.exe gsv-models --group asr 可获取识别资源，可能需要联网并写入模型目录。
+处理结果默认写入 output，训练工程和权重写入 training，界面设置及布局写入 config。
+
+音色工坊
+
+在「切片编辑」选择素材根目录。每个角色建一个子目录，放入音频或视频和同名 TXT，台词用空行分段。
+右栏显示素材原文，修改 TXT 后点「重读原文」。左栏按时间显示识别结果。点击任一侧已关联的行可定位音频。
+「按原文对齐」保留原句顺序、标点与大小写。没有原稿时可直接识别音频。导出使用原文或手动修订后的台词。
+切割线可在播放栏切换显隐。拖动时间轴可平移。修改起止位置请选中切片，点击「调整边界」，预听后应用。
+保存工程时请保留源音频。识别缓存可以重建，工程和原始素材需要另行保管。
+
+设备选择
+
+主程序提供静态 CPU 入口。请保留程序旁的 libiomp5md.dll 和 media 目录。
+LongCat 使用 CPU 上的 AVX2 或 AVX512 内核。GGML 识别的自动模式优先使用 CUDA。
+静态 CPU 版 CTranslate2 的自动模式使用 CPU，需要 GPU 时显式选择 CUDA。
+中文标点自动模式优先使用 DirectML，无法使用时回到 CPU。
+
+程序按需加载下列服务。CUDA 需要匹配的 NVIDIA 驱动与运行库。
+
+  voc_ggml_gpu.dll          Whisper GGML、FunASR Nano、Paraformer、FSMN VAD
+  voc_ct2_gpu.dll           Whisper CTranslate2 与词元翻译
+  voc_torch_gpu.dll         LibTorch 推理、GSV 和 RVC 训练
+  voc_onnxruntime_gpu.dll   ONNX 推理，调用 Windows 自带的 DirectML
+
+使用 CPU 时无需这些 GPU 插件。若某个功能不可用，请先检查对应模型、设备选择和运行日志。

@@ -66,9 +66,6 @@ bool prepare_funasr_assets(const std::string& models, const std::string& variant
 }
 
 bool prepare_punctuation_assets(const std::filesystem::path& directory, std::stop_token stop) {
-    if (!inference::punctuation_available()) {
-        throw std::invalid_argument("程序目录缺少 funasr/punc 中的原生标点运行库");
-    }
     try {
         return ensure_asr_asset(directory, kPunctuation, stop, true);
     } catch (const std::runtime_error&) {

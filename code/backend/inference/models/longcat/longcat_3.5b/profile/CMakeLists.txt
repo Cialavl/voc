@@ -1,3 +1,0 @@
-add_library(voc_longcat_profile STATIC profile.cpp)
-target_sources(voc_longcat_profile PUBLIC FILE_SET CXX_MODULES FILES profile.ixx)
-target_link_libraries(voc_longcat_profile PRIVATE voc_foundation voc_torch)

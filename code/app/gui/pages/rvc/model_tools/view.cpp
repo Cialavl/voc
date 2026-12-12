@@ -1,10 +1,5 @@
-module;
-#include <cctype>
-#include <cstdio>
-#include <cstdlib>
-
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/inference/models/rvc/common（合并自 rvc_cpp），转换在 DesktopApp::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 DesktopApp::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
@@ -82,9 +77,8 @@ std::string default_tool_output(const std::string& output_dir, const std::string
 
 }
 
-void RvcPage::setup_model_tools(ToolCol& tools, float fs) {
+void RvcPage::setup_model_tools(ToolCol& tools) {
 	auto& a = *app;
-	tools.spacing = fs * 0.75f;
 	auto& merge_group = tools.at<Id("rvcMergeGroup")>();
 	auto& extract_group = tools.at<Id("rvcExtractGroup")>();
 	auto& info_group = tools.at<Id("rvcInfoGroup")>();
@@ -322,7 +316,6 @@ void RvcPage::setup_model_tools(ToolCol& tools, float fs) {
 	tool_hint.textColor = mk::ColorSlot::TextDisabled;
 
 	auto& tool_actions = tools.at<Id("rvcToolActions")>();
-	tool_actions.spacing = fs * 0.50f;
 	tool_actions.at<Id("rvcToolMergeRun")>().label = "执行融合（merge）";
 	tool_actions.at<Id("rvcToolMergeRun")>().onClick = [this, &a] {
 		RvcModelToolOptions options;
@@ -364,7 +357,6 @@ void RvcPage::setup_model_tools(ToolCol& tools, float fs) {
 	info_out.placeholder = "输出 .pth 路径";
 	info_out.onChange = [this](const std::string& text) { tool_info_out_ = text; };
 	auto& info_actions = info_group.child.at<Id("rvcToolInfoActions")>();
-	info_actions.spacing = fs * 0.50f;
 	info_actions.at<Id("rvcToolShowInfo")>().label = "查看模型信息";
 	info_actions.at<Id("rvcToolShowInfo")>().onClick = [this, &a] {
 		RvcModelToolOptions options;

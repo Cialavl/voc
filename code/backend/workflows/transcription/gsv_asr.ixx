@@ -1,5 +1,6 @@
 export module voc.workflows.transcription.gsv_asr;
 import std;
+import voc.inference.whisper;
 
 export extern "C++" {
 
@@ -35,6 +36,13 @@ struct GsvAsrResult {
     bool cancelled = false;
 };
 
+struct Transcription {
+    std::string backend;
+    AsrResult result;
+};
+
+Transcription transcribe_file(const std::string& path, const std::string& model,
+                              const std::string& language, bool force_cpu);
 GsvAsrOptions default_gsv_asr_options();
 std::span<const std::string_view> funasr_nano_languages();
 GsvAsrResult run_gsv_asr(const GsvAsrOptions& options, std::stop_token stop = {},

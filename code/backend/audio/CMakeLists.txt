@@ -11,6 +11,7 @@ add_library(voc_audio STATIC
     devices/wasapi_audio.cpp
     devices/portaudio_audio.cpp
     resample/soxr_resampler.cpp)
+voc_configure_msvc(voc_audio)
 target_link_libraries(voc_audio PUBLIC voc_foundation voc_wav mfplat mfreadwrite mfuuid ole32 propsys winmm uuid avrt)
 
 set(VOC_SOXR_ROOT "${CPP_LIBS_ROOT}/libsoxr" CACHE PATH "Static /MT libsoxr SDK")
@@ -34,5 +35,6 @@ target_sources(voc_audio PRIVATE analysis/peaks.cpp playback/playback.cpp)
 target_link_libraries(voc_audio PRIVATE voc_tasks)
 
 add_library(voc_audio_torch STATIC analysis/energy.cpp resample/tensor.cpp)
+voc_configure_msvc(voc_audio_torch)
 target_sources(voc_audio_torch PUBLIC FILE_SET CXX_MODULES BASE_DIRS . FILES analysis/energy.ixx resample/tensor.ixx)
 target_link_libraries(voc_audio_torch PUBLIC voc_torch)

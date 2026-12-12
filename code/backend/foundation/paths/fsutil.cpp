@@ -128,20 +128,32 @@ std::uint64_t file_size(const std::string& path) {
 }
 
 std::string find_workspace_root() {
-	auto looks_like_root = [](const std::string& dir) {
-		return is_directory(path_join(dir, "exported_models")) && is_directory(path_join(dir, "audio_text"));
+	const auto exe = exe_directory();
+	auto workspace = [](const std::string& dir) {
+		return is_directory(path_join(dir, "input")) || is_directory(path_join(dir, "voices")) ||
+			is_directory(path_join(dir, "models")) || path_exists(path_join(dir, "config/settings.ini"));
 	};
-	std::string probe = exe_directory();
-	for (int i = 0; i < 8 && !probe.empty(); ++i) {
-		if (looks_like_root(probe)) return probe;
-		probe = path_parent(probe);
+	// An out/bin build or dist/voc package can contain fallback resources of its own.
+	// Prefer its workspace, but do not escape a standalone portable installation.
+	auto parent = path_parent(exe);
+	if (path_filename(exe) == "bin" && path_filename(path_parent(parent)) == "out")
+		parent = path_parent(parent); // out/<config>/bin
+	if ((path_filename(exe) == "bin" && path_filename(parent) == "out") ||
+		(path_filename(exe) == "voc" && path_filename(parent) == "dist")) {
+		const auto root = path_parent(parent);
+		if (workspace(root) || is_directory(path_join(root, "code/backend"))) return root;
 	}
-	probe = exe_directory();
+	std::string legacy;
+	auto probe = exe;
 	for (int i = 0; i < 8 && !probe.empty(); ++i) {
-		if (path_exists(path_join(probe, "input"))) return probe;
-		probe = path_parent(probe);
+		if (workspace(probe)) return probe;
+		if (legacy.empty() && is_directory(path_join(probe, "exported_models")) &&
+			is_directory(path_join(probe, "audio_text"))) legacy = probe;
+		const auto next = path_parent(probe);
+		if (next == probe) break;
+		probe = next;
 	}
-	return exe_directory();
+	return legacy.empty() ? exe : legacy;
 }
 
 } // namespace voc

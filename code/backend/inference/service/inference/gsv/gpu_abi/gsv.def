@@ -1,0 +1,17 @@
+EXPORTS
+    gsv_gpu_api_version
+    gsv_gpu_available
+    gsv_gpu_create
+    gsv_gpu_destroy
+    gsv_gpu_set_frontend
+    gsv_gpu_load_weights
+    gsv_gpu_run
+    gsv_gpu_run_v2
+    gsv_gpu_run_v3
+    gsv_gpu_run_v4
+    gsv_gpu_run_v5
+    gsv_ctc_api_version
+    gsv_ctc_available
+    gsv_ctc_create
+    gsv_ctc_destroy
+    gsv_ctc_forward

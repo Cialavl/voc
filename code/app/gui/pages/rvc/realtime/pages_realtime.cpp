@@ -1,5 +1,3 @@
-#include <cstdio>
-
 // RVC 实时变声页：参数/设备编辑（左卡）+ 运行状态统计（右卡）。
 // 引擎与线程在 src/audio/realtime_host（DesktopApp::start_realtime / poll_realtime 驱动）。
 //
@@ -71,7 +69,6 @@ int RealtimePage::preferred_index(const std::vector<std::string>& items,
 }
 
 RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
-	const float fs = metrics::fontSize();
 
 	// 数值 shadow（cfg 里是 double，滑条绑定 float）
 	block_time_ = static_cast<float>(a.cfg.rt_block_time);
@@ -81,15 +78,12 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 
 	root.marginX = 0.0f;
 	root.marginY = 0.0f;
-	root.spacing = fs * 0.90f;
 	setStretch(root.at<Id("rtParamsCard")>(), 1.0f);
 
 	// ============================ 左卡：参数 ============================
 	{
 		auto& card = root.at<Id("rtParamsCard")>();
-		style_card(card, fs);
 		auto& col = card.child.at<Id("rtParamsRoot"), Id("rtParamsScroll"), Id("rtParamsCol")>();
-		col.spacing = fs * 0.42f;
 
 		auto& title = col.at<Id("rtTitle")>();
 		title.title = "实时变声";
@@ -167,7 +161,6 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 		output.current = &output_index_;
 
 		auto& device_actions = col.at<Id("rtDeviceActions")>();
-		device_actions.spacing = fs * 0.50f;
 		setStretch(device_actions.at<Id("rtDeviceActionsGrow")>(), 1.0f);
 		auto& reload = device_actions.at<Id("rtReloadDevices")>();
 		reload.label = "重载设备列表";
@@ -371,7 +364,6 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 
 		{
 			auto& denoise_row = col.at<Id("rtDenoiseRow")>();
-			denoise_row.spacing = fs * 0.80f;
 			setStretch(denoise_row.at<Id("rtDenoiseGrow")>(), 1.0f);
 			auto& i_denoise = denoise_row.at<Id("rtIDenoise")>();
 			i_denoise.name = "输入降噪（TorchGate）";
@@ -398,7 +390,6 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 		mode.count = 2;
 
 		auto& actions = card.child.at<Id("rtActions")>();
-		actions.spacing = fs * 0.60f;
 		actions.at<Id("rtStart")>().label = "开始实时变声";
 		actions.at<Id("rtStart")>().onClick = [&a] { a.start_realtime(); };
 		actions.at<Id("rtStop")>().label = "停止";
@@ -553,6 +544,7 @@ void RealtimePage::draw(const Rect& r) {
 	setEnabled(col.at<Id("rtRmsMix")>(), true);
 	{
 		auto& denoise_row = col.at<Id("rtDenoiseRow")>();
+		denoise_row.spacing = fs * 0.8f;
 		setEnabled(denoise_row.at<Id("rtIDenoise")>(), true);
 		setEnabled(denoise_row.at<Id("rtODenoise")>(), true);
 	}
@@ -560,6 +552,7 @@ void RealtimePage::draw(const Rect& r) {
 	// —— 操作按钮 ——
 	{
 		auto& actions = paramsCard.child.at<Id("rtActions")>();
+		style_action_row(actions, fs);
 		auto& start = actions.at<Id("rtStart")>();
 		start.label = a.realtime.loading ? "启动中…" : "开始实时变声";
 		setEnabled(start, !running && !device_scan_pending_ && a.realtime_can_run());

@@ -1,19 +1,4 @@
-#include <windows.h>
-#include <shellapi.h>
-
-
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-
-// 设置页：mkui(wg2) 控件树实现，按功能分成 6 个页签（新版静态 TabBar）：
-//   常规（路径 + 模型）/ 生成 / 声音切片 / 外观 / 关于。
-// 设计原则：
-//   - 每个可改项都有白话标签 + 一句说明（第二行灰色小字），专业参数收进「高级」折叠；
-//   - 同一配置只在本页可改：音色工厂页只留目录 + 预设 + 开始，工作台保留高频项；
-//   - 数值控件绑定 float/int 镜像（cfg 里是 double），onChange 回写 cfg 并标 dirty。
-// Card 没有 at()：先取 Card 再经 card.child 进入内部 VBox。
+// 模型路径、推理设备与资源检查按业务集中显示。生成参数在声音克隆工作区。
 import std;
 import mkui;
 import voc.gui.desktop_state;
@@ -40,8 +25,10 @@ void set_text_color(W& w, const Vec4& color) {
 	styleOf(w).text = color;
 }
 
-// Combo 需要稳定生命周期的字符串表（AppConfig::encoder_label 返回静态字面量）
-const char* const kEncoderItems[2] = {AppConfig::encoder_label(0), AppConfig::encoder_label(1)};
+constexpr const char* kBusinesses[] = {"声音克隆", "语音合成", "变声", "识别与切片", "音频增强"};
+constexpr const char* kDevice[] = {"CPU", "CUDA", "自动", "DirectML"};
+constexpr const char* kTrainDevice[] = {"CPU", "CUDA", "多卡 CUDA"};
+constexpr const char* kAsrDevice[] = {"CPU", "GPU 优先"};
 
 // —— 模型卡文案 ——
 
@@ -74,15 +61,6 @@ Vec4 file_status_color(const ModelFileInfo& info, const Palette& p) {
 	return info.required ? p.danger : p.text_dim;
 }
 
-std::string issues_text(const ModelStatus& st) {
-	std::string text;
-	for (const std::string& issue : st.issues) {
-		if (!text.empty()) text += "；";
-		text += issue;
-	}
-	return text;
-}
-
 // ============================ 模型加载卡：区块状态 ============================
 
 std::string model_path_text(const std::string& current, const std::string& auto_value) {
@@ -95,195 +73,28 @@ std::string model_path_text(const std::string& current, const std::string& auto_
 
 // ============================ 构造：静态绑定（文案 / 回调 / 指针） ============================
 
-void SettingsPage::draw_device_matrix(const Rect& area) {
-    const float fs = metrics::fontSize();
-    const Palette& p = pal();
-    Canvas dl = Canvas::window();
-    dl.rectFilled(area, rgba(p.card_alt, 0.25f), fs * 0.35f);
-
-    struct Row {
-        std::string name;
-        std::string detail;
-        std::vector<std::string> options;
-        int current = 0;
-        std::function<void(int)> on_pick;
-        bool fixed = false;
-        std::string fixed_text;
-        bool section = false;
-    };
-
-    const auto path_detail = [&](const std::string& name, const std::string& path) {
-        const auto it = app->models.path_state.find(path);
-        return name + "  " + path + (it == app->models.path_state.end() ? "" : "  [" + it->second + "]");
-    };
-    auto& cfg = app->cfg;
-    std::vector<Row> rows;
-    auto add_section = [&](std::string title) {
-        Row row;
-        row.section = true;
-        row.name = std::move(title);
-        rows.push_back(std::move(row));
-    };
-    auto add_fixed = [&](std::string name, std::string detail, std::string fixed_text = "CPU（固定）") {
-        Row row;
-        row.name = std::move(name);
-        row.detail = std::move(detail);
-        row.fixed = true;
-        row.fixed_text = std::move(fixed_text);
-        rows.push_back(std::move(row));
-    };
-    auto add_choice = [&](std::string name, std::string detail, std::vector<std::string> options,
-                          int current, std::function<void(int)> on_pick) {
-        Row row;
-        row.name = std::move(name);
-        row.detail = std::move(detail);
-        row.options = std::move(options);
-        row.current = current;
-        row.on_pick = std::move(on_pick);
-        rows.push_back(std::move(row));
-    };
-
-    add_section("龙猫（默认 CPU）");
-    add_fixed("文本编码器 UMT5", path_detail("text_encoder.pt", path_join(cfg.models_dir, "text_encoder.pt")));
-    add_fixed("VAE 编码/解码", path_detail("vae_decoder.pt", path_join(cfg.models_dir, "vae_decoder.pt")));
-    add_fixed("DiT 扩散", "3.5B AOT CPU（GPU 1B 实验模块已移除）", "CPU（固定）");
-
-    add_section("GSV / GPT-SoVITS");
-    add_choice("T2S + CFM + vocoder", path_detail("gsv_models", cfg.gsv_models), {"CPU", "CUDA"}, cfg.gsv_device,
-        [this](int choice) {
-            app->cfg.gsv_device = choice == 1 ? 1 : 0;
-            app->dirty_settings = true;
-            app->toast(app->cfg.gsv_device == 1 ? "GSV：CUDA（需 GPU 版 gsv_cpp）" : "GSV：CPU");
-        });
-    add_fixed("BERT / frontend", path_detail("gsv_frontend", cfg.gsv_frontend), "跟随 GSV");
-    add_choice("UVR5 人声分离", path_detail("uvr_models", cfg.gsv_uvr), {"CPU", "CUDA", "自动"},
-        std::clamp(app->cfg.uvr_device, 0, 2), [this](int choice) {
-            app->cfg.uvr_device = choice;
-            app->dirty_settings = true;
-            app->toast(choice == 2 ? "UVR5：自动（GPU 优先，失败回退 CPU）" : (choice == 1 ? "UVR5：CUDA" : "UVR5：CPU"));
-        });
-    const auto& denoise_weight = app->models.denoise;
-    add_choice("FRCRN 降噪", path_detail("weights", denoise_weight), {"CPU", "CUDA", "自动"},
-        std::clamp(app->cfg.denoise_device, 0, 2), [this](int choice) {
-            app->cfg.denoise_device = choice;
-            app->dirty_settings = true;
-            app->toast(choice == 2 ? "FRCRN：自动（GPU 优先，失败回退 CPU）" : (choice == 1 ? "FRCRN：CUDA" : "FRCRN：CPU"));
-        });
-
-    add_section("RVC");
-    add_choice("离线变声", "包 " + cfg.rvc_root + "  · 模型 " + cfg.rvc_model,
-        {"CPU", "CUDA", "自动"}, std::clamp(cfg.rvc_device, 0, 2), [this](int choice) {
-            app->cfg.rvc_device = choice;
-            app->dirty_settings = true;
-            app->toast(choice == 2 ? "RVC：自动（GPU 模块优先，失败回退 CPU）" : (choice == 1 ? "RVC：CUDA 模块" : "RVC：CPU"));
-        });
-    add_choice("实时变声", "WASAPI 双工 + 实时引擎", {"CPU", "CUDA", "自动"},
-        std::clamp(cfg.rvc_device, 0, 2), [this](int choice) {
-            app->cfg.rvc_device = choice;
-            app->dirty_settings = true;
-            app->toast(choice == 2 ? "实时变声：自动（GPU 模块优先，失败回退 CPU）" : (choice == 1 ? "实时变声：CUDA 模块" : "实时变声：CPU"));
-        });
-    add_choice("RVC 训练", "数据/特征/训练/索引完整链路", {"CPU", "CUDA"},
-        cfg.rvc_train_device == 0 ? 0 : 1, [this](int choice) {
-            app->cfg.rvc_train_device = choice;
-            app->dirty_settings = true;
-            app->toast(choice == 1 ? "RVC 训练：CUDA 模块优先，失败回退 CPU" : "RVC 训练：CPU");
-        });
-
-    add_section("ASR");
-    add_choice("Whisper 语音识别", path_detail("whisper", cfg.whisper_model), {"CPU", "GPU"},
-        cfg.asr_gpu ? 1 : 0, [this](int choice) {
-            app->cfg.asr_gpu = choice == 1;
-            app->dirty_settings = true;
-            app->toast(app->cfg.asr_gpu ? "Whisper：GPU（失败自动回退 CPU）" : "Whisper：CPU");
-        });
-    add_fixed("Silero VAD", path_detail("vad", cfg.vad_model));
-    add_fixed("CTC 边界精修", path_detail("ctc", cfg.ctc_model));
-
-    // 布局与滚动
-    const float row_h = fs * 2.75f;
-    const float section_h = fs * 1.9f;
-    float content_h = fs * 0.4f;
-    for (const Row& row : rows) content_h += row.section ? section_h : row_h;
-    const float max_scroll = std::max(0.0f, content_h - area.h);
-    const Vec2 mouse = metrics::mousePos();
-    if (mouse.x >= area.x && mouse.x <= area.x + area.w && mouse.y >= area.y && mouse.y <= area.y + area.h) {
-        device_scroll = std::clamp(device_scroll - metrics::mouseWheel() * row_h * 2.0f, 0.0f, max_scroll);
-    }
-    dl.pushClip(area);
-    float y = area.y + fs * 0.2f - device_scroll;
-    int row_index = 0;
-    for (Row& row : rows) {
-        if (row.section) {
-            if (y + section_h > area.y && y < area.y + area.h) {
-                dl.text(Vec2{area.x + fs * 0.35f, y + fs * 0.35f}, row.name, rgba(p.accent), fs * 0.78f);
-                dl.line(Vec2{area.x + fs * 0.35f, y + section_h - fs * 0.18f},
-                    Vec2{area.x + area.w - fs * 0.35f, y + section_h - fs * 0.18f}, rgba(p.border, 0.55f), 1.0f);
-            }
-            y += section_h;
-            continue;
-        }
-        if (y + row_h > area.y && y < area.y + area.h) {
-            const Rect row_rect{area.x, y, area.w, row_h};
-            if (row_index % 2 == 0) dl.rectFilled(row_rect, rgba(p.hover, 0.18f), fs * 0.2f);
-            dl.text(Vec2{area.x + fs * 0.55f, y + fs * 0.22f}, row.name, rgba(p.text), fs * 0.82f);
-            dl.text(Vec2{area.x + fs * 0.55f, y + fs * 1.22f}, detail::ellipsize(row.detail, area.w * 0.58f), rgba(p.text_dim), fs * 0.62f);
-
-            const float pill_h = fs * 1.55f;
-            const float pill_y = y + (row_h - pill_h) * 0.5f;
-            if (row.fixed) {
-                dl.text(Vec2{area.x + area.w - fs * 6.0f, pill_y + fs * 0.18f}, row.fixed_text, rgba(p.text_muted), fs * 0.7f);
-            } else {
-                float total_w = 0.0f;
-                std::vector<float> widths;
-                for (const std::string& option : row.options) {
-                    const float w = std::max(fs * 2.6f, metrics::textSizeAt(fs * 0.7f, option).x + fs * 1.1f);
-                    widths.push_back(w);
-                    total_w += w + fs * 0.25f;
-                }
-                float x = area.x + area.w - total_w - fs * 0.35f;
-                for (std::size_t i = 0; i < row.options.size(); ++i) {
-                    const Rect pill{x, pill_y, widths[i], pill_h};
-                    const bool active = static_cast<int>(i) == row.current;
-                    dl.rectFilled(pill, active ? rgba(p.accent_soft) : rgba(p.hover, 0.75f), pill_h * 0.45f);
-                    if (active) dl.rect(pill, rgba(p.accent, 0.55f), pill_h * 0.45f, 1.0f);
-                    dl.text(Vec2{x + (widths[i] - metrics::textSizeAt(fs * 0.7f, row.options[i]).x) * 0.5f,
-                        pill_y + (pill_h - fs * 0.7f) * 0.5f}, row.options[i],
-                        rgba(active ? p.accent : p.text_muted), fs * 0.7f);
-                    if (const auto hit = hitTest(50000 + row_index * 10 + static_cast<int>(i), "##devChoice", pill);
-                        hit.pressed && row.on_pick) {
-                        row.on_pick(static_cast<int>(i));
-                    }
-                    x += widths[i] + fs * 0.25f;
-                }
-            }
-        }
-        y += row_h;
-        ++row_index;
-    }
-    dl.popClip();
-}
-
 SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
-	const float fs = metrics::fontSize();
-
 	// 数值镜像初始化（cfg 是 double，控件要 float/int）
 	scale_percent = a.cfg.font_scale * 100.0f;
 	min_conf = static_cast<float>(a.cfg.min_confidence * 100.0);
 	vad_pad = static_cast<float>(a.cfg.vad_padding);
 	vad_gap = static_cast<float>(a.cfg.vad_min_gap);
 	vad_min = static_cast<float>(a.cfg.vad_min_speech);
-	encoder_index = a.cfg.encoder;
 
 	root.marginX = 0.0f;
 	root.marginY = 0.0f;
-	root.spacing = fs * 0.55f;
 
 	auto& tabs = root.at<Id("setTabs")>();
 	tabs.idname = "vocSettingsTabs";
-	tabs.at<Id("tabGenerate")>().open = &show_generate_tab;   // 隐藏重复的「生成」页，参数在声音克隆页
 	tabs.at<Id("tabGeneral")>().title = "常规";
-	tabs.at<Id("tabGenerate")>().title = "生成";
+	tabs.at<Id("tabModel")>().title = "模型与设备";
+	auto& save = tabs.at<Id("save")>();
+	save.title = "保存设置";
+	save.flags = tabitemflags::Trailing;
+	save.onClick = [&a] {
+		const bool ok = a.save_settings();
+		a.toast((ok ? "设置已保存到 " : "写入设置失败，请检查路径与权限 ") + a.cfg.settings_path());
+	};
 	tabs.at<Id("tabSlice")>().title = "声音切片";
 	tabs.at<Id("tabLook")>().title = "外观";
 	tabs.at<Id("tabAbout")>().title = "关于";
@@ -292,7 +103,6 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 	{
 		auto& card = tabs.at<Id("tabGeneral"), Id("tabGeneralWrap"), Id("generalScroll"), Id("tabGeneralCol"), Id("pathsCard")>();
 		auto& col = card.child;
-		col.spacing = fs * 0.5f;
 
 		auto& head = col.at<Id("pathsHead")>();
 		head.title = "路径";
@@ -307,6 +117,7 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 			dialogs().pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.root = path;
+				a.dirty_settings = true;
 				a.toast("工作区已更新");
 			}, "选择工作区根目录");
 		};
@@ -322,6 +133,7 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 			dialogs().pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.voices_dir = path;
+				a.dirty_settings = true;
 				a.toast("音色库已更新");
 				a.rescan_library();
 			}, "选择音色库目录");
@@ -338,6 +150,7 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 			dialogs().pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.output_dir = path;
+				a.dirty_settings = true;
 				a.toast("生成结果目录已更新");
 				a.rescan_results();
 			}, "选择生成结果目录");
@@ -353,14 +166,8 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 		setStretch(col.at<Id("pathsFill")>(), 1.0f);
 		setStretch(col.at<Id("pathsActions"), Id("actionsGrow")>(), 1.0f);
 
-		auto& save = col.at<Id("pathsActions"), Id("save")>();
-		save.label = "保存设置";
-		save.onClick = [&a] {
-			a.save_settings();
-			a.toast("设置已保存到 " + a.cfg.settings_path());
-		};
 		auto& rescan = col.at<Id("pathsActions"), Id("rescan")>();
-		rescan.label = "重新扫描";
+		rescan.label = "刷新音色库与生成记录";
 		rescan.onClick = [&a] {
 			a.rescan_library();
 			a.rescan_results();
@@ -368,115 +175,86 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 		};
 
 		auto& tip = col.at<Id("pathsTip")>();
-		tip.text = "改完路径后点「保存设置」，下次启动自动生效。";
+		tip.text = "模型路径和运行设备可在「模型与设备」中按业务设置。";
 		tip.textColor = mk::ColorSlot::TextDisabled;
 	}
 
-	// ---------------------------- 常规：模型 ----------------------------
+	// 模型与设备：大窗口显示左侧业务列表，窄窗口改用下拉框。
 	{
-		auto& card = tabs.at<Id("tabGeneral"), Id("tabGeneralWrap"), Id("generalScroll"), Id("tabGeneralCol"), Id("modelsCard")>();
-		auto& col = card.child;
-		col.spacing = fs * 0.3f;
-
-		auto& head = col.at<Id("modelsHead")>();
-		head.title = "生成模型";
-		head.subtitle = "本地模型文件与加载状态";
-
-		auto& dir = col.at<Id("rowModelDir")>();
-		dir.label = "模型目录";
-		dir.compact = true;
-		dir.valueFn = [&a] {
-			return a.cfg.models_dir.empty() ? std::string("（未设置）") : a.cfg.models_dir;
+		auto& tab = tabs.at<Id("tabModel"), Id("tabModelWrap")>();
+		auto& picker = tab.at<Id("businessPicker")>();
+		picker.current = &business;
+		picker.items = kBusinesses;
+		picker.count = BusinessCount;
+		auto& body = tab.at<Id("modelBody")>();
+		auto& nav = body.at<Id("businessNav")>();
+		auto& scroll = body.at<Id("modelScroll")>();
+		setStretch(scroll, 1.0f);
+		setStretch(nav.at<Id("navFill")>(), 1.0f);
+		const auto bind_business = [this](auto& btn, Business group) {
+			btn.label = kBusinesses[group];
+			btn.onClick = [this, group] { business = group; };
 		};
-		dir.onOpen = [&a] { open_path(a, a.cfg.models_dir); };
-		dir.onBrowse = [&a] {
-			dialogs().pick_folder([&a](const std::string& path) {
-				if (path.empty()) return;
-				a.cfg.models_dir = path;
-				a.invalidate_engine("模型目录已修改");
-				a.toast("模型目录已更新");
-			}, "选择模型目录");
+		bind_business(nav.at<Id("clone")>(), Clone);
+		bind_business(nav.at<Id("synthesis")>(), Synthesis);
+		bind_business(nav.at<Id("conversion")>(), Conversion);
+		bind_business(nav.at<Id("recognition")>(), Recognition);
+		bind_business(nav.at<Id("enhancement")>(), Enhancement);
+		auto& col = scroll.at<Id("tabModelCol"), Id("modelLoadCard")>().child;
+		auto& title = col.at<Id("modelTitle")>();
+		setStretch(title.at<Id("heading")>(), 1.f);
+		setVisible(title.at<Id("titleGrow")>(), false);
+		auto& restore = title.at<Id("restore")>();
+		restore.label = "恢复自动";
+		restore.onClick = [this, &a] {
+			auto& c = a.cfg;
+			switch (business) {
+			case Clone:
+				if (a.runner.busy() || a.run.active() || a.factory.active()) return;
+				if (const auto dir = AppConfig::auto_models_dir(); dir != c.models_dir) {
+					c.models_dir = dir;
+					a.invalidate_engine("模型目录已恢复自动");
+				}
+				break;
+			case Synthesis:
+				c.gsv_models = AppConfig::auto_gsv_models(c.gsv_version);
+				c.gsv_frontend = AppConfig::auto_gsv_frontend();
+				c.gsv_training_base = AppConfig::auto_gsv_training_base();
+				break;
+			case Conversion:
+				c.rvc_root = AppConfig::auto_rvc_root();
+				c.rvc_model = AppConfig::auto_rvc_model();
+				c.rvc_index = AppConfig::auto_rvc_index();
+				break;
+			case Recognition:
+				c.whisper_model = AppConfig::auto_whisper_model();
+				c.vad_model = AppConfig::auto_vad_model();
+				c.ctc_model = AppConfig::auto_ctc_model();
+				c.ctc_vocab = AppConfig::auto_ctc_vocab();
+				break;
+			case Enhancement: c.gsv_uvr = AppConfig::auto_gsv_uvr(); break;
+			default: return;
+			}
+			a.dirty_settings = true;
+			a.toast(std::string(kBusinesses[business]) + "的模型路径已恢复自动查找");
 		};
-
-		col.at<Id("modelsFiles")>().spacing = fs * 0.16f;
-		col.at<Id("modelsActions"), Id("modelsIssues")>().text = "模型文件齐全";
-
-		setStretch(col.at<Id("modelsFill")>(), 1.0f);
-
-		auto& bar = col.at<Id("modelsBar")>();
-		bar.fractionFn = [this] { return app ? app->engine.progress : 0.0f; };
-		// 高度不压：走默认 frame height（≈1.3em）。ImGui 的 ProgressBar 会自动画「0%」百分比文字，
-		// 条高 < 1em 时文字上下都会被矩形裁掉（0.7em 时上下各裁约 4px，数字只剩半截）。
-
+		auto& summary = col.at<Id("summary")>();
+		setStretch(summary.at<Id("statusGrow")>(), 1.f);
+		summary.at<Id("details")>().onClick = [this] { expanded[business] = !expanded[business]; };
+		col.at<Id("modelsBar")>().fractionFn = [&a] { return a.engine.progress; };
 		auto& actions = col.at<Id("modelsActions")>();
-		actions.spacing = fs * 0.4f;
-		setStretch(actions.at<Id("modelActionsGrow")>(), 1.0f);
-
-		auto& rescanBtn = actions.at<Id("modelRescan")>();
-		rescanBtn.label = "重新扫描";
-		rescanBtn.onClick = [this] {
-			if (!app) return;
-			app->refresh_models();
-			app->toast("正在扫描模型目录");
-		};
-
-		auto& loadBtn = actions.at<Id("modelLoad")>();
-		loadBtn.label = "加载模型";
-		loadBtn.onClick = [&a] {
-			if (a.engine.loading()) return;
+		setStretch(actions.at<Id("actionGrow")>(), 1.f);
+		auto& rescan = actions.at<Id("modelRescan")>();
+		rescan.label = "重新扫描模型";
+		rescan.onClick = [&a] { a.refresh_models(); a.toast("正在扫描模型目录"); };
+		actions.at<Id("modelLoad")>().onClick = [&a] {
+			if (!a.can_load()) return;
 			if (a.engine.ready()) a.reload_engine();
 			else a.load_engine();
 		};
-
-		auto& unloadBtn = actions.at<Id("modelUnload")>();
-		unloadBtn.label = "卸载模型";
-		unloadBtn.onClick = [&a] { a.unload_engine(); };
-	}
-
-	// ---------------------------- 模型加载（龙猫 / GSV / RVC） ----------------------------
-	{
-		tabs.at<Id("tabModel")>().title = "模型";
-
-		auto& card = tabs.at<Id("tabModel"), Id("tabModelWrap"), Id("modelScroll"), Id("tabModelCol"),
-			Id("modelLoadCard")>();
-		auto& col = card.child;
-
-		auto& head = col.at<Id("modelLoadHead")>();
-		head.title = "模型加载";
-		head.subtitle = "默认在程序目录的 models 文件夹自动搜索；也可手动指定";
-
-		auto& intro = col.at<Id("modelLoadIntro")>();
-		intro.text = "自动：先找 voc.exe 同目录的 models\\<模块>\\...（龙猫 / GSV / RVC / ASR），"
-			"找不到时回退旧工作区路径；手动指定后若路径失效，启动时会自动回退。改完点「保存设置」。";
-		intro.textColor = mk::ColorSlot::TextDisabled;
-
-		col.at<Id("mlLongcatHead"), Id("mlLongcatTitle")>().text = "龙猫（LongCat）";
-		col.at<Id("mlLongcatHead"), Id("mlLongcatTitle")>().textColor = mk::ColorSlot::TextDisabled;
-		col.at<Id("mlGsvHead"), Id("mlGsvTitle")>().text = "GSV（GPT-SoVITS）";
-		col.at<Id("mlGsvHead"), Id("mlGsvTitle")>().textColor = mk::ColorSlot::TextDisabled;
-		col.at<Id("mlRvcHead"), Id("mlRvcTitle")>().text = "RVC";
-		col.at<Id("mlRvcHead"), Id("mlRvcTitle")>().textColor = mk::ColorSlot::TextDisabled;
-		col.at<Id("modelLoadNote")>().text = "区块状态按当前路径即时检查：缺失项在运行时会自动回退，不会导致启动失败。";
-		col.at<Id("modelLoadNote")>().textColor = mk::ColorSlot::TextDisabled;
-
-		auto& deviceCard = tabs.at<Id("tabModel"), Id("tabModelWrap"), Id("modelScroll"),
-			Id("tabModelCol"), Id("deviceCard")>();
-		style_card(deviceCard, fs);
-		auto& deviceCol = deviceCard.child;
-		deviceCol.spacing = fs * 0.4f;
-		auto& deviceHead = deviceCol.at<Id("deviceHead")>();
-		deviceHead.title = "推理设备";
-		deviceHead.subtitle = "每个模型/模型组单独选择 CPU 或 GPU；默认 GPU，龙猫默认 CPU";
-		auto& deviceIntro = deviceCol.at<Id("deviceIntro")>();
-		deviceIntro.text = "模型按选用的推理引擎加载对应 GPU 模块。自动设备模式可回退 CPU，龙猫使用 CPU。"
-			"修改后点下方「保存设置」。";
-		deviceIntro.textColor = mk::ColorSlot::TextDisabled;
-		auto& deviceMatrix = deviceCol.at<Id("deviceMatrix")>();
-		deviceMatrix.idname = "##settingsDeviceMatrix";
-		deviceMatrix.border = false;
-		deviceMatrix.padding = Vec2{fs * 0.4f, fs * 0.25f};
-		deviceMatrix.flags = mk::WinNoScrollbar | mk::WinNoScrollWithMouse;
-		deviceMatrix.body = [this](const Vec2&) { draw_device_matrix(metrics::screenContentRect()); };
+		auto& unload = actions.at<Id("modelUnload")>();
+		unload.label = "卸载模型";
+		unload.onClick = [&a] { a.unload_engine(); };
 
 		const auto bind_folder = [&a](auto& row, const char* label, std::string AppConfig::*field,
 			const char* toast_text, bool reload_engine) {
@@ -487,6 +265,11 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 			row.onBrowse = [&a, field, toast_text, reload_engine, label] {
 				dialogs().pick_folder([&a, field, toast_text, reload_engine](const std::string& path) {
 					if (path.empty()) return;
+					if (reload_engine && (a.runner.busy() || a.run.active() || a.factory.active())) {
+						a.toast("请等当前任务结束后再修改模型目录");
+						return;
+					}
+					if (a.cfg.*field == path) return;
 					a.cfg.*field = path;
 					a.dirty_settings = true;
 					if (reload_engine) a.invalidate_engine("模型路径已修改");
@@ -527,140 +310,66 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 		bind_file(col.at<Id("mlRowRvcIndex")>(), "检索索引（.index，可选）", &AppConfig::rvc_index,
 			"*.index", "RVC 索引已更新");
 
-		col.at<Id("mlLongcatHead"), Id("mlLongcatDefault")>().label = "恢复自动";
-		col.at<Id("mlLongcatHead"), Id("mlLongcatDefault")>().onClick = [&a] {
-			a.cfg.models_dir = AppConfig::auto_models_dir();
-			a.dirty_settings = true;
-			a.invalidate_engine("模型目录已恢复自动");
-			a.toast("龙猫模型目录已恢复为自动探测");
+		auto& denoise = col.at<Id("denoise")>();
+		denoise.label = "FRCRN 降噪权重（自动）";
+		denoise.valueFn = [&a] { return a.models.denoise.empty() ? std::string("未找到") : a.models.denoise; };
+		denoise.showBrowse = false;
+		denoise.onOpen = [&a] { open_path(a, a.models.denoise); };
+		auto& whisper = col.at<Id("sliceWhisper")>();
+		whisper.label = "语音识别模型（ggml-*.bin）";
+		whisper.compact = true;
+		whisper.valueFn = [&a] {
+			return a.cfg.whisper_model.empty() ? std::string("（未设置：用启发式切分）") : a.cfg.whisper_model;
 		};
-		col.at<Id("mlGsvHead"), Id("mlGsvDefault")>().label = "恢复自动";
-		col.at<Id("mlGsvHead"), Id("mlGsvDefault")>().onClick = [&a] {
-			a.cfg.gsv_models = AppConfig::auto_gsv_models(a.cfg.gsv_version);
-			a.cfg.gsv_frontend = AppConfig::auto_gsv_frontend();
-			a.cfg.gsv_uvr = AppConfig::auto_gsv_uvr();
-			a.cfg.gsv_training_base = AppConfig::auto_gsv_training_base();
-			a.dirty_settings = true;
-			a.toast("GSV 模型路径已恢复为自动探测");
+		whisper.onOpen = [&a] { open_path(a, a.cfg.whisper_model); };
+		whisper.onBrowse = [&a] {
+			dialogs().pick_file([&a](const std::string& path) {
+				if (path.empty()) return;
+				a.cfg.whisper_model = path;
+				a.dirty_settings = true;
+				a.toast("语音识别模型已更新");
+			}, "选择 whisper 模型", {{"whisper 模型", "*.bin"}, {"所有文件", "*.*"}});
 		};
-		col.at<Id("mlRvcHead"), Id("mlRvcDefault")>().label = "恢复自动";
-		col.at<Id("mlRvcHead"), Id("mlRvcDefault")>().onClick = [&a] {
-			a.cfg.rvc_root = AppConfig::auto_rvc_root();
-			a.cfg.rvc_model = AppConfig::auto_rvc_model();
-			a.cfg.rvc_index = AppConfig::auto_rvc_index();
-			a.dirty_settings = true;
-			a.toast("RVC 模型路径已恢复为自动探测");
+
+		auto& vad = col.at<Id("sliceVad")>();
+		vad.label = "人声检测模型（silero_vad.jit）";
+		vad.compact = true;
+		vad.valueFn = [&a] {
+			return a.cfg.vad_model.empty() ? std::string("（未设置：用能量法）") : a.cfg.vad_model;
 		};
-	}
-
-	// ---------------------------- 生成 ----------------------------
-	{
-		auto& card = tabs.at<Id("tabGenerate"), Id("tabGenerateWrap"), Id("genScroll"), Id("tabGenerateCol"), Id("genCard")>();
-		auto& col = card.child;
-		col.spacing = fs * 0.4f;
-
-		auto& head = col.at<Id("genHead")>();
-		head.title = "生成";
-		head.subtitle = "影响所有生成的默认参数";
-
-		auto& intro = col.at<Id("genIntro")>();
-		intro.text = "不认识这些参数没关系：选一个预设即可；想微调再动下面的项。";
-		intro.textColor = mk::ColorSlot::TextDisabled;
-
-		auto& presetRow = col.at<Id("genPresetRow")>();
-		presetRow.at<Id("genPresetLabel")>().text = "质量预设";
-		presetRow.at<Id("genPresetLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		setStretch(presetRow.at<Id("genPresetGrow")>(), 1.0f);
-		auto apply = [&a](const char* preset) {
-			AppConfig::apply_gen_preset(a.cfg, preset);
-			a.dirty_settings = true;
-			a.toast(std::string("生成预设：") + AppConfig::gen_preset_label(a.cfg.gen_preset));
+		vad.onOpen = [&a] { open_path(a, a.cfg.vad_model); };
+		vad.onBrowse = [&a] {
+			dialogs().pick_file([&a](const std::string& path) {
+				if (path.empty()) return;
+				a.cfg.vad_model = path;
+				a.dirty_settings = true;
+				a.toast("人声检测模型已更新");
+			}, "选择 Silero VAD 模型", {{"Silero VAD 模型", "*.jit"}, {"所有文件", "*.*"}});
 		};
-		presetRow.at<Id("genQuick")>().label = "快速";
-		presetRow.at<Id("genQuick")>().onClick = [apply] { apply("quick"); };
-		presetRow.at<Id("genStd")>().label = "标准";
-		presetRow.at<Id("genStd")>().onClick = [apply] { apply("standard"); };
-		presetRow.at<Id("genHigh")>().label = "高质量";
-		presetRow.at<Id("genHigh")>().onClick = [apply] { apply("high"); };
 
-		col.at<Id("genPresetHint")>().textColor = mk::ColorSlot::TextDisabled;
-		col.at<Id("genPresetHint")>().text = "快速 = 24 步更省时间；标准 = 32 步（推荐）；高质量 = 40 步更细腻。";
-
-		auto& stepsHead = col.at<Id("stepsHead")>();
-		stepsHead.at<Id("stepsLabel")>().text = "采样步数";
-		stepsHead.at<Id("stepsLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		setStretch(stepsHead.at<Id("stepsGrow")>(), 1.0f);
-		auto& steps = col.at<Id("steps")>();
-		steps.name = "";
-		steps.hideValue = true;
-		steps.value = &a.cfg.steps;
-		steps.mn = 16;
-		steps.mx = 48;
-		steps.format = "%d";
-		steps.onChange = [&a](const std::int32_t&) {
-			a.cfg.gen_preset = "custom";
-			a.dirty_settings = true;
+		auto& ctc = col.at<Id("sliceCtc")>();
+		ctc.label = "边界精修模型（wav2vec2 *.pt）";
+		ctc.compact = true;
+		ctc.valueFn = [&a] {
+			return a.cfg.ctc_model.empty() ? std::string("（未设置：不精修切点）") : a.cfg.ctc_model;
 		};
-		col.at<Id("stepsHint")>().text = "步数越多越细腻，但更慢（推荐 32）。";
-		col.at<Id("stepsHint")>().textColor = mk::ColorSlot::TextDisabled;
-
-		auto& guideHead = col.at<Id("guideHead")>();
-		guideHead.at<Id("guideLabel")>().text = "引导强度";
-		guideHead.at<Id("guideLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		setStretch(guideHead.at<Id("guideGrow")>(), 1.0f);
-		auto& guidance = col.at<Id("guidance")>();
-		guidance.name = "";
-		guidance.hideValue = true;
-		guidance.value = &a.cfg.guidance;
-		guidance.mn = 3.0f;
-		guidance.mx = 6.0f;
-		guidance.format = "%.1f";
-		guidance.onChange = [&a](float) {
-			a.cfg.gen_preset = "custom";
-			a.dirty_settings = true;
+		ctc.onOpen = [&a] { open_path(a, a.cfg.ctc_model); };
+		ctc.onBrowse = [&a] {
+			dialogs().pick_file([&a](const std::string& path) {
+				if (path.empty()) return;
+				a.cfg.ctc_model = path;
+				a.dirty_settings = true;
+				a.cfg.ctc_vocab = path_join(path_parent(path), "vocab.json");
+				a.toast(path_exists(a.cfg.ctc_vocab) ? "边界精修模型已更新" : "已选模型，但同目录没有 vocab.json");
+			}, "选择 CTC 对齐模型", {{"TorchScript 模型", "*.pt"}, {"所有文件", "*.*"}});
 		};
-		col.at<Id("guidanceHint")>().text = "越大越贴近参考音色，过大可能出现杂音（推荐 4.0）。";
-		col.at<Id("guidanceHint")>().textColor = mk::ColorSlot::TextDisabled;
 
-		col.at<Id("methodLabel")>().text = "引导方式";
-		col.at<Id("methodLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		auto& methodRow = col.at<Id("methodRow")>();
-		setStretch(methodRow.at<Id("methodGrow")>(), 1.0f);
-		auto& apg = methodRow.at<Id("methodApg")>();
-		apg.label = "APG 推荐";
-		apg.onClick = [&a] {
-			a.cfg.method = 0;
-			a.invalidate_engine("引导方式已切换");
-			a.toast("引导方式：APG（推荐）");
-		};
-		auto& cfgBtn = methodRow.at<Id("methodCfg")>();
-		cfgBtn.label = "CFG 经典";
-		cfgBtn.onClick = [&a] {
-			a.cfg.method = 1;
-			a.invalidate_engine("引导方式已切换");
-			a.toast("引导方式：CFG（经典）");
-		};
-		col.at<Id("methodHint")>().text = "APG 更稳定，CFG 是传统做法（一般不需要改）。";
-		col.at<Id("methodHint")>().textColor = mk::ColorSlot::TextDisabled;
-
-		col.at<Id("encoderLabel")>().text = "参考音编码器";
-		col.at<Id("encoderLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		auto& encoder = col.at<Id("encoder")>();
-		encoder.name = "";
-		encoder.current = &encoder_index;
-		encoder.items = kEncoderItems;
-		encoder.count = 2;
-		col.at<Id("encoderHint")>().text = "vae_encoder.pt 更明亮，vae_encoder_mean.pt 更闷（默认前者）。";
-		col.at<Id("encoderHint")>().textColor = mk::ColorSlot::TextDisabled;
-
-		setStretch(col.at<Id("genFill")>(), 1.0f);
 	}
 
 	// ---------------------------- 声音切片 ----------------------------
 	{
 		auto& card = tabs.at<Id("tabSlice"), Id("tabSliceWrap"), Id("sliceScroll"), Id("tabSliceCol"), Id("sliceCard")>();
 		auto& col = card.child;
-		col.spacing = fs * 0.4f;
 
 		auto& head = col.at<Id("sliceHead")>();
 		head.title = "声音切片";
@@ -689,58 +398,12 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 			"快速 = 不找回漏句；标准 = 推荐；高质量 = 门槛更严、只保留高置信片段。";
 		col.at<Id("slicePresetHint")>().textColor = mk::ColorSlot::TextDisabled;
 
-		col.at<Id("sliceModelLabel")>().text = "识别与对齐模型";
-		col.at<Id("sliceModelLabel")>().textColor = mk::ColorSlot::TextDisabled;
-
-		auto& whisper = col.at<Id("sliceWhisper")>();
-		whisper.label = "语音识别模型（ggml-*.bin）";
-		whisper.compact = true;
-		whisper.valueFn = [&a] {
-			return a.cfg.whisper_model.empty() ? std::string("（未设置：用启发式切分）") : a.cfg.whisper_model;
+		auto& manage = col.at<Id("sliceModels")>();
+		manage.label = "管理识别与切片模型";
+		manage.onClick = [this] {
+			business = Recognition;
+			root.at<Id("setTabs")>().select(1);
 		};
-		whisper.onOpen = [&a] { open_path(a, a.cfg.whisper_model); };
-		whisper.onBrowse = [&a] {
-			dialogs().pick_file([&a](const std::string& path) {
-				if (path.empty()) return;
-				a.cfg.whisper_model = path;
-				a.toast("语音识别模型已更新");
-			}, "选择 whisper 模型", {{"whisper 模型", "*.bin"}, {"所有文件", "*.*"}});
-		};
-
-		auto& vad = col.at<Id("sliceVad")>();
-		vad.label = "人声检测模型（silero_vad.jit）";
-		vad.compact = true;
-		vad.valueFn = [&a] {
-			return a.cfg.vad_model.empty() ? std::string("（未设置：用能量法）") : a.cfg.vad_model;
-		};
-		vad.onOpen = [&a] { open_path(a, a.cfg.vad_model); };
-		vad.onBrowse = [&a] {
-			dialogs().pick_file([&a](const std::string& path) {
-				if (path.empty()) return;
-				a.cfg.vad_model = path;
-				a.toast("人声检测模型已更新");
-			}, "选择 Silero VAD 模型", {{"Silero VAD 模型", "*.jit"}, {"所有文件", "*.*"}});
-		};
-
-		auto& ctc = col.at<Id("sliceCtc")>();
-		ctc.label = "边界精修模型（wav2vec2 *.pt）";
-		ctc.compact = true;
-		ctc.valueFn = [&a] {
-			return a.cfg.ctc_model.empty() ? std::string("（未设置：不精修切点）") : a.cfg.ctc_model;
-		};
-		ctc.onOpen = [&a] { open_path(a, a.cfg.ctc_model); };
-		ctc.onBrowse = [&a] {
-			dialogs().pick_file([&a](const std::string& path) {
-				if (path.empty()) return;
-				a.cfg.ctc_model = path;
-				a.cfg.ctc_vocab = path_join(path_parent(path), "vocab.json");
-				a.toast(path_exists(a.cfg.ctc_vocab) ? "边界精修模型已更新" : "已选模型，但同目录没有 vocab.json");
-			}, "选择 CTC 对齐模型", {{"TorchScript 模型", "*.pt"}, {"所有文件", "*.*"}});
-		};
-
-		col.at<Id("sliceModelHint")>().text =
-			"留空也能用，但准确率会下降；三个都建议配上（下载见 docs 目录）。";
-		col.at<Id("sliceModelHint")>().textColor = mk::ColorSlot::TextDisabled;
 
 		auto& confHead = col.at<Id("confHead")>();
 		confHead.at<Id("confLabel")>().text = "切片可信度门槛";
@@ -764,7 +427,6 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 		col.at<Id("confHint")>().textColor = mk::ColorSlot::TextDisabled;
 
 		auto& toggles = col.at<Id("sliceToggles")>();
-		toggles.spacing = fs * 0.9f;
 		setStretch(toggles.at<Id("sliceToggleGrow")>(), 1.0f);
 		auto& segAsr = toggles.at<Id("segAsr")>();
 		segAsr.name = "逐段识别台词";
@@ -800,7 +462,6 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 		auto& adv = col.at<Id("sliceAdvanced")>();
 		adv.title = "高级参数（一般不用改）";
 		auto& advCol = adv.at<Id("sliceAdvancedCol")>();
-		advCol.spacing = fs * 0.4f;
 
 		// 语音段预设：只改下面「留白 / 合并 / 最短」三个数（顶部切片预设管的是另一组参数）
 		auto& vadPresetRow = advCol.at<Id("vadPresetRow")>();
@@ -823,7 +484,6 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 		advCol.at<Id("vadLabel")>().text = "语音段参数（秒）";
 		advCol.at<Id("vadLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		auto& vadRow = advCol.at<Id("vadRow")>();
-		vadRow.spacing = fs * 0.4f;
 		auto& pad = vadRow.at<Id("vadPad")>();
 		pad.value = &vad_pad;
 		pad.speed = 0.005f;
@@ -892,7 +552,6 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 	{
 		auto& card = tabs.at<Id("tabLook"), Id("tabLookWrap"), Id("lookScroll"), Id("tabLookCol"), Id("lookCard")>();
 		auto& col = card.child;
-		col.spacing = fs * 0.5f;
 
 		auto& head = col.at<Id("lookHead")>();
 		head.title = "外观";
@@ -939,7 +598,6 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 	{
 		auto& card = tabs.at<Id("tabAbout"), Id("tabAboutWrap"), Id("aboutScroll"), Id("tabAboutCol"), Id("aboutCard")>();
 		auto& col = card.child;
-		col.spacing = fs * 0.5f;
 
 		auto& head = col.at<Id("aboutHead")>();
 		head.title = "关于";
@@ -1004,18 +662,16 @@ SettingsPage::SettingsPage(DesktopApp& a) : app(&a) {
 		};
 	}
 
-	// 冒烟钩子：VOC_GUI_SETTINGS_TAB=general|model|generate|slice|hardware|look|about
-	// 指定设置页初始页签（无头截图验证用；正常使用不设置）
-	if (const char* tab = std::getenv("VOC_GUI_SETTINGS_TAB"); tab != nullptr && *tab != '\0') {
-		const std::string_view name = tab;
-		int index = 0;
-		if (name == "model") index = 1;
-		else if (name == "generate") index = 0;   // 生成页已隐藏，参数在「声音克隆」页
-		else if (name == "slice") index = 2;
-		else if (name == "hardware") index = 3;
-		else if (name == "look") index = 4;
-		else if (name == "about") index = 5;
-		root.at<Id("setTabs")>().select(index);
+	// 保留原有冒烟入口，按可见页签编号定位。
+	if (const auto* value = std::getenv("VOC_GUI_SETTINGS_TAB")) {
+		const std::string_view name = value;
+		tabs.select(name == "model" || name == "hardware" ? 1 : name == "slice" ? 2 :
+		            name == "look" ? 3 : name == "about" ? 4 : 0);
+	}
+	if (const auto* value = std::getenv("VOC_GUI_SETTINGS_BUSINESS")) {
+		constexpr std::string_view names[] = {"longcat", "gsv", "rvc", "asr", "enhance"};
+		for (int i = 0; i < BusinessCount; ++i)
+			if (names[i] == value) business = i;
 	}
 }
 
@@ -1031,7 +687,7 @@ void SettingsPage::draw(const Rect& r) {
 
 	auto& tabs = root.at<Id("setTabs")>();
 	// 页签条几何随字号缩放
-	tabs.padding = Mk::wg2::Vec2{fs * 0.90f, fs * 0.36f};
+	tabs.padding = Mk::wg2::Vec2{fs * (r.w < 36.f * fs ? 0.38f : 0.90f), fs * 0.36f};
 	tabs.spacing = fs * 0.55f;
 
 	// 页签内容包 ScrollArea：高度 = 页面高 - 页签条 - 间距（内容超出时页内滚动，不再被裁）
@@ -1046,152 +702,207 @@ void SettingsPage::draw(const Rect& r) {
 			s.spacing = fs * 0.55f;
 		};
 		setup_scroll(tabs.at<Id("tabGeneral"), Id("tabGeneralWrap"), Id("generalScroll")>());
-		setup_scroll(tabs.at<Id("tabModel"), Id("tabModelWrap"), Id("modelScroll")>());
-		setup_scroll(tabs.at<Id("tabGenerate"), Id("tabGenerateWrap"), Id("genScroll")>());
+		auto& tab = tabs.at<Id("tabModel"), Id("tabModelWrap")>();
+		auto& body = tab.at<Id("modelBody")>();
+		auto& scroll = body.at<Id("modelScroll")>();
+		setup_scroll(scroll);
+		const bool compact = r.w < fs * 51.f;
+		tab.spacing = fs * .55f;
+		body.spacing = fs * .8f;
+		setVisible(tab.at<Id("businessPicker")>(), compact);
+		auto& nav = body.at<Id("businessNav")>();
+		setVisible(nav, !compact);
+		nav.spacing = fs * .4f;
+		sizeOf(nav).fixedWEm = 9.5f;
+		const auto item = [&](auto& btn, int group) {
+			apply_button_style(btn, style_toggle(p, fs, business == group), fs);
+			sizeOf(btn).fixedW = fs * 9.3f;
+			sizeOf(btn).fixedH = fs * 2.6f;
+		};
+		item(nav.at<Id("clone")>(), Clone);
+		item(nav.at<Id("synthesis")>(), Synthesis);
+		item(nav.at<Id("conversion")>(), Conversion);
+		item(nav.at<Id("recognition")>(), Recognition);
+		item(nav.at<Id("enhancement")>(), Enhancement);
+		if (compact) scroll.height -= fs * 2.7f;
 		setup_scroll(tabs.at<Id("tabSlice"), Id("tabSliceWrap"), Id("sliceScroll")>());
 		setup_scroll(tabs.at<Id("tabLook"), Id("tabLookWrap"), Id("lookScroll")>());
 		setup_scroll(tabs.at<Id("tabAbout"), Id("tabAboutWrap"), Id("aboutScroll")>());
 	}
 
-	// —— 六张卡片：统一样式与间距 ——
 	auto& pathsCard = tabs.at<Id("tabGeneral"), Id("tabGeneralWrap"), Id("generalScroll"), Id("tabGeneralCol"), Id("pathsCard")>();
-	auto& modelsCard = tabs.at<Id("tabGeneral"), Id("tabGeneralWrap"), Id("generalScroll"), Id("tabGeneralCol"), Id("modelsCard")>();
-	auto& modelLoadCard = tabs.at<Id("tabModel"), Id("tabModelWrap"), Id("modelScroll"), Id("tabModelCol"), Id("modelLoadCard")>();
-	auto& genCard = tabs.at<Id("tabGenerate"), Id("tabGenerateWrap"), Id("genScroll"), Id("tabGenerateCol"), Id("genCard")>();
+	auto& modelLoadCard = tabs.at<Id("tabModel"), Id("tabModelWrap"), Id("modelBody"), Id("modelScroll"), Id("tabModelCol"), Id("modelLoadCard")>();
 	auto& sliceCard = tabs.at<Id("tabSlice"), Id("tabSliceWrap"), Id("sliceScroll"), Id("tabSliceCol"), Id("sliceCard")>();
 	auto& lookCard = tabs.at<Id("tabLook"), Id("tabLookWrap"), Id("lookScroll"), Id("tabLookCol"), Id("lookCard")>();
 	auto& aboutCard = tabs.at<Id("tabAbout"), Id("tabAboutWrap"), Id("aboutScroll"), Id("tabAboutCol"), Id("aboutCard")>();
 	style_card(pathsCard, fs);
-	style_card(modelsCard, fs);
 	style_card(modelLoadCard, fs);
-	style_card(genCard, fs);
 	style_card(sliceCard, fs);
 	style_card(lookCard, fs);
 	style_card(aboutCard, fs);
 
 	pathsCard.child.spacing = fs * 0.5f;
-	modelsCard.child.spacing = fs * 0.3f;
 	modelLoadCard.child.spacing = fs * 0.4f;
-	genCard.child.spacing = fs * 0.4f;
 	sliceCard.child.spacing = fs * 0.4f;
 	lookCard.child.spacing = fs * 0.5f;
 	aboutCard.child.spacing = fs * 0.5f;
 
-	auto& modelsCol = modelsCard.child;
-	modelsCol.at<Id("modelsFiles")>().spacing = fs * 0.16f;
-	modelsCol.at<Id("modelsActions")>().spacing = fs * 0.4f;
+	const int group = business;
+	auto& col = modelLoadCard.child;
+	const auto& catalog = a.models;
+	const auto& model = catalog.longcat;
+	const auto& cfg = a.cfg;
+	const bool clone = group == Clone, gsv = group == Synthesis, rvc = group == Conversion;
+	const bool asr = group == Recognition, enhance = group == Enhancement;
+	const bool busy = a.runner.busy() || a.engine.loading() || a.run.active() || a.factory.active();
+	const bool can_edit = clone ? !busy : gsv ? !a.gsv.active() : true;
+	auto& title = col.at<Id("modelTitle")>();
+	auto& head = title.at<Id("heading")>();
+	constexpr const char* titles[] = {"龙猫 LongCat 3.5B", "GPT-SoVITS", "RVC 变声", "识别与切片", "音频增强"};
+	constexpr const char* subtitles[] = {"声音克隆 · 文本编码、VAE 与 DiT", "语音合成 · 文本前端跟随合成配置", "文件变声与实时变声共用设备",
+		"切片工作台 · 语音识别、人声检测与边界精修", "切片预处理 · 分离与降噪分别选择设备"};
+	head.title = titles[group];
+	head.subtitle = subtitles[group];
+	setEnabled(title.at<Id("restore")>(), can_edit);
+	auto path = [&](auto& row, bool show) {
+		setVisible(row, show);
+		row.compact = r.w >= fs * 55.f;
+		setEnabled(row.browse_, can_edit);
+	};
+	path(col.at<Id("mlRowLongcat")>(), clone);
+	path(col.at<Id("mlRowGsvModels")>(), gsv);
+	path(col.at<Id("mlRowGsvFrontend")>(), gsv);
+	path(col.at<Id("mlRowGsvTrainingBase")>(), gsv);
+	path(col.at<Id("mlRowRvcRoot")>(), rvc);
+	path(col.at<Id("mlRowRvcModel")>(), rvc);
+	path(col.at<Id("mlRowRvcIndex")>(), rvc);
+	path(col.at<Id("sliceWhisper")>(), asr);
+	path(col.at<Id("sliceVad")>(), asr);
+	path(col.at<Id("sliceCtc")>(), asr);
+	path(col.at<Id("mlRowGsvUvr")>(), enhance);
+	path(col.at<Id("denoise")>(), enhance);
+	setEnabled(col.at<Id("denoise")>().open_, !catalog.denoise.empty());
 
-	const auto& model = a.models.longcat;
-	// 模型卡：副标题 + 文件行 + 问题行
-	{
-		auto& head = modelsCol.at<Id("modelsHead")>();
-		head.subtitle = model.dir.empty() ? "正在扫描模型目录…" : package_text(model);
-		head.subtitle_tint = model.package.empty() ? p.text_dim
-			: (model.package_ok ? Vec4(-1.0f, 0.0f, 0.0f, 0.0f) : p.danger);
+	auto& fixed = col.at<Id("fixedDevice")>();
+	setVisible(fixed, clone);
+	fixed.key = "推理设备";
+	fixed.value = "CPU（固定）";
+	const auto device = [&](auto& row, const char* text, int& value, const char* const* items, int count) {
+		row.template at<Id("deviceLabel")>().text = text;
+		setStretch(row.template at<Id("deviceFill")>(), 1.f);
+		auto& combo = row.template at<Id("deviceChoice")>();
+		sizeOf(combo).fixedWEm = 10.f;
+		combo.current = &value;
+		combo.items = items;
+		combo.count = count;
+		setEnabled(combo, can_edit);
+	};
+	auto& main = col.at<Id("deviceMain")>();
+	auto& extra = col.at<Id("deviceExtra")>();
+	setVisible(main, !clone);
+	setVisible(extra, rvc || enhance);
+	primary_device = gsv ? cfg.gsv_device : rvc ? cfg.rvc_device : asr ? int(cfg.asr_gpu) : cfg.uvr_device;
+	secondary_device = rvc ? cfg.rvc_train_device : cfg.denoise_device;
+	const int before = primary_device, extra_before = secondary_device;
+	if (gsv) device(main, "合成设备", primary_device, kDevice, 2);
+	if (rvc) {
+		device(main, "变声设备", primary_device, kDevice, 4);
+		device(extra, "训练设备", secondary_device, kTrainDevice, 3);
 	}
-	{
-		const auto fill_file = [&](auto& row, std::size_t index) {
-			if (index < model.files.size()) {
-				const ModelFileInfo& info = model.files[index];
-				row.name = info.name;
-				row.status = file_status_text(info);
-				row.statusColor = file_status_color(info, p);
-			} else {
-				row.name = "-";
-				row.status = "";
-				row.statusColor = p.text_dim;
-			}
-		};
-		auto& files = modelsCol.at<Id("modelsFiles")>();
-		fill_file(files.at<Id("file0")>(), 0);
-		fill_file(files.at<Id("file1")>(), 1);
-		fill_file(files.at<Id("file2")>(), 2);
-		fill_file(files.at<Id("file3")>(), 3);
-		fill_file(files.at<Id("file4")>(), 4);
-
-		auto& issues = modelsCol.at<Id("modelsActions"), Id("modelsIssues")>();
-		const bool loading = a.engine.loading();
-		if (model.dir.empty()) {
-			issues.text = "正在扫描模型目录…";
-			set_text_color(issues, p.text_muted);
-		} else if (loading) {
-			issues.text = "加载中…";
-			set_text_color(issues, p.accent);
-		} else if (model.issues.empty()) {
-			issues.text = model.package_ok ? "模型文件齐全" : "模型包尺寸不符";
-			set_text_color(issues, model.package_ok ? p.text_dim : p.danger);
-		} else {
-			issues.text = issues_text(model);
-			set_text_color(issues, p.danger);
-		}
-	}
-
-	// —— 模型加载卡：按当前路径检查各模块区块（路径变化或每 30 帧刷新）——
-	{
-		auto& loadCol = modelLoadCard.child;
-		const auto fill = [&](auto& row, const std::vector<ModelFileInfo>& blocks, std::size_t index) {
-			if (index < blocks.size()) {
-				row.name = blocks[index].name;
-				row.status = file_status_text(blocks[index]);
-				row.statusColor = file_status_color(blocks[index], p);
-			} else {
-				row.name = "-";
-				row.status = "";
-				row.statusColor = p.text_dim;
-			}
-		};
-		fill(loadCol.at<Id("mlLongcatBlocks"), Id("mlLc0")>(), a.models.longcat_blocks, 0);
-		fill(loadCol.at<Id("mlLongcatBlocks"), Id("mlLc1")>(), a.models.longcat_blocks, 1);
-		fill(loadCol.at<Id("mlLongcatBlocks"), Id("mlLc2")>(), a.models.longcat_blocks, 2);
-		fill(loadCol.at<Id("mlLongcatBlocks"), Id("mlLc3")>(), a.models.longcat_blocks, 3);
-		fill(loadCol.at<Id("mlLongcatBlocks"), Id("mlLc4")>(), a.models.longcat_blocks, 4);
-		fill(loadCol.at<Id("mlGsvBlocks"), Id("mlGsv0")>(), a.models.gsv_blocks, 0);
-		fill(loadCol.at<Id("mlGsvBlocks"), Id("mlGsv1")>(), a.models.gsv_blocks, 1);
-		fill(loadCol.at<Id("mlGsvBlocks"), Id("mlGsv2")>(), a.models.gsv_blocks, 2);
-		fill(loadCol.at<Id("mlGsvBlocks"), Id("mlGsv3")>(), a.models.gsv_blocks, 3);
-		fill(loadCol.at<Id("mlGsvBlocks"), Id("mlGsv4")>(), a.models.gsv_blocks, 4);
-		fill(loadCol.at<Id("mlGsvBlocks"), Id("mlGsv5")>(), a.models.gsv_blocks, 5);
-		fill(loadCol.at<Id("mlRvcBlocks"), Id("mlRvc0")>(), a.models.rvc_blocks, 0);
-		fill(loadCol.at<Id("mlRvcBlocks"), Id("mlRvc1")>(), a.models.rvc_blocks, 1);
-		fill(loadCol.at<Id("mlRvcBlocks"), Id("mlRvc2")>(), a.models.rvc_blocks, 2);
-		fill(loadCol.at<Id("mlRvcBlocks"), Id("mlRvc3")>(), a.models.rvc_blocks, 3);
+	if (asr) device(main, "Whisper 设备", primary_device, kAsrDevice, 2);
+	if (enhance) {
+		device(main, "UVR5 人声分离", primary_device, kDevice, 3);
+		device(extra, "FRCRN 降噪", secondary_device, kDevice, 3);
 	}
 
-	// —— 生成页：预设高亮 + 数值文案 ——
-	{
-		auto& genCol = genCard.child;
-		auto& presetRow = genCol.at<Id("genPresetRow")>();
-		const auto style_preset = [&](auto& btn, bool active) {
-			apply_button_style(btn, style_toggle(p, fs, active), fs);
-		};
-		style_preset(presetRow.at<Id("genQuick")>(), a.cfg.gen_preset == "quick");
-		style_preset(presetRow.at<Id("genStd")>(), a.cfg.gen_preset == "standard");
-		style_preset(presetRow.at<Id("genHigh")>(), a.cfg.gen_preset == "high");
-		genCol.at<Id("genPresetHint")>().text = std::string("当前：")
-			+ (a.cfg.gen_preset == "custom" ? "自定义" : AppConfig::gen_preset_label(a.cfg.gen_preset));
-
-		auto& stepsHead = genCol.at<Id("stepsHead")>();
-		stepsHead.at<Id("stepsValue")>().text = std::to_string(a.cfg.steps);
-		styleOf(stepsHead.at<Id("stepsValue")>()).text = p.accent;
-
-		auto& guideHead = genCol.at<Id("guideHead")>();
-		{
-			char buf[32];
-			std::snprintf(buf, sizeof(buf), "%.1f", static_cast<double>(a.cfg.guidance));
-			guideHead.at<Id("guideValue")>().text = buf;
-			styleOf(guideHead.at<Id("guideValue")>()).text = p.accent;
-		}
-
-		auto& methodRow = genCol.at<Id("methodRow")>();
-		apply_button_style(methodRow.at<Id("methodApg")>(), style_toggle(p, fs, a.cfg.method == 0), fs);
-		apply_button_style(methodRow.at<Id("methodCfg")>(), style_toggle(p, fs, a.cfg.method == 1), fs);
-
-		if (encoder_index != a.cfg.encoder) {
-			a.cfg.encoder = encoder_index;
-			a.invalidate_engine("参考音编码器已切换");
-		}
-		encoder_index = a.cfg.encoder;
+	// 文件、总状态和加载条件共享后台扫描结果，不在绘制时读取磁盘。
+	auto& files = col.at<Id("files")>();
+	files.spacing = fs * .4f;
+	const auto& blocks = clone ? model.files : gsv ? catalog.gsv_blocks : catalog.rvc_blocks;
+	const auto state = [&](const std::string& value) {
+		const auto it = catalog.path_state.find(value);
+		return it == catalog.path_state.end() ? std::string("检查中…") : it->second;
+	};
+	bool missing = false;
+	auto show_file = [&](auto& row, std::size_t i) {
+		setVisible(row, false);
+		if (asr || enhance) {
+			const std::pair<const char*, const std::string*> entries[] = {
+				{"Whisper", &cfg.whisper_model}, {"Silero VAD", &cfg.vad_model}, {"CTC", &cfg.ctc_model},
+				{"CTC 词表", &cfg.ctc_vocab}, {"UVR5", &cfg.gsv_uvr}, {"FRCRN", &catalog.denoise}};
+			if (i >= (asr ? 4u : 2u)) return;
+			const auto& [label, value] = entries[i + (asr ? 0 : 4)];
+			row.name = label;
+			row.status = state(*value);
+			const bool absent = row.status == "缺失" || row.status == "未设置";
+			missing |= absent;
+			row.statusColor = absent ? p.warning : p.text_muted;
+		} else if (clone && i == 5) {
+			row.name = "DiT 模型包";
+			row.status = package_text(model);
+			row.statusColor = model.package_ok ? p.success : p.danger;
+			missing |= !model.package_ok;
+		} else if (i < blocks.size()) {
+			const auto& item = blocks[i];
+			row.name = item.name;
+			row.status = file_status_text(item);
+			row.statusColor = file_status_color(item, p);
+			missing |= !item.present && item.required;
+		} else return;
+		setVisible(row, true);
+	};
+	show_file(files.at<Id("file0")>(), 0);
+	show_file(files.at<Id("file1")>(), 1);
+	show_file(files.at<Id("file2")>(), 2);
+	show_file(files.at<Id("file3")>(), 3);
+	show_file(files.at<Id("file4")>(), 4);
+	show_file(files.at<Id("file5")>(), 5);
+	show_file(files.at<Id("file6")>(), 6);
+	show_file(files.at<Id("file7")>(), 7);
+	const bool scanning = catalog.path_state.empty();
+	if (clone) missing = !model.ready;
+	if (gsv) missing = !catalog.gsv_ready;
+	if (!scanning) {
+		if (missing && !had_issues[group]) expanded[group] = true;
+		had_issues[group] = missing;
 	}
+	auto& summary = col.at<Id("summary")>();
+	auto& status = summary.at<Id("status")>();
+	status.text = scanning ? "正在检查模型…" : missing ? "部分模型文件需要检查" :
+		clone ? "4 个必需文件及 DiT 包就绪" : gsv ? "合成模型文件齐全" :
+		rvc ? "基础变声文件齐全" : "已找到模型路径";
+	set_text_color(status, scanning ? p.text_dim : missing ? p.warning : p.success);
+	auto& details = summary.at<Id("details")>();
+	details.label = expanded[group] ? "收起明细" : "展开明细";
+	apply_button_style(details, style_ghost(p, fs), fs);
+	setVisible(files, !scanning && expanded[group]);
+	auto& hint = col.at<Id("hint")>();
+	set_text_color(hint, p.text_muted);
+	if (clone) {
+		const auto* voice = a.voice();
+		if (a.engine.loading()) hint.text = "正在加载 · " + a.engine.stage_text;
+		else if (a.engine.failed()) hint.text = "加载失败 · " + a.engine.error;
+		else if (!model.issues.empty()) hint.text = model.issues.front();
+		else if (!voice || !voice->usable()) hint.text = "请在声音克隆页选择可用音色";
+		else hint.text = std::string(a.engine_loaded_current() ? "已加载" : "未加载") + "  ·  当前音色  " + voice->name;
+		if (a.engine.failed() || !model.issues.empty()) set_text_color(hint, p.danger);
+	} else if (gsv) hint.text = "微调底模 · " + state(cfg.gsv_training_base) + "    文本前端 · " + state(cfg.gsv_frontend);
+	else if (rvc) hint.text = cfg.rvc_device == 3 ? "DirectML 部分环节需要配套 ONNX 文件" :
+		"检索索引（可选） · " + state(cfg.rvc_index);
+	else if (asr) hint.text = "CTC 词表 vocab.json · " + state(cfg.ctc_vocab);
+	else hint.text = "自动模式优先使用 GPU，失败时回退 CPU。";
+	setVisible(col.at<Id("modelsBar")>(), clone && a.engine.loading());
+	auto& actions = col.at<Id("modelsActions")>();
+	auto& load = actions.at<Id("modelLoad")>();
+	auto& unload = actions.at<Id("modelUnload")>();
+	setVisible(load, clone);
+	setVisible(unload, clone);
+	setEnabled(load, a.can_load());
+	setEnabled(unload, a.can_unload());
+	load.label = a.engine.ready() ? "重新加载" : "加载模型";
+	apply_button_style(load, style_primary(p, fs), fs);
+	apply_button_style(unload, style_secondary(p, fs), fs);
+	apply_button_style(actions.at<Id("modelRescan")>(), style_secondary(p, fs), fs);
 
 	// —— 切片页：预设高亮 + 数值 + 高级区引擎高亮 ——
 	{
@@ -1214,7 +925,9 @@ void SettingsPage::draw(const Rect& r) {
 		vad_pad = static_cast<float>(a.cfg.vad_padding);
 		vad_gap = static_cast<float>(a.cfg.vad_min_gap);
 		vad_min = static_cast<float>(a.cfg.vad_min_speech);
+		sliceCol.at<Id("sliceToggles")>().spacing = fs * 0.9f;
 		auto& advCol = sliceCol.at<Id("sliceAdvanced")>().at<Id("sliceAdvancedCol")>();
+		advCol.spacing = fs * kFormGapEm;
 		auto& vadPresetRow = advCol.at<Id("vadPresetRow")>();
 		style_preset(vadPresetRow.at<Id("vadPresetLoose")>(), a.cfg.vad_preset == "loose");
 		style_preset(vadPresetRow.at<Id("vadPresetStd")>(), a.cfg.vad_preset == "standard");
@@ -1243,10 +956,22 @@ void SettingsPage::draw(const Rect& r) {
 	// —— 关于：设置文件路径 ——
 	aboutCard.child.at<Id("abCfg")>().value = a.cfg.settings_path();
 
-	auto& deviceCard = tabs.at<Id("tabModel"), Id("tabModelWrap"), Id("modelScroll"), Id("tabModelCol"),
-		Id("deviceCard")>();
-	sizeOf(deviceCard.child.at<Id("deviceMatrix")>()).fixedHEm = 40.0f;
 	layout(root, r);
+
+	// Combo 将选择写入绑定值。只在用户改变选择时回写，避免跨页覆盖。
+	if (business != group) return;
+	if (primary_device != before) {
+		if (gsv) a.cfg.gsv_device = primary_device;
+		else if (rvc) a.cfg.rvc_device = primary_device;
+		else if (asr) a.cfg.asr_gpu = primary_device != 0;
+		else if (enhance) a.cfg.uvr_device = primary_device;
+		a.dirty_settings = true;
+	}
+	if (secondary_device != extra_before) {
+		if (rvc) a.cfg.rvc_train_device = secondary_device;
+		else if (enhance) a.cfg.denoise_device = secondary_device;
+		a.dirty_settings = true;
+	}
 }
 
 } // namespace voc::ui

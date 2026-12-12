@@ -6,5 +6,6 @@ import std;
 
 export namespace voc::ct2_backend {
 using Models = std::vector<std::shared_ptr<const ctranslate2::models::Model>>;
-Models load_model(const std::filesystem::path& folder, const std::string& device, const std::string& precision);
+Models load_model(const std::filesystem::path& folder, const std::string& device, const std::string& precision,
+                  int device_index = 0);
 }

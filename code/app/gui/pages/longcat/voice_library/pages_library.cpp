@@ -1,9 +1,3 @@
-#include <windows.h>
-#include <shellapi.h>
-
-#include <cstdio>
-#include <cstring>
-
 // 音色库页：mkui(wg2) 控件树实现。
 //   - 结构（两张 Card / 标题行 / 搜索框 / 试听进度行 / 详情行）全部走 mkui 控件；
 //   - 动态内容（角色 chips / 音色列表行 / 头像 / 波形 / 台词）只放在 ChildRegion.body 回调里自绘，
@@ -254,7 +248,6 @@ LibraryPage::LibraryPage(DesktopApp& a) : app(&a) {
 	auto& player = detailCol.at<Id("libPlayer")>();
 	player.marginX = 0.0f;
 	player.marginY = 0.0f;
-	player.spacing = fs * 0.45f;
 	sizeOf(player).fixedHEm = kPlayerRowH;
 
 	auto& played = player.at<Id("libPlayed")>();
@@ -431,7 +424,8 @@ void LibraryPage::draw(const Rect& r) {
 	apply_secondary_style(play, fs);
 
 	auto& use = detailCol.at<Id("libActions"), Id("libUse")>();
-	setEnabled(use, hasVoice && v->usable());
+	setEnabled(use, hasVoice && v->usable() && !a.run.active() && !a.engine.loading() &&
+		!a.runner.busy() && !a.factory.active());
 	apply_primary_style(use, fs);
 
 	detailCol.at<Id("libBottom"), Id("libDirTip")>().text = hasVoice ? v->dir : std::string();
@@ -556,7 +550,14 @@ void draw_voice_list(DesktopApp& app) {
 			fs * 0.72f);
 
 		if (hovered) mk::setCursor(mk::Cursor::Hand);
-		if (pressed) app.select_voice(v.dir);
+		if (pressed && v.dir != app.selected_voice) {
+			if (app.runner.busy() || app.engine.loading() || app.run.active() || app.factory.active())
+				app.toast("当前任务结束后才能切换音色");
+			else {
+				app.select_voice(v.dir, true);
+				app.dirty_settings = true;
+			}
+		}
 	}
 
 	scroll_end(dl);

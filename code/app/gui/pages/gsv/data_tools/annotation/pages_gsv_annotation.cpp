@@ -3,7 +3,8 @@ import std;
 import mkui;
 import voc.gui.desktop_state;
 import gsv;
-import gsv.training.data;
+import voc.workflows.workshop.data_job;
+import voc.gui.annotation_window;
 import voc.gui.pages.gsv.data_tools.annotation.page_gsv_annotation;
 import voc.gui.pages.gsv.gsv_i18n;
 import voc.gui.platform;
@@ -57,23 +58,46 @@ GsvAnnotationPanel::GsvAnnotationPanel(DesktopApp& app)
     saved.onOpen = [this] { open_path(app_, path_parent(saved_)); };
 }
 
+void GsvAnnotationPanel::open_review(const std::string& manifest) {
+    if (editing_ || manifest.empty()) return;
+    manual_input_ = true;
+    input_ = manifest;
+    saved_.clear();
+    open_editor(false);
+}
+
 void GsvAnnotationPanel::open_editor(bool in_place) {
-    namespace fs = std::filesystem;
+    if (editing_) return;
+    editor_input_ = input_;
+    editor_output_ = output_;
+    editor_project_ = app_.cfg.gsv_root;
+    editor_.submit([input = input_, output = output_, in_place](std::stop_token stop) {
+        return review_annotations(input, output, in_place, stop,
+            [stop](auto model, std::size_t start, std::size_t count) {
+                show_annotation_window(std::move(model), start, count, stop);
+            });
+    });
+    editing_ = true;
+    status_ = gsv_caption("正在校对标注");
+}
+
+void GsvAnnotationPanel::poll(const std::string& asr_manifest) {
+    if (!manual_input_ && input_ != asr_manifest) {
+        input_ = asr_manifest;
+        saved_.clear();
+    }
+    const bool changed = editor_project_ != app_.cfg.gsv_root || editor_input_ != input_ || editor_output_ != output_;
+    if (changed) saved_.clear();
+    if (!editing_) return;
+    auto result = editor_.poll();
+    if (!result) return;
+    editing_ = false;
+    status_.clear();
+    if (changed) return;
     try {
-        const auto source = to_path(input_);
-        auto target = source;
-        if (!in_place) {
-            const auto folder = to_path(output_);
-            const auto base = source.stem().wstring() + L".reviewed";
-            const auto extension = source.extension().wstring();
-            target = folder / (base + extension);
-            for (int suffix = 2; fs::exists(target); ++suffix) {
-                target = folder / (base + L"-" + std::to_wstring(suffix) + extension);
-            }
-        }
-        const gsv::train::AnnotationOptions options{.input = source, .output = target, .in_place = in_place};
-        if (gsv::train::run_annotation_editor(options, GetActiveWindow())) {
-            saved_ = wide_to_utf8(fs::absolute(target).wstring());
+        if (result->second) std::rethrow_exception(result->second);
+        if (!result->first->empty()) {
+            saved_ = std::move(*result->first);
             status_ = gsv_caption("已保存标注");
         } else {
             status_ = gsv_caption("已关闭校对窗口");
@@ -84,10 +108,6 @@ void GsvAnnotationPanel::open_editor(bool in_place) {
 }
 
 void GsvAnnotationPanel::draw(const Rect& rect, const std::string& asr_manifest) {
-    if (!manual_input_ && input_ != asr_manifest) {
-        input_ = asr_manifest;
-        requestFrame();
-    }
     const float fs = metrics::fontSize();
     style_card(panel_, fs);
     auto& scroll = panel_.child;
@@ -98,8 +118,10 @@ void GsvAnnotationPanel::draw(const Rect& rect, const std::string& asr_manifest)
     form.spacing = fs * 0.55f;
     auto& input = form.at<Id("input")>();
     input.showOpen = !asr_manifest.empty() && manual_input_;
-    setEnabled(form.at<Id("edit")>(), !input_.empty() && !output_.empty());
-    setEnabled(form.at<Id("writeBack")>(), !input_.empty());
+    setEnabled(input, !editing_);
+    setEnabled(form.at<Id("output")>(), !editing_);
+    setEnabled(form.at<Id("edit")>(), !editing_ && !input_.empty() && !output_.empty());
+    setEnabled(form.at<Id("writeBack")>(), !editing_ && !input_.empty());
     form.at<Id("status")>().text = status_;
     setVisible(form.at<Id("saved")>(), !saved_.empty());
     layout(panel_, rect);

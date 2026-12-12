@@ -1,11 +1,3 @@
-#include <windows.h>
-#include <shellapi.h>
-
-
-#include <cmath>
-#include <cstdint>
-#include <cstdio>
-
 // 工作台页：mkui(wg2) 控件树实现。
 //
 // 约束（迁移约定）：
@@ -125,7 +117,7 @@ void draw_voice_body(DesktopApp& app) {
 
 	float y = cp.y + fs * 0.12f;
 	if (v) {
-		text(dl, Vec2(text_x, y + fs * 0.15f), v->name, rgba(p.text), fs * 1.12f);
+		text(dl, Vec2(text_x, y + fs * 0.15f), "LongCat 3.5B · 参考音频", rgba(p.text), fs * 1.02f);
 	} else {
 		text(dl, Vec2(text_x, y + fs * 0.18f), "尚未选择音色", rgba(p.text_muted), fs * 1.05f);
 	}
@@ -510,14 +502,21 @@ StudioPage::StudioPage(DesktopApp& a) : app(&a) {
 	flat(voiceHead);
 	voiceHead.spacing = fs * 0.35f;
 	voiceHead.at<Id("voiceHeadLabel")>().text = "当前音色";
-	setStretch(voiceHead.at<Id("voiceHeadGrow")>(), 1.0f);
+	auto& picker = voiceHead.at<Id("voicePicker")>();
+	picker.name = "##studioVoice";
+	picker.selected = &voice_index;
+	picker.placeholder = "搜索音色或角色";
+	setStretch(picker, 1.0f);
+	auto& refresh = voiceHead.at<Id("refreshVoices")>();
+	refresh.label = "刷新";
+	refresh.onClick = [&a] { a.rescan_library(); a.toast("正在刷新音色库"); };
 
 	auto& preview = voiceHead.at<Id("previewVoice")>();
 	preview.label = "试听";
 	preview.onClick = [&a] { preview_voice(a); };
 
 	auto& gotoLibrary = voiceHead.at<Id("gotoLibrary")>();
-	gotoLibrary.label = "更换";
+	gotoLibrary.label = "音色库";
 	gotoLibrary.onClick = [&a] { a.page = 1; };
 
 	auto& voiceBody = voiceCol.at<Id("voiceBody")>();
@@ -882,10 +881,10 @@ void StudioPage::draw(const Rect& r) {
     const bool compact = r.w < fs * 45.f;
     const float view_bar = compact ? fs * 2.7f : 0.f;
     const float body_em = (r.h - view_bar) / fs;
-    sizeOf(voiceCard).fixedHEm = a.voice() ? 7.7f : 5.8f;
+    sizeOf(voiceCard).fixedHEm = a.voice() ? 8.2f : 6.2f;
     sizeOf(recentCard).fixedHEm = a.results.empty() ? 4.8f : std::clamp(body_em * .22f, 5.6f, 8.2f);
     setVisible(recentCard, body_em > 20.5f);
-    sizeOf(voiceHead).fixedHEm = 1.6f;
+    sizeOf(voiceHead).fixedHEm = 1.9f;
     sizeOf(scriptFoot).fixedHEm = 1.5f;
     const float run_height = std::clamp((r.h - view_bar) * .42f, fs * 10.f, fs * 18.f);
     sizeOf(runCard).fixedH = run_height;
@@ -934,7 +933,40 @@ void StudioPage::draw(const Rect& r) {
 	auto& preview = voiceHead.at<Id("previewVoice")>();
 	preview.label = voice_playing ? "停止" : "试听";
 	apply_button_style(preview, voice_playing ? style_toggle(p, fs, true) : style_ghost(p, fs), fs);
-	styleOf(voiceHead.at<Id("gotoLibrary")>()) = style_secondary(p, fs);
+	auto& picker = voiceHead.at<Id("voicePicker")>();
+	const bool can_switch = !a.runner.busy() && !a.engine.loading() && !a.run.active() && !a.factory.active();
+	if (voice_revision != a.library_revision || last_voice != a.selected_voice) {
+		voice_revision = a.library_revision;
+		last_voice = a.selected_voice;
+		if (v && v->usable()) {
+			std::erase(recent_voices, v->dir);
+			recent_voices.insert(recent_voices.begin(), v->dir);
+			if (recent_voices.size() > 5) recent_voices.resize(5);
+		}
+		picker.items.clear();
+		voice_dirs.clear();
+		voice_index = -1;
+		const auto add = [&](const VoiceProfile& entry, bool recent) {
+			const bool current = entry.dir == a.selected_voice;
+			if (current) voice_index = static_cast<int>(voice_dirs.size());
+			voice_dirs.push_back(entry.dir);
+			picker.items.push_back((recent && !current ? "最近 · " : "") + entry.name);
+		};
+		for (const auto& path : recent_voices)
+			if (const auto* entry = a.library.find(path); entry && entry->usable()) add(*entry, true);
+		for (const auto& entry : a.library.voices)
+			if (entry.usable() && std::ranges::find(recent_voices, entry.dir) == recent_voices.end()) add(entry, false);
+		picker.query[0] = 0;
+	}
+	const int voice_before = voice_index;
+	picker.placeholder = picker.items.empty() ? "暂无可用音色" : "搜索音色或角色";
+	setEnabled(picker, can_switch && !picker.items.empty());
+	setEnabled(preview, v && v->has_audio);
+	setEnabled(voiceHead.at<Id("refreshVoices")>(), can_switch);
+	setEnabled(voiceHead.at<Id("gotoLibrary")>(), can_switch);
+	setVisible(voiceHead.at<Id("refreshVoices")>(), (compact ? r.w : r.w * 0.55f) > fs * 23.0f);
+	apply_button_style(voiceHead.at<Id("refreshVoices")>(), style_secondary(p, fs), fs);
+	apply_button_style(voiceHead.at<Id("gotoLibrary")>(), style_secondary(p, fs), fs);
 
 	// —— 最近生成 ——
 	auto& recentBody = recentCol.at<Id("recentBody")>();
@@ -952,6 +984,7 @@ void StudioPage::draw(const Rect& r) {
 	// 编码器：先同步 shadow，布局后再判断用户是否真的改了下拉
 	encoder_index = a.cfg.encoder;
 	const int encoder_before = encoder_index;
+	setEnabled(paramsCol.at<Id("encoder")>(), can_switch);
 
 	// —— 输出文件：用户输入由 onChange 写回 app.out_name，换音色等外部改动在这里同步 ——
 	auto& outName = outputCol.at<Id("outName")>();
@@ -1155,7 +1188,16 @@ void StudioPage::draw(const Rect& r) {
         else layout(right, content);
     } else layout(root, r);
 
-	// —— 控件 → app：只剩编码器（Combo 没有 onChange，用 shadow 判断用户是否真的改了下拉）——
+	// 布局完成后再切换，避免正在绘制的下拉列表失效。
+	if (voice_index != voice_before && voice_index >= 0 && voice_index < static_cast<int>(voice_dirs.size())) {
+		const auto& dir = voice_dirs[static_cast<std::size_t>(voice_index)];
+		if (can_switch && dir != a.selected_voice) {
+			a.select_voice(dir, true);
+			a.dirty_settings = true;
+		}
+		voice_index = voice_before;
+	}
+	// 编码器使用布局前的快照判断是否真正改动。
 	// 台词 / 输出名已由各自 onChange 写回，不需要布局后再比较缓冲区。
 	if (encoder_index != encoder_before) {
 		a.cfg.encoder = encoder_index;

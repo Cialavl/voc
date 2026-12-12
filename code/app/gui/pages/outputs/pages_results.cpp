@@ -1,7 +1,4 @@
 #include <windows.h>
-#include <shellapi.h>
-
-#include <cstdio>
 
 // 生成记录页：mkui(wg2) 控件树实现。
 // 迁移前实现见 out/backup/ui-pre-mkui-20261115/pages_results.cpp。
@@ -394,7 +391,6 @@ ResultsPage::ResultsPage(DesktopApp& a) : app(&a) {
 		auto& player = body.at<mk::Id("resPlayer")>();
 		player.marginX = 0.0f;
 		player.marginY = 0.0f;
-		player.spacing = fs * 0.45f;
 		mk::sizeOf(player).fixedHEm = kPlayerRowH;
 
 		auto& played = player.at<mk::Id("resPlayed")>();

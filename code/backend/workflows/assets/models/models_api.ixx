@@ -49,7 +49,7 @@ struct ModelStatus {
 
 struct ModelCatalog {
     ModelStatus longcat;
-    std::vector<ModelFileInfo> longcat_blocks, gsv_blocks, rvc_blocks;
+    std::vector<ModelFileInfo> gsv_blocks, rvc_blocks;
     AppConfig automatic;
     std::map<std::string, std::string> path_state;
     std::string denoise;

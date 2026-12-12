@@ -26,11 +26,11 @@ void install_gsv_models(const std::filesystem::path& workspace,std::string_view 
         std::println("{} {}",transferred?"downloaded":"verified",asset.path);
     }
     if (group=="all" || group=="g2pw") {
-        constexpr auto relative="gsv_cpp/out/models/frontend/g2pw/g2pW.onnx";
+        constexpr auto relative="models/gsv/frontend/g2pw/g2pW.onnx";
         std::println("{} {}",fetch_g2pw_onnx(workspace/relative,hub)?"downloaded":"verified",relative);
     }
     if (group=="all" || group=="asr") {
-        const auto root=workspace/"downloaded_models";
+        const auto root=workspace/"models/asr";
         for (const auto* preset : {"medium","medium.en","large-v2","large-v3","large-v3-turbo"}) {
             const auto target=wide_to_utf8((root/"whisper"/"ct2"/preset).wstring());
             if (!prepare_ct2_preset(preset,target,{})) throw std::runtime_error("Whisper 模型准备中止");

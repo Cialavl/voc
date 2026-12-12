@@ -131,7 +131,7 @@ void GsvAsrPanel::start() {
     else if (backend_ == 3) language = "zh";
     vocsp::GsvAsrOptions request{.input_dir = input_, .output_dir = output_, .whisper_model = model_,
         .vad_model = use_vad_ ? vad_ : "", .language = std::move(language),
-        .device = use_funasr ? "cpu" : kDeviceValues[device_],
+        .device = kDeviceValues[device_],
         .ct2_model = backend_ == 1 ? ct2_path() : "", .precision = kPrecisionValues[backend_ == 1 ? precision_ : 0],
         .ct2_preset = backend_ == 1 && size_ > 0 ? kSizeLabels[size_] : "",
         .funasr_variant = use_funasr ? (backend_ == 2 ? "nano" : "paraformer") : "", .funasr_models = funasr_models_};
@@ -169,14 +169,14 @@ void GsvAsrPanel::draw(const Rect& rect) {
     setVisible(form.at<Id("funasrModel")>(), use_funasr);
     auto& params = form.at<Id("asrParameters")>();
     setEnabled(params, !state.running);
-    setVisible(params, backend_ != 3);
+    setVisible(params, true);
+    setVisible(params.at<Id("languageLabel")>(), backend_ != 3);
+    setVisible(params.at<Id("language")>(), backend_ != 3);
     auto& language = params.at<Id("language")>();
     auto& labels = backend_ == 2 ? nano_language_labels_ : language_labels_;
     language.items = labels.data();
     language.count = static_cast<int>(labels.size());
     language.current = backend_ == 2 ? &nano_language_ : &language_;
-    setVisible(params.at<Id("deviceLabel")>(), !use_funasr);
-    setVisible(params.at<Id("device")>(), !use_funasr);
     setVisible(params.at<Id("vadEnabled")>(), !use_funasr);
     setEnabled(form.at<Id("vad")>(), !state.running);
     setVisible(form.at<Id("vad")>(), !use_funasr && use_vad_);

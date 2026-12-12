@@ -2,6 +2,7 @@ export module voc.gui.pages.gsv.data_tools.enhancement.page_gsv_enhance;
 import std;
 import mkui;
 import voc.gui.desktop_state;
+import voc.tasks.tasks;
 export import gsv;
 export import voc.gui.components;
 export import voc.gui.shared_page_layout_templates.form_with_results;
@@ -14,6 +15,7 @@ namespace voc::ui {
 struct GsvEnhancePanel {
 	explicit GsvEnhancePanel(DesktopApp& app);
 	void draw(const Rect& rect, bool uvr);
+	void leave_presets();
 
 private:
 	using Models = mk::HBox<mk::Id("enhanceModels"),
@@ -38,7 +40,8 @@ private:
 	DesktopApp& app_;
 	bool uvr_ = true;
 	std::vector<std::string> uvr_inputs_, denoise_inputs_;
-	std::string models_dir_, scanned_dir_, uvr_weight_, config_, denoise_weight_;
+	std::string models_dir_, project_root_, project_uvr_, uvr_weight_, config_, denoise_weight_;
+	std::optional<std::string> submitted_dir_, scanned_dir_;
 	std::string vocal_dir_, instrument_dir_, denoise_dir_;
 	std::vector<gsv::train::UvrPreset> presets_;
 	std::vector<std::string> preset_labels_;
@@ -49,9 +52,11 @@ private:
 	bool write_vocal_ = true, write_instrument_ = true;
 
 	DataJob job_;
+	tasks::Latest<std::vector<gsv::train::UvrPreset>> preset_scan_;
 
 	void refresh_presets();
-	const std::filesystem::path* preset_path() const;
+	void poll_presets();
+	const gsv::train::UvrPreset* selected_preset() const;
 	void start();
 	void cancel();
 };

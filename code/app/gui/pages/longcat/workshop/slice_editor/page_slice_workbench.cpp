@@ -1,8 +1,3 @@
-module;
-#include <cmath>
-#include <cstdio>
-#include <cstdlib>
-#include <ctime>
 module voc.gui.pages.longcat.workshop.slice_editor.page_slice_workbench;
 import std;
 import mkui;
@@ -27,25 +22,6 @@ using namespace Mk::wg2;
 namespace {
 const char* const kSpeedItems[] = {"0.5×", "0.75×", "1.0×", "1.25×", "1.5×", "2.0×"};
 const double kSpeedValues[] = {0.5, 0.75, 1.0, 1.25, 1.5, 2.0};
-
-std::string resolve_denoise_weight(const DesktopApp& app) {
-    std::vector<std::string> candidates;
-    candidates.push_back(path_join(path_join(path_join(path_join(exe_directory(), "models"), "gsv"), "denoise"), "pytorch_model.bin"));
-    candidates.push_back(path_join(path_join(path_join(path_join(exe_directory(), ".."), "models"), "gsv"), "denoise/pytorch_model.bin"));
-    candidates.push_back(path_join(path_join(path_join(app.cfg.gsv_root, "out/models"), "denoise"), "pytorch_model.bin"));
-    candidates.push_back(path_join(path_join(path_join(path_parent(app.cfg.gsv_root), "GPT-SoVITS/tools/denoise-model"),
-        "speech_frcrn_ans_cirm_16k"), "pytorch_model.bin"));
-    candidates.push_back(path_join(path_join(path_join(path_parent(path_parent(app.cfg.gsv_root)), "GPT-SoVITS/tools/denoise-model"),
-        "speech_frcrn_ans_cirm_16k"), "pytorch_model.bin"));
-    const std::string workspace = find_workspace_root();
-    candidates.push_back(path_join(path_join(path_join(workspace, "GPT-SoVITS/tools/denoise-model"),
-        "speech_frcrn_ans_cirm_16k"), "pytorch_model.bin"));
-    candidates.push_back(path_join(path_join(path_join(path_parent(workspace), "voc/GPT-SoVITS/tools/denoise-model"),
-        "speech_frcrn_ans_cirm_16k"), "pytorch_model.bin"));
-    for (const std::string& path : candidates)
-        if (path_exists(path)) return path;
-    return {};
-}
 
 // 毫秒显示保留足够的小数位，避免微调一端时另一端发生采样漂移。
 std::string display_position(std::int64_t samples) {
@@ -157,7 +133,7 @@ SliceWorkbenchPage::SliceWorkbenchPage(DesktopApp& a) : app(&a) {
     device.items = kPreDevices;
     device.count = 3;
 
-    denoise_weight = resolve_denoise_weight(a);
+    denoise_weight = AppConfig::auto_denoise_model(a.cfg.gsv_root);
     auto& denoise_row = controls.at<Id("swDenoiseWeight")>();
     denoise_row.label = "降噪权重（FRCRN）";
     denoise_row.compact = true;

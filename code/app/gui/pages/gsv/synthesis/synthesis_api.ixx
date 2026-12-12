@@ -230,11 +230,22 @@ struct GsvPage {
 
 	explicit GsvPage(DesktopApp& a);
 	void draw(const Rect& r);
+	void leave();
 	void rescan_weights(DesktopApp& a);
     void poll_weights(DesktopApp& a);
     std::string weight_preset_models_, weight_preset_training_base_;
     bool scanning_weights_ = false;
     tasks::Latest<std::vector<assets::WeightCandidate>> weight_scan_;
+    struct ReferenceCheck {
+        std::string path;
+        gsv::Status status;
+    };
+    tasks::Latest<ReferenceCheck> reference_check_;
+    std::optional<std::string> reference_project_;
+    std::uint64_t reference_request_ = 0;
+    bool checking_reference_ = false;
+    void cancel_reference_check();
+    void poll_reference_check(DesktopApp& a);
 	void select_weight(DesktopApp& a, int type, const std::string& picked);
 };
 

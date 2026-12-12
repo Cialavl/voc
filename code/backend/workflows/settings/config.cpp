@@ -148,18 +148,31 @@ const char* AppConfig::encoder_label(int encoder) {
 }
 
 std::string AppConfig::settings_path_for(const std::string& root) {
-	return path_join(path_join(path_join(root, "out"), "gui"), "settings.ini");
+	return path_join(root, "config/settings.ini");
 }
 
-std::string AppConfig::settings_path() const {
-	return path_join(path_join(path_join(root, "out"), "gui"), "settings.ini");
-}
+std::string AppConfig::settings_path() const { return settings_path_for(root); }
 
 namespace {
 
-std::string program_models_dir_impl() {
-	const std::string dir = path_join(exe_directory(), "models");
-	return is_directory(dir) ? dir : std::string{};
+// Resolve each resource separately so a partial workspace can use portable weights.
+std::string resource(const std::string& relative, std::initializer_list<std::string> legacy = {},
+                     bool file = false) {
+	const auto standard = path_join(find_workspace_root(), relative);
+	const auto present = [file](const std::string& path) {
+		return file ? path_exists(path) && !is_directory(path) : is_directory(path);
+	};
+	if (present(standard)) return standard;
+	const auto portable = path_join(exe_directory(), relative);
+	if (present(portable)) return portable;
+	for (const auto& path : legacy) if (present(path)) return path;
+	return standard;
+}
+
+std::string gsv_resource(const std::string& name) {
+	const auto root = find_workspace_root();
+	return resource("models/gsv/" + name, {path_join(root, "gsv_cpp/out/models/" + name),
+		path_join(root, "out/models/" + name), path_join(path_parent(root), "gsv_cpp/out/models/" + name)});
 }
 
 std::string first_file_with_ext(const std::string& dir, const char* extension, const char* prefer_substr) {
@@ -175,94 +188,56 @@ std::string first_file_with_ext(const std::string& dir, const char* extension, c
 
 } // namespace
 
-std::string AppConfig::program_models_root() { return program_models_dir_impl(); }
+std::string AppConfig::program_models_root() {
+	const auto dir = resource("models");
+	return is_directory(dir) ? dir : std::string{};
+}
 
 std::string AppConfig::auto_models_dir() {
-	const std::string legacy = path_join(path_join(find_workspace_root(), "exported_models"), "longcat_3.5b");
-	const std::string pm = program_models_root();
-	if (!pm.empty()) {
-		const std::string packed = path_join(path_join(pm, "longcat"), "longcat_3.5b");
-		if (is_directory(packed)) return packed;
-		const std::string loose = path_join(pm, "longcat");
-		if (path_exists(path_join(loose, "text_encoder.pt"))) return loose;
-	}
-	return legacy;
+	const auto root = find_workspace_root();
+	const auto loose = resource("models/longcat");
+	return resource("models/longcat/longcat_3.5b",
+		{path_exists(path_join(loose, "text_encoder.pt")) ? loose : "",
+		 path_join(root, "exported_models/longcat_3.5b")});
 }
 
 std::string AppConfig::auto_voices_dir() {
-	const std::string beside = path_join(exe_directory(), "voices");
-	if (is_directory(beside)) return beside;
-	return path_join(path_join(find_workspace_root(), "audio_text"), "voices");
+	return resource("voices", {path_join(find_workspace_root(), "audio_text/voices")});
 }
 
 std::string AppConfig::auto_gsv_root() {
-	const std::string root = find_workspace_root();
-	// 开发环境：仍有 gsv_cpp 工程根时继续用；
-	// 部署包：没有 gsv_cpp，回退到工作区根（模型仍从 models/gsv 解析，不依赖 gsv_cpp）。
-	const std::string in_workspace = path_join(root, "gsv_cpp");
-	if (is_directory(in_workspace)) return in_workspace;
-	const std::string legacy = path_join(path_parent(root), "gsv_cpp");
-	if (is_directory(legacy)) return legacy;
-	return is_directory(root) ? root : in_workspace;
+	const auto root = find_workspace_root();
+	if (is_directory(path_join(root, "models/gsv"))) return root;
+	for (const auto& base : {root, path_parent(root)}) {
+		const auto legacy = path_join(base, "gsv_cpp");
+		if (is_directory(legacy)) return legacy;
+	}
+	return root;
 }
 
-std::string AppConfig::auto_gsv_models(int version) {
-	const std::string name = version == 1 ? "v5dev" : "v5turbo";
-	const std::string pm = program_models_root();
-	if (!pm.empty()) {
-		const std::string beside = path_join(path_join(pm, "gsv"), name);
-		if (is_directory(beside)) return beside;
-	}
-	return path_join(path_join(path_join(auto_gsv_root(), "out"), "models"), name);
-}
-
-std::string AppConfig::auto_gsv_frontend() {
-	const std::string pm = program_models_root();
-	if (!pm.empty()) {
-		const std::string dir = path_join(path_join(pm, "gsv"), "frontend");
-		if (is_directory(dir)) return dir;
-	}
-	return path_join(path_join(path_join(auto_gsv_root(), "out"), "models"), "frontend");
-}
-
-std::string AppConfig::auto_gsv_uvr() {
-	const std::string pm = program_models_root();
-	if (!pm.empty()) {
-		const std::string dir = path_join(path_join(pm, "gsv"), "uvr");
-		if (is_directory(dir)) return dir;
-	}
-	return path_join(path_join(path_join(auto_gsv_root(), "out"), "models"), "uvr");
-}
-
-std::string AppConfig::auto_gsv_train_graphs() {
-	const std::string pm = program_models_root();
-	if (!pm.empty()) {
-		const std::string dir = path_join(path_join(pm, "gsv"), "train");
-		if (is_directory(dir)) return dir;
-	}
-	return path_join(path_join(auto_gsv_root(), "out"), "models/train");
-}
+std::string AppConfig::auto_gsv_models(int version) { return gsv_resource(version == 1 ? "v5dev" : "v5turbo"); }
+std::string AppConfig::auto_gsv_frontend() { return gsv_resource("frontend"); }
+std::string AppConfig::auto_gsv_uvr() { return gsv_resource("uvr"); }
+std::string AppConfig::auto_gsv_train_graphs() { return gsv_resource("train"); }
 
 std::string AppConfig::auto_gsv_training_base() {
-	const std::string pm = program_models_root();
-	if (!pm.empty()) {
-		const std::string dir = path_join(path_join(pm, "gsv"), "training_base");
-		if (is_directory(dir)) return dir;
-	}
-	return path_join(path_join(path_parent(auto_gsv_root()), "GPT-SoVITS"), "GPT_SoVITS/pretrained_models/gsv-v5-pretrained");
+	const std::string old = "GPT-SoVITS/GPT_SoVITS/pretrained_models/gsv-v5-pretrained";
+	return resource("models/gsv/training_base", {path_join(find_workspace_root(), old), path_join(path_parent(auto_gsv_root()), old)});
 }
 
-std::string AppConfig::auto_rvc_root() {
-	const std::string pm = program_models_root();
-	if (!pm.empty()) {
-		const std::string dir = path_join(pm, "rvc");
-		if (is_directory(path_join(dir, "assets"))) return dir;
-	}
-	return {};
+std::string AppConfig::auto_denoise_model(const std::string& gsv_root) {
+	const std::string old = "GPT-SoVITS/tools/denoise-model/speech_frcrn_ans_cirm_16k/pytorch_model.bin";
+	return resource("models/gsv/denoise/pytorch_model.bin", {
+		path_join(path_parent(exe_directory()), "models/gsv/denoise/pytorch_model.bin"),
+		path_join(gsv_root, "out/models/denoise/pytorch_model.bin"), path_join(find_workspace_root(), old),
+		path_join(path_parent(gsv_root), old), path_join(path_parent(path_parent(gsv_root)), old),
+		path_join(path_parent(find_workspace_root()), "voc/" + old)}, true);
 }
 
-std::string AppConfig::auto_rvc_model() {
-	const std::string root = auto_rvc_root();
+std::string AppConfig::auto_rvc_root() { return resource("models/rvc"); }
+
+namespace {
+std::string rvc_model_at(const std::string& root) {
 	if (root.empty()) return {};
 	std::string found = first_file_with_ext(path_join(root, "models"), ".pth", nullptr);
 	if (found.empty())
@@ -272,8 +247,7 @@ std::string AppConfig::auto_rvc_model() {
 	return found;
 }
 
-std::string AppConfig::auto_rvc_index() {
-	const std::string root = auto_rvc_root();
+std::string rvc_index_at(const std::string& root) {
 	if (root.empty()) return {};
 	std::string found = first_file_with_ext(path_join(root, "indices"), ".index", nullptr);
 	if (found.empty())
@@ -281,37 +255,35 @@ std::string AppConfig::auto_rvc_index() {
 	return found;
 }
 
-std::string AppConfig::auto_whisper_model() {
-	const std::string pm = program_models_root();
-	if (!pm.empty()) {
-		const std::string dir = path_join(path_join(pm, "asr"), "whisper");
-		std::string found = first_file_with_ext(dir, ".bin", "large-v3");
-		if (found.empty()) found = first_file_with_ext(dir, ".bin", nullptr);
-		if (!found.empty()) return found;
-	}
-	return path_join(path_join(path_join(find_workspace_root(), "downloaded_models"), "whisper"), "ggml-large-v3.bin");
 }
 
-std::string AppConfig::auto_vad_model() {
-	const std::string pm = program_models_root();
-	if (!pm.empty()) {
-		const std::string beside = path_join(path_join(path_join(pm, "asr"), "silero"), "silero_vad.jit");
-		if (path_exists(beside)) return beside;
-	}
-	return path_join(path_join(path_join(find_workspace_root(), "downloaded_models"), "silero"), "silero_vad.jit");
+std::string AppConfig::auto_rvc_model() { return rvc_model_at(auto_rvc_root()); }
+std::string AppConfig::auto_rvc_index() { return rvc_index_at(auto_rvc_root()); }
+
+std::string AppConfig::auto_asr_dir(const std::string& relative) {
+	return resource("models/asr/" + relative, {path_join(find_workspace_root(), "downloaded_models/" + relative)});
 }
 
-std::string AppConfig::auto_ctc_model() {
-	const std::string pm = program_models_root();
-	if (!pm.empty()) {
-		const std::string dir = path_join(path_join(pm, "asr"), "wav2vec2");
-		const std::string beside = path_join(dir, "wav2vec2_zh_traced.pt");
-		if (path_exists(beside)) return beside;
-		const std::string any = first_file_with_ext(dir, ".pt", nullptr);
-		if (!any.empty()) return any;
+namespace {
+std::string asr_file(const std::string& folder, const std::string& name, const char* extension = nullptr) {
+	const auto root = find_workspace_root();
+	const auto relative = "models/asr/" + folder;
+	for (const auto& dir : {path_join(root, relative), path_join(exe_directory(), relative),
+	                         path_join(root, "downloaded_models/" + folder)}) {
+		const auto path = path_join(dir, name);
+		if (path_exists(path) && !is_directory(path)) return path;
+		if (extension) {
+			const auto other = first_file_with_ext(dir, extension, folder == "whisper" ? "large-v3" : nullptr);
+			if (!other.empty()) return other;
+		}
 	}
-	return path_join(path_join(path_join(find_workspace_root(), "downloaded_models"), "wav2vec2"), "wav2vec2_zh_traced.pt");
+	return path_join(path_join(root, relative), name);
 }
+}
+
+std::string AppConfig::auto_whisper_model() { return asr_file("whisper", "ggml-large-v3.bin", ".bin"); }
+std::string AppConfig::auto_vad_model() { return asr_file("silero", "silero_vad.jit"); }
+std::string AppConfig::auto_ctc_model() { return asr_file("wav2vec2", "wav2vec2_zh_traced.pt", ".pt"); }
 
 std::string AppConfig::auto_ctc_vocab() {
 	return path_join(path_parent(auto_ctc_model()), "vocab.json");
@@ -322,13 +294,13 @@ AppConfig AppConfig::defaults() {
 	c.root = find_workspace_root();
 	c.models_dir = auto_models_dir();
 	c.voices_dir = auto_voices_dir();
-	c.output_dir = path_join(path_join(c.root, "out"), "output_audio");
-	c.raw_dir = path_join(path_join(c.root, "audio_text"), "raw");
+	c.output_dir = path_join(c.root, "output");
+	c.raw_dir = resource("input", {path_join(c.root, "audio_text/raw")});
 	c.whisper_model = auto_whisper_model();
 	c.vad_model = auto_vad_model();
 	c.ctc_model = auto_ctc_model();
 	c.ctc_vocab = auto_ctc_vocab();
-	const std::string rvc_train_root = path_join(path_join(c.root, "out"), "rvc_train");
+	const std::string rvc_train_root = path_join(c.root, "training/rvc");
 	c.rvc_train_dataset = path_join(rvc_train_root, "dataset");
 	c.rvc_train_output = path_join(rvc_train_root, "models");
 	c.gsv_root = auto_gsv_root();
@@ -349,7 +321,9 @@ AppConfig AppConfig::load() {
 	const AppConfig fallback = c;   // 自动探测结果：设置里的坏路径回退到这里
 
 	std::map<std::string, std::string> kv;
-	std::ifstream f(utf8_to_wide(c.settings_path()), std::ios::binary);
+	const bool migrate = !path_exists(c.settings_path());
+	const auto source = migrate ? path_join(c.root, "out/gui/settings.ini") : c.settings_path();
+	std::ifstream f(to_path(source), std::ios::binary);
 	if (f) {
 		std::string line;
 		while (std::getline(f, line)) {
@@ -397,6 +371,10 @@ AppConfig AppConfig::load() {
 	if (const auto it = kv.find("min_confidence"); it != kv.end())
 		c.min_confidence = std::atof(it->second.c_str());
 	if (const auto it = kv.find("aligner"); it != kv.end() && !it->second.empty()) c.aligner = unescape(it->second);
+	for (auto [key, field] : {std::pair{"uvr_device", &c.uvr_device}, std::pair{"denoise_device", &c.denoise_device}}) {
+		if (const auto it = kv.find(key); it != kv.end())
+			*field = std::clamp(std::atoi(it->second.c_str()), 0, 2);
+	}
 	if (const auto it = kv.find("asr_gpu"); it != kv.end()) c.asr_gpu = std::atoi(it->second.c_str()) != 0;
 	if (const auto it = kv.find("slice_preset"); it != kv.end()) c.slice_preset = unescape(it->second);
 	if (const auto it = kv.find("gen_preset"); it != kv.end()) c.gen_preset = unescape(it->second);
@@ -674,16 +652,35 @@ AppConfig AppConfig::load() {
 		if (!value.empty() && !is_directory(value)) value = fallback_path;
 	};
 	const auto fix_file = [&](std::string& value, const std::string& fallback_path) {
-		if (!value.empty() && !path_exists(value)) value = fallback_path;
+		if (!value.empty() && (!path_exists(value) || is_directory(value))) value = fallback_path;
 	};
-	// gsv_root / gsv_models：工程被移动或手改成坏路径时回退默认（INTEGRATION §4.2 #14）
-	if (!is_directory(c.gsv_root)) {
-		const std::string in_workspace = path_join(c.root, "gsv_cpp");
-		const std::string legacy = path_join(path_parent(c.root), "gsv_cpp");
-		c.gsv_root = is_directory(in_workspace) ? in_workspace
-			: (is_directory(legacy) ? legacy : (is_directory(c.root) ? c.root : in_workspace));
+	// Only remap known defaults from the old settings file. A new explicit
+	// choice of the same path in config/settings.ini must survive restart.
+	if (migrate) {
+		const auto old_root = kv.contains("root") ? unescape(kv.at("root")) : c.root;
+		const auto migrate_default = [&](std::string& value, const std::string& old, const std::string& next) {
+			if (value == path_join(old_root, old) || value == path_join(c.root, old)) value = next;
+		};
+		const auto gsv_version = c.gsv_version == 1 ? "v5dev" : "v5turbo";
+		for (const std::string prefix : {"out/models/", "gsv_cpp/out/models/"}) {
+			migrate_default(c.gsv_models, prefix + gsv_version, auto_gsv_models(c.gsv_version));
+			migrate_default(c.gsv_frontend, prefix + "frontend", fallback.gsv_frontend);
+			migrate_default(c.gsv_uvr, prefix + "uvr", fallback.gsv_uvr);
+		}
+		migrate_default(c.output_dir, "out/output_audio", fallback.output_dir);
+		migrate_default(c.raw_dir, "audio_text/raw", fallback.raw_dir);
+		migrate_default(c.voices_dir, "audio_text/voices", fallback.voices_dir);
+		migrate_default(c.rvc_train_dataset, "out/rvc_train/dataset", fallback.rvc_train_dataset);
+		migrate_default(c.rvc_train_output, "out/rvc_train/models", fallback.rvc_train_output);
+		migrate_default(c.models_dir, "exported_models/longcat_3.5b", fallback.models_dir);
+		migrate_default(c.whisper_model, "downloaded_models/whisper/ggml-large-v3.bin", fallback.whisper_model);
+		migrate_default(c.vad_model, "downloaded_models/silero/silero_vad.jit", fallback.vad_model);
+		migrate_default(c.ctc_model, "downloaded_models/wav2vec2/wav2vec2_zh_traced.pt", fallback.ctc_model);
+		migrate_default(c.ctc_vocab, "downloaded_models/wav2vec2/vocab.json", fallback.ctc_vocab);
 	}
-	if (!is_directory(c.gsv_models)) c.gsv_models = fallback.gsv_models;
+	fix_dir(c.raw_dir, fallback.raw_dir);
+	fix_dir(c.gsv_root, fallback.gsv_root);
+	if (!kv.contains("gsv_models") || kv.at("gsv_models").empty() || !is_directory(c.gsv_models)) c.gsv_models = auto_gsv_models(c.gsv_version);
 	fix_dir(c.gsv_frontend, fallback.gsv_frontend);
 	fix_dir(c.gsv_uvr, fallback.gsv_uvr);
 	fix_dir(c.gsv_training_base, fallback.gsv_training_base);
@@ -692,18 +689,20 @@ AppConfig AppConfig::load() {
 	fix_file(c.whisper_model, fallback.whisper_model);
 	fix_file(c.vad_model, fallback.vad_model);
 	fix_file(c.ctc_model, fallback.ctc_model);
-	if (!path_exists(c.ctc_vocab)) c.ctc_vocab = fallback.ctc_vocab;
-	// rvc_root：非空但目录不存在 → 回退自动探测（dev 环境无程序目录模型时为空 = 未设置）
-	if (!c.rvc_root.empty() && !is_directory(c.rvc_root)) c.rvc_root = fallback.rvc_root;
-	fix_file(c.rvc_model, fallback.rvc_model);
-	fix_file(c.rvc_index, fallback.rvc_index);
+	if (!kv.contains("ctc_vocab") || !path_exists(c.ctc_vocab) || is_directory(c.ctc_vocab)) {
+		const auto adjacent = path_join(path_parent(c.ctc_model), "vocab.json");
+		c.ctc_vocab = path_exists(adjacent) ? adjacent : fallback.ctc_vocab;
+	}
+	fix_dir(c.rvc_root, fallback.rvc_root);
+	if (!kv.contains("rvc_model") || !path_exists(c.rvc_model) || is_directory(c.rvc_model))
+		c.rvc_model = rvc_model_at(c.rvc_root);
+	if (!kv.contains("rvc_index") || !path_exists(c.rvc_index) || is_directory(c.rvc_index))
+		c.rvc_index = rvc_index_at(c.rvc_root);
 	return c;
 }
 
-void AppConfig::save() const {
-	const std::string dir = path_join(path_join(root, "out"), "gui");
-	ensure_directory(path_join(root, "out"));
-	ensure_directory(dir);
+bool AppConfig::save() const {
+	ensure_directory(path_parent(settings_path()));
 	std::ostringstream out;
 	out << "root=" << escape(root) << '\n'
 	    << "models_dir=" << escape(models_dir) << '\n'
@@ -718,6 +717,8 @@ void AppConfig::save() const {
 	    << "recover_missed=" << (recover_missed ? 1 : 0) << '\n'
 	    << "min_confidence=" << min_confidence << '\n'
 	    << "aligner=" << escape(aligner) << '\n'
+	    << "uvr_device=" << uvr_device << '\n'
+	    << "denoise_device=" << denoise_device << '\n'
 	    << "asr_gpu=" << (asr_gpu ? 1 : 0) << '\n'
 	    << "strict_quality=" << (strict_quality ? 1 : 0) << '\n'
 	    << "slice_preset=" << escape(slice_preset) << '\n'
@@ -845,7 +846,7 @@ void AppConfig::save() const {
 	    << "gsv_use_cuda_graph=" << (gsv_use_cuda_graph ? 1 : 0) << '\n'
 	    << "selected_voice=" << escape(selected_voice) << '\n'
 	    << "script=" << escape(script) << '\n';
-	write_text_file(settings_path(), out.str());
+	return write_text_file(settings_path(), out.str());
 }
 
 } // namespace voc

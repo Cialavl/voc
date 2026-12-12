@@ -1,5 +1,3 @@
-#include <cmath>
-#include <cstdio>
 import std;
 import mkui;
 import voc.gui.desktop_state;
@@ -212,7 +210,6 @@ void draw_train_diagnostics(const RvcTrainDiagnostics& data) {
 } // namespace
 
 TrainPage::TrainPage(DesktopApp& a) : app(&a) {
-	const float fs = metrics::fontSize();
 	device_index = std::clamp(a.cfg.rvc_train_device, 0, 2);
 	applied_f0_method_ = a.cfg.rvc_train_f0_method;
 	dataset_mode_index = std::clamp(a.cfg.rvc_train_dataset_mode, 0, 3);
@@ -222,15 +219,12 @@ TrainPage::TrainPage(DesktopApp& a) : app(&a) {
 
 	root.marginX = 0.0f;
 	root.marginY = 0.0f;
-	root.spacing = fs * 0.90f;
 	setStretch(root.at<Id("trainParamsCard")>(), 1.0f);
 
 	// —— 左：资源 + 参数 + 操作 ——
 	{
 		auto& card = root.at<Id("trainParamsCard")>();
-		style_card(card, fs);
 		auto& col = card.child.at<Id("trainParamsScroll")>().at<Id("trainParamsCol")>();
-		col.spacing = fs * 0.42f;
 
 		auto& head = col.at<Id("trainParamsTitle")>();
 		head.title = "RVC 训练";
@@ -302,9 +296,7 @@ TrainPage::TrainPage(DesktopApp& a) : app(&a) {
 		};
 
 		auto& editor = col.at<Id("trainSpeakerEditor")>();
-		editor.spacing = fs * 0.34f;
 		auto& path_row = editor.at<Id("trainSpeakerPathRow")>();
-		path_row.spacing = fs * 0.36f;
 		auto& speaker_path = path_row.at<Id("trainSpeakerPath")>();
 		setStretch(speaker_path, 1.0f);
 		speaker_path.placeholder = "说话人音频目录";
@@ -327,7 +319,6 @@ TrainPage::TrainPage(DesktopApp& a) : app(&a) {
 		repeat.placeholder = "重复次数（正整数）";
 		repeat.onChange = [this](const std::string& value) { speaker_rows_[speaker_row_].repeat = value; };
 		auto& nav = editor.at<Id("trainSpeakerNav")>();
-		nav.spacing = fs * 0.30f;
 		nav.at<Id("trainSpeakerPrev")>().label = "上一行";
 		nav.at<Id("trainSpeakerPrev")>().onClick = [this] { if (speaker_row_ > 0) --speaker_row_; };
 		nav.at<Id("trainSpeakerNext")>().label = "下一行";
@@ -493,7 +484,6 @@ TrainPage::TrainPage(DesktopApp& a) : app(&a) {
 		segments.onChange = [&a](const std::int32_t&) { a.dirty_settings = true; };
 
 		auto& ganRow = col.at<Id("trainGanRow")>();
-		ganRow.spacing = fs * 0.5f;
 		ganRow.at<Id("trainGanLabel")>().text = "判别器 GAN 微调（MPD/MSD）";
 		ganRow.at<Id("trainGanLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(ganRow.at<Id("trainGanGrow")>(), 1.0f);
@@ -502,7 +492,6 @@ TrainPage::TrainPage(DesktopApp& a) : app(&a) {
 			a.dirty_settings = true;
 		};
 		auto& indexRow = col.at<Id("trainIndexRow")>();
-		indexRow.spacing = fs * 0.5f;
 		indexRow.at<Id("trainIndexLabel")>().text = "训练后构建 faiss index";
 		indexRow.at<Id("trainIndexLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(indexRow.at<Id("trainIndexGrow")>(), 1.0f);
@@ -511,7 +500,6 @@ TrainPage::TrainPage(DesktopApp& a) : app(&a) {
 			a.dirty_settings = true;
 		};
 		auto& hfRow = col.at<Id("trainHfRow")>();
-		hfRow.spacing = fs * 0.5f;
 		hfRow.at<Id("trainHfLabel")>().text = "高频保持（冻结底模蒸馏）";
 		hfRow.at<Id("trainHfLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(hfRow.at<Id("trainHfGrow")>(), 1.0f);
@@ -520,7 +508,6 @@ TrainPage::TrainPage(DesktopApp& a) : app(&a) {
 			a.dirty_settings = true;
 		};
 		auto& slicerRow = col.at<Id("trainSlicerRow")>();
-		slicerRow.spacing = fs * 0.5f;
 		slicerRow.at<Id("trainSlicerLabel")>().text = "官方 Slicer2 + 每切片归一化";
 		slicerRow.at<Id("trainSlicerLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(slicerRow.at<Id("trainSlicerGrow")>(), 1.0f);
@@ -530,7 +517,6 @@ TrainPage::TrainPage(DesktopApp& a) : app(&a) {
 		};
 
 		auto& resumeRow = col.at<Id("trainResumeRow")>();
-		resumeRow.spacing = fs * 0.5f;
 		resumeRow.at<Id("trainResumeLabel")>().text = "断点续训（中断后自动从最近 epoch 继续）";
 		resumeRow.at<Id("trainResumeLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(resumeRow.at<Id("trainResumeGrow")>(), 1.0f);
@@ -541,7 +527,6 @@ TrainPage::TrainPage(DesktopApp& a) : app(&a) {
 		};
 
 		auto& gradClipRow = col.at<Id("trainGradClipRow")>();
-		gradClipRow.spacing = fs * 0.5f;
 		gradClipRow.at<Id("trainGradClipLabel")>().text = "梯度裁剪（官方口径：默认关，只统计 norm）";
 		gradClipRow.at<Id("trainGradClipLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(gradClipRow.at<Id("trainGradClipGrow")>(), 1.0f);
@@ -553,7 +538,6 @@ TrainPage::TrainPage(DesktopApp& a) : app(&a) {
 
 		// P1-8 训练性能（task-27）：AMP / GPU 数据缓存 + 预算（默认关；仅 CUDA 训练可用）
 		auto& ampRow = col.at<Id("trainAmpRow")>();
-		ampRow.spacing = fs * 0.5f;
 		ampRow.at<Id("trainAmpLabel")>().text = "AMP（CUDA fp16 自动混合精度）";
 		ampRow.at<Id("trainAmpLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(ampRow.at<Id("trainAmpGrow")>(), 1.0f);
@@ -582,7 +566,6 @@ TrainPage::TrainPage(DesktopApp& a) : app(&a) {
 		ampInit.onChange = [&a](const float&) { a.dirty_settings = true; };
 
 		auto& cacheRow = col.at<Id("trainCacheRow")>();
-		cacheRow.spacing = fs * 0.5f;
 		cacheRow.at<Id("trainCacheLabel")>().text = "GPU 数据缓存（数据集常驻显存，提速）";
 		cacheRow.at<Id("trainCacheLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		setStretch(cacheRow.at<Id("trainCacheGrow")>(), 1.0f);
@@ -592,7 +575,6 @@ TrainPage::TrainPage(DesktopApp& a) : app(&a) {
 		};
 
 		auto& budgetRow = col.at<Id("trainCacheBudgetRow")>();
-		budgetRow.spacing = fs * 0.5f;
 		budgetRow.at<Id("trainCacheBudgetLabel")>().text = "GPU 数据缓存预算（MB，0=不限）";
 		budgetRow.at<Id("trainCacheBudgetLabel")>().textColor = mk::ColorSlot::TextDisabled;
 		sizeOf(budgetRow.at<Id("trainCacheBudgetLabel")>()).fixedWEm = 13.0f;
@@ -653,7 +635,6 @@ TrainPage::TrainPage(DesktopApp& a) : app(&a) {
 		stage.count = static_cast<int>(std::size(stages));
 
 		auto& actions = card.child.at<Id("trainActions")>();
-		actions.spacing = fs * 0.55f;
 		actions.at<Id("trainRun")>().label = "开始训练";
 		actions.at<Id("trainRun")>().onClick = [this, &a] { a.start_rvc_train(static_cast<RvcTrainStage>(stage_index)); };
 		actions.at<Id("trainCancel")>().label = "取消";
@@ -685,6 +666,7 @@ void TrainPage::save_speaker_rows() {
 }
 
 void TrainPage::draw_speaker_editor(SpeakerEditor& editor, float fs) {
+	editor.spacing = fs * kFormGapEm;
 	const auto& dataset_dir = app->cfg.rvc_train_dataset;
 	const auto source = dataset_dir.empty() ? std::string{} : rvc_speaker_source_path(dataset_dir);
 	if (source != speaker_source_) {
@@ -742,6 +724,7 @@ void TrainPage::draw_speaker_editor(SpeakerEditor& editor, float fs) {
 void TrainPage::draw(const Rect& r) {
 	if (!app) return;
 	DesktopApp& a = *app;
+	device_index = applied_device_index_ = a.cfg.rvc_train_device;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
@@ -789,6 +772,7 @@ void TrainPage::draw(const Rect& r) {
 
 	{
 		auto& actions = paramsCard.child.at<Id("trainActions")>();
+		style_action_row(actions, fs);
 		auto& run = actions.at<Id("trainRun")>();
 		const auto stage = static_cast<RvcTrainStage>(stage_index);
 		run.label = a.rvc_train.running ? "处理中…" : std::string("开始") + rvc_train_stage_name(stage);
@@ -805,15 +789,15 @@ void TrainPage::draw(const Rect& r) {
 
 		auto& open = actions.at<Id("trainOpenOut")>();
 		open.label = "输出目录";
-		apply_button_style(open, soft_button_style(fs, p.hover, rgba(p.text_muted)), fs);
+		apply_button_style(open, style_secondary(p, fs), fs);
 		auto& logs = actions.at<Id("trainOpenLogs")>();
 		setVisible(logs, is_directory(a.rvc_train.checkpoint_dir));
-		apply_button_style(logs, soft_button_style(fs, p.hover, rgba(p.text_muted)), fs);
+		apply_button_style(logs, style_secondary(p, fs), fs);
 
 		auto& use = actions.at<Id("trainUseModel")>();
 		use.label = "用此模型";
 		setEnabled(use, !a.rvc_train.running && a.rvc_train.done && !a.rvc_train.model_path.empty());
-		apply_button_style(use, soft_button_style(fs, p.hover, rgba(p.text_muted)), fs);
+		apply_button_style(use, style_secondary(p, fs), fs);
 
 	}
 

@@ -9,15 +9,11 @@ install(CODE "
         file(LOCK \"${workspace}/dist/.voc-package.lock\" GUARD PROCESS)
     endif ()" ${voc_runtime})
 install(TARGETS voc RUNTIME DESTINATION . ${voc_runtime})
-install(TARGETS voc_funasr_native RUNTIME DESTINATION . ${voc_runtime})
-install(FILES "${VOC_BIN_DIR}/funasr/punc/sherpa-onnx-c-api.dll" "${VOC_BIN_DIR}/funasr/punc/onnxruntime.dll"
-    DESTINATION funasr/punc ${voc_runtime})
-install(FILES "${VOC_BIN_DIR}/funasr/punc/onnxruntime.dll" DESTINATION . ${voc_runtime})
 install(FILES "${VOC_FUNASR_SOURCE_DIR}/LICENSE" DESTINATION funasr RENAME LICENSE.FunASR.txt ${voc_runtime})
 install(FILES "${PROJECT_SOURCE_DIR}/backend/inference/backends/llama_cpp/LICENSE.llama.cpp.txt"
     DESTINATION funasr ${voc_runtime})
-install(FILES "${PROJECT_SOURCE_DIR}/backend/inference/backends/sherpa_onnx/LICENSE.sherpa-onnx.txt"
-    DESTINATION funasr/punc ${voc_runtime})
+install(FILES "${PROJECT_SOURCE_DIR}/backend/models/onnxruntime/ct_transformer/LICENSE.sherpa-onnx.txt"
+    DESTINATION . ${voc_runtime})
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/README.txt" DESTINATION . ${voc_runtime})
 foreach (engine IN LISTS voc_release_engines)
     install(FILES "${VOC_BIN_DIR}/${engine}${CMAKE_SHARED_LIBRARY_SUFFIX}" DESTINATION . ${voc_runtime})
@@ -29,14 +25,17 @@ if (voc_ggml_gpu IN_LIST voc_release_engines OR voc_ct2_gpu IN_LIST voc_release_
         install(FILES "${VOC_BIN_DIR}/${dll}" DESTINATION . OPTIONAL ${voc_runtime})
     endforeach ()
 endif ()
-install(FILES "${VOC_BIN_DIR}/libiomp5md.dll" "${VOC_BIN_DIR}/COPYING.libsndfile"
+install(FILES "${VOC_OPENMP_RUNTIME}" DESTINATION . ${voc_runtime})
+install(FILES "${VOC_BIN_DIR}/COPYING.libsndfile"
     DESTINATION . OPTIONAL ${voc_runtime})
-install(DIRECTORY "${VOC_BIN_DIR}/onnxruntime-cpu" DESTINATION . OPTIONAL ${voc_runtime})
-if (voc_onnxruntime_gpu IN_LIST voc_release_engines)
-    install(DIRECTORY "${VOC_BIN_DIR}/onnxruntime-directml" DESTINATION . OPTIONAL ${voc_runtime})
-endif ()
 install(DIRECTORY "${VOC_BIN_DIR}/media" DESTINATION . OPTIONAL ${voc_runtime}
     PATTERN "gsv_hubert_audio.dll" EXCLUDE)
+if (TARGET rvc_m4a)
+    install(FILES "${RVC_FFMPEG_ROOT}/LICENSE.txt" DESTINATION media RENAME LICENSE.FFmpeg.txt ${voc_runtime})
+endif ()
+if (TARGET rvc AND EXISTS "${RVC_YAML_ROOT}/lib/yaml-cpp.lib" AND EXISTS "${RVC_YAML_ROOT}/include/yaml-cpp/yaml.h")
+    install(FILES "${PROJECT_SOURCE_DIR}/resources/rvc/LICENSE.yaml-cpp.txt" DESTINATION . ${voc_runtime})
+endif ()
 
 install(FILES "${PROJECT_SOURCE_DIR}/resources/rvc/pymss/LICENSE.PyMSS.txt" DESTINATION . ${voc_runtime})
 install(FILES "${PROJECT_SOURCE_DIR}/resources/gsv/LICENSE" DESTINATION .

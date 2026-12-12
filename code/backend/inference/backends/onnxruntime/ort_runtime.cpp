@@ -1,37 +1,18 @@
 module;
-#include <windows.h>
 #include <onnxruntime_c_api.h>
 #include <cpu_provider_factory.h>
 
-module voc.inference.backends.onnxruntime;
+module voc.inference.backends.onnxruntime.native;
 import std;
+import voc.inference.backends.onnxruntime;
 
-namespace voc::onnxruntime {
+namespace voc::onnxruntime::native {
 namespace {
-using Library = std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)>;
-
-Library load_library(const std::filesystem::path& path) {
-    return Library(path.is_absolute()
-        ? LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH)
-        : LoadLibraryW(path.c_str()), FreeLibrary);
-}
-
 void check(const OrtApi& api, OrtStatus* status) {
     if (status) {
         const std::unique_ptr<OrtStatus, decltype(api.ReleaseStatus)> error(status, api.ReleaseStatus);
         throw std::runtime_error(api.GetErrorMessage(status));
     }
-}
-
-std::string utf8(const std::filesystem::path& path) {
-    const auto value = path.u8string();
-    return {value.begin(), value.end()};
-}
-
-std::filesystem::path module_path(HMODULE module) {
-    std::wstring buffer(32768, L'\0');
-    const auto size = GetModuleFileNameW(module, buffer.data(), static_cast<DWORD>(buffer.size()));
-    return size && size < buffer.size() ? std::filesystem::path(buffer.substr(0, size)) : std::filesystem::path{};
 }
 
 TensorInfo describe(const OrtApi& api, const OrtTensorTypeAndShapeInfo* info, bool concrete) {
@@ -48,77 +29,38 @@ TensorInfo describe(const OrtApi& api, const OrtTensorTypeAndShapeInfo* info, bo
 } // namespace
 
 struct Runtime::State {
-    Library library{nullptr, FreeLibrary};
-    Library plugin{nullptr, FreeLibrary};
     const OrtApi* api = nullptr;
     using AppendCpu = decltype(&OrtSessionOptionsAppendExecutionProvider_CPU);
     AppendCpu cpu = nullptr;
     using AppendDml = OrtStatus*(ORT_API_CALL*)(OrtSessionOptions*, int);
     AppendDml native_directml = nullptr;
-    VocOrtDmlProvider directml{};
-    std::filesystem::path path;
     std::string version;
     std::unique_ptr<OrtEnv, decltype(OrtApi::ReleaseEnv)> env{nullptr, nullptr};
+    void create_environment(std::string_view log_id) {
+        OrtEnv* raw = nullptr;
+        const std::string id(log_id);
+        auto* status = api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, id.c_str(), &raw);
+        env = {raw, api->ReleaseEnv};
+        check(*api, status);
+    }
 };
 Runtime::Runtime(std::unique_ptr<State> state) : state_(std::move(state)) {}
 Runtime::~Runtime() = default;
 
-std::shared_ptr<Runtime> Runtime::load(std::span<const std::filesystem::path> candidates,
-                                       std::string_view log_id, std::uint32_t min_api,
-                                       const std::filesystem::path& directml_plugin) {
-    std::string errors;
-    for (const auto& candidate : candidates) {
-        try {
-            auto state = std::make_unique<State>();
-            state->library = load_library(candidate);
-            if (!state->library) {
-                const auto code = GetLastError();
-                throw std::runtime_error(std::format("LoadLibrary 失败 ({})", code));
-            }
-            using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
-            const auto get_base = reinterpret_cast<GetApiBase>(GetProcAddress(state->library.get(), "OrtGetApiBase"));
-            const auto* base = get_base ? get_base() : nullptr;
-            if (!base || !base->GetApi || !base->GetVersionString) throw std::runtime_error("OrtApiBase 不可用");
-            state->version = base->GetVersionString();
-            for (auto version = static_cast<std::uint32_t>(ORT_API_VERSION); version >= min_api && version > 0; --version) {
-                state->api = base->GetApi(version);
-                if (state->api) break;
-            }
-            if (!state->api) throw std::runtime_error(std::format("版本 {} 需要 API {}", state->version, min_api));
-            state->path = module_path(state->library.get());
-            state->cpu = reinterpret_cast<State::AppendCpu>(
-                GetProcAddress(state->library.get(), "OrtSessionOptionsAppendExecutionProvider_CPU"));
-            const auto append_dml = reinterpret_cast<State::AppendDml>(
-                GetProcAddress(state->library.get(), "OrtSessionOptionsAppendExecutionProvider_DML"));
-            if (directml_plugin.empty()) state->native_directml = append_dml;
-            else if (append_dml) {
-                state->plugin.reset(LoadLibraryExW(directml_plugin.c_str(), nullptr,
-                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32));
-                if (state->plugin) {
-                    const auto query = reinterpret_cast<VocOrtDmlProviderQuery>(
-                        GetProcAddress(state->plugin.get(), "voc_ort_dml_provider"));
-                    if (query && !query(voc_ort_dml_abi, &state->directml)) state->directml = {};
-                }
-            }
-            OrtEnv* env = nullptr;
-            const std::string id(log_id);
-            auto* status = state->api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, id.c_str(), &env);
-            state->env = {env, state->api->ReleaseEnv};
-            check(*state->api, status);
-            return std::shared_ptr<Runtime>(new Runtime(std::move(state)));
-        } catch (const std::runtime_error& error) {
-            errors += std::format("\n  - {}：{}", utf8(candidate), error.what());
-        }
-    }
-    throw std::runtime_error("无法加载可用的 ONNX Runtime" + errors);
+std::shared_ptr<Runtime> Runtime::create(const Bindings& bindings, std::string_view log_id) {
+    const auto* base = bindings.base ? bindings.base() : nullptr;
+    if (!base || !base->GetApi || !base->GetVersionString) throw std::runtime_error("OrtApiBase 不可用");
+    auto state = std::make_unique<State>();
+    state->version = base->GetVersionString();
+    state->api = base->GetApi(ORT_API_VERSION);
+    if (!state->api) throw std::runtime_error("ONNX Runtime API 版本不匹配");
+    state->cpu = bindings.cpu;
+    state->native_directml = bindings.dml;
+    state->create_environment(log_id);
+    return std::shared_ptr<Runtime>(new Runtime(std::move(state)));
 }
 const std::string& Runtime::version() const { return state_->version; }
-const std::filesystem::path& Runtime::path() const { return state_->path; }
-bool Runtime::supports_directml() const {
-    const auto& state = *state_;
-    return state.native_directml ||
-        (state.directml.supports && state.directml.append && state.directml.supports(state.library.get()));
-}
+bool Runtime::supports_directml() const { return state_->native_directml != nullptr; }
 
 struct Value::State {
     std::shared_ptr<Runtime> runtime;
@@ -172,12 +114,8 @@ struct Session::State {
             break;
         case Provider::DirectMl:
             if (!runtime->supports_directml()) throw std::runtime_error("ONNX Runtime DirectML EP 不可用");
-            if (library.native_directml) {
-                check(api, api.DisableMemPattern(options.get()));
-                check(api, library.native_directml(options.get(), config.adapter));
-            } else {
-                check(api, library.directml.append(&api, library.library.get(), options.get(), config.adapter));
-            }
+            check(api, api.DisableMemPattern(options.get()));
+            check(api, library.native_directml(options.get(), config.adapter));
             break;
         case Provider::Cuda: {
             OrtCUDAProviderOptions cuda{};
@@ -224,6 +162,22 @@ Session::Session(std::shared_ptr<Runtime> rt, std::span<const std::byte> buffer,
 Session::~Session() = default;
 std::vector<std::string> Session::input_names() const { return state_->names(true); }
 std::vector<std::string> Session::output_names() const { return state_->names(false); }
+std::string Session::metadata(const char* key) const {
+    const auto& api = state_->api;
+    OrtModelMetadata* raw = nullptr;
+    const auto status = api.SessionGetModelMetadata(state_->session.get(), &raw);
+    const std::unique_ptr<OrtModelMetadata, decltype(api.ReleaseModelMetadata)> metadata(raw, api.ReleaseModelMetadata);
+    check(api, status);
+    OrtAllocator* allocator = nullptr;
+    check(api, api.GetAllocatorWithDefaultOptions(&allocator));
+    char* data = nullptr;
+    const auto lookup = api.ModelMetadataLookupCustomMetadataMap(metadata.get(), allocator, key, &data);
+    auto release = [allocator](char* value) { allocator->Free(allocator, value); };
+    const std::unique_ptr<char, decltype(release)> owned(data, release);
+    check(api, lookup);
+    if (!data) throw std::runtime_error(std::format("ONNX 模型缺少元数据 {}", key));
+    return std::string(data);
+}
 TensorInfo Session::input_info(std::size_t index) const {
     const auto& api = state_->api;
     OrtTypeInfo* raw = nullptr;
@@ -265,4 +219,4 @@ std::vector<Value> Session::run(std::span<const char* const> inputs, std::span<c
     }
     return result;
 }
-} // namespace voc::onnxruntime
+} // namespace voc::onnxruntime::native

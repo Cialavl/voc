@@ -36,7 +36,7 @@ struct Options {
 
     // 非空时启用「一次 ASR + 全局单调对齐」（方案 B）；空则退回能量谷启发式
     std::string whisper_model;
-    bool asr_gpu = true;            // ASR 优先走 GPU 模块（voc_gpu.dll，不可用时自动回退 CPU）
+    bool asr_gpu = true;            // ASR 优先走 GPU 模块（voc_ggml_gpu.dll，不可用时自动回退 CPU）
     double min_confidence = 0.30;   // 对齐置信度低于此值的段不入库
 
     // 对齐器：v5 = 多特征 DP（miss/extra + 多维置信度）；v4 = 旧的语音岛全局指派（A/B 对照）

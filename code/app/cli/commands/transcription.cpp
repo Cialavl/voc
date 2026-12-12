@@ -81,32 +81,15 @@ int transcribe_command(const std::vector<std::string>& args) {
         std::println(stderr, "用法：voc transcribe --audio <wav> [--whisper 模型] [--language zh] [--out 文本] [--cpu]");
         return 1;
     }
-    if (whisper_model.empty()) {
-        whisper_model = "downloaded_models\\whisper\\ggml-large-v3.bin";
-        if (!voc::path_exists(whisper_model)) {
-            std::println(stderr, "找不到 whisper 模型（--whisper 指定）");
-            return 1;
-        }
-    }
-    auto audio = voc::vocsp::decode_audio(audio_path, 24000);
-    if (audio.empty()) {
-        std::println(stderr, "读不出音频：{}", audio_path);
+    voc::vocsp::Transcription transcript;
+    try {
+        transcript = voc::vocsp::transcribe_file(audio_path, whisper_model, language, force_cpu);
+    } catch (const std::exception& error) {
+        std::println(stderr, "{}", error.what());
         return 1;
     }
-    voc::vocsp::resample_sinc(audio, 16000);
-    std::string error;
-    auto asr = voc::vocsp::WhisperSession::open({.model_path = whisper_model,
-        .device = force_cpu ? voc::vocsp::WhisperDevice::Cpu : voc::vocsp::WhisperDevice::Auto}, error);
-    if (!asr) {
-        std::println(stderr, "whisper 初始化失败：{}", error);
-        return 1;
-    }
-    std::println("ASR 后端：{}", asr->backend_name());
-    voc::vocsp::AsrResult result;
-    if (!asr->transcribe(audio.mono, language, result, error)) {
-        std::println(stderr, "转写失败：{}", error);
-        return 1;
-    }
+    std::println("ASR 后端：{}", transcript.backend);
+    const auto& result = transcript.result;
     std::println("{}", result.text);
     std::println("");
     std::println("--- 时间戳（{} 个 token，音频 {:.1f}s）---", result.tokens.size(), result.seconds);

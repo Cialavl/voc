@@ -1,7 +1,6 @@
 module voc.cli;
 import std;
-import voc.inference.service.rvc;
-import voc.inference.separation;
+import voc.workflows.enhancement.separation_job;
 
 void print_separation_usage() {
     std::println("  voc separate --input <音频或目录> --model <权重或模型组> --out-dir <目录>");
@@ -39,7 +38,7 @@ int separate_command(std::span<const std::string> args) try {
         print_separation_usage();
         return 1;
     }
-    const auto result = voc::inference::separate(request, {}, [](const auto& event) {
+    const auto result = voc::run_separation(request, {}, [](const auto& event) {
         if (!event.message.empty()) std::println("{}", event.message);
     });
     std::println("分离成功 {} / {}，失败 {}", result.completed, result.total, result.failed);

@@ -5,7 +5,6 @@ module voc.cli;
 import std;
 import gsv;
 import voc.inference.service.rvc;
-import voc.training.gsv.gpu_client;
 import voc.workflows;
 import voc.foundation.paths;
 import voc.foundation.text;
@@ -38,7 +37,10 @@ bool cuda_option(const Arguments& args) {
 }
 
 void wait_for_gsv(voc::App& app, bool cancel) {
-    const auto deadline = std::chrono::steady_clock::now() + 180s;
+    // CPU v5dev can spend several minutes in a single CFM chunk without a
+    // progress event. Allow the same budget as the CPU training self-test.
+    const auto timeout = app.cfg.gsv_device == 0 ? 600s : 180s;
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
     bool requested = false;
     do {
         app.poll_gsv();
@@ -51,25 +53,21 @@ void wait_for_gsv(voc::App& app, bool cancel) {
     } while (std::chrono::steady_clock::now() < deadline);
     if (app.gsv_busy()) {
         app.cancel_gsv();
-        throw std::runtime_error("等待 GPT-SoVITS 合成结束超时");
+        throw std::runtime_error(std::format("等待 GPT-SoVITS 合成超过 {} 秒", timeout.count()));
     }
     if (cancel && (!requested || app.gsv.phase != voc::GsvState::Phase::Cancelled))
         throw std::runtime_error("合成未得到取消结果 " + app.gsv.error);
     if (!cancel && (!app.gsv.done || !std::filesystem::is_regular_file(voc::to_path(app.gsv.out_path))))
-        throw std::runtime_error("取消后重新合成失败 " + app.gsv.error);
+        throw std::runtime_error("GPT-SoVITS 合成失败 " + app.gsv.error);
 }
 
-int check_gsv_cancel(const Arguments& args) {
-    voc::App app;
-    struct StopGpuOnExit {
-        voc::App& app;
-        ~StopGpuOnExit() { app.stop_gsv_gpu(); }
-    } stop_gpu{app};
+void configure_gsv(voc::App& app, const Arguments& args, const std::string& output, bool cuda) {
     app.cfg = voc::AppConfig::load();
     app.cfg.gsv_models = read_option(args, "--models");
+    if (args.contains("--frontend")) app.cfg.gsv_frontend = read_option(args, "--frontend");
     app.cfg.gsv_ref_wav = read_option(args, "--ref");
     app.cfg.gsv_ref_text = voc::trim_copy(voc::read_text_file(read_option(args, "--ref-text")));
-    app.cfg.output_dir = read_option(args, "--out");
+    app.cfg.output_dir = output;
     app.cfg.gsv_gpt_weights.clear();
     app.cfg.gsv_sovits_weights.clear();
     app.cfg.gsv_sovits_base.clear();
@@ -77,11 +75,7 @@ int check_gsv_cancel(const Arguments& args) {
     app.cfg.gsv_semantic_streaming = false;
     app.cfg.gsv_return_fragment = false;
     app.cfg.gsv_split = "cut5";
-    const bool cuda = cuda_option(args);
     app.cfg.gsv_device = cuda ? 1 : 0;
-    const auto output = voc::to_path(app.cfg.output_dir);
-    if (std::filesystem::exists(output) && !std::filesystem::is_empty(output))
-        throw std::invalid_argument("取消自检需要空输出目录");
     app.models = voc::scan_models(app.cfg);
     if (cuda) {
         app.probe_gsv_device();
@@ -92,6 +86,15 @@ int check_gsv_cancel(const Arguments& args) {
         }
         if (!app.gsv_support || !app.gsv_support->infer) throw std::runtime_error("GSV CUDA 合成模块不可用");
     }
+}
+
+int check_gsv_cancel(const Arguments& args) {
+    voc::App app;
+    const bool cuda = cuda_option(args);
+    const auto output = voc::to_path(read_option(args, "--out"));
+    if (std::filesystem::exists(output) && !std::filesystem::is_empty(output))
+        throw std::invalid_argument("取消自检需要空输出目录");
+    configure_gsv(app, args, voc::wide_to_utf8(output.wstring()), cuda);
     for (int i = 0; i < 12; ++i)
         app.cfg.gsv_text += "欢迎使用声匠。我们正在检查取消之后能否继续使用同一个会话。";
     if (!app.gsv_can_run() || !app.start_gsv()) throw std::runtime_error("无法启动 GSV 取消自检");
@@ -133,27 +136,45 @@ int check_gsv_training(std::string_view kind, const Arguments& args) {
     options.epochs = integer_option(args, "--epochs", "1", 1);
     options.max_steps = integer_option(args, "--max-steps", "5", 1);
     options.cuda = cuda_option(args);
-    if (options.cuda && !voc::training::gpu_training_available({}))
+    if (options.cuda && !voc::query_training_devices(voc::TrainingModel::Gsv).cuda)
         throw std::runtime_error("GSV CUDA 训练模块不可用");
     const auto report = options.output / "train_report.txt";
     if (std::filesystem::exists(report)) throw std::invalid_argument("请为每次验证指定新的训练输出目录");
     const bool resumed = options.resume;
     const bool cuda = options.cuda;
     const bool save_weights = options.save_weights;
-    voc::TrainingJob job;
-    job.start(std::move(options), "GSV 训练自检", cuda);
-    const auto deadline = std::chrono::steady_clock::now() + 600s;
-    while (job.busy() && std::chrono::steady_clock::now() < deadline) {
+    const bool cancel = integer_option(args, "--cancel", "0", 0, 1) == 1;
+    voc::TrainingStatus status;
+    {
+        voc::TrainingJob job;
+        job.start(std::move(options), "GSV 训练自检", cuda);
+        const auto deadline = std::chrono::steady_clock::now() + 600s;
+        bool requested = false;
+        while (job.busy() && std::chrono::steady_clock::now() < deadline) {
+            for (const auto& event : job.drain()) std::println("{}", event.text);
+            if (cancel && !requested && job.snapshot().global_step > 0) {
+                job.cancel();
+                requested = true;
+            }
+            std::this_thread::sleep_for(10ms);
+        }
         for (const auto& event : job.drain()) std::println("{}", event.text);
-        std::this_thread::sleep_for(100ms);
+        if (job.busy()) {
+            job.cancel();
+            throw std::runtime_error("等待 GSV 训练完成超时");
+        }
+        status = job.snapshot();
     }
-    for (const auto& event : job.drain()) std::println("{}", event.text);
-    if (job.busy()) {
-        job.cancel();
-        throw std::runtime_error("等待 GSV 训练完成超时");
+    if (cancel) {
+        if (!status.cancelled || status.global_step <= 0 || status.device != (cuda ? "cuda" : "cpu"))
+            throw std::runtime_error("GSV 训练未报告预期的取消、设备和进度");
+        std::println("[OK] GSV {} 在 {} 个批次后取消", status.device, status.global_step);
+        return 0;
     }
-    const auto status = job.snapshot();
     if (!status.completed) throw std::runtime_error(status.message);
+    if (status.device != (cuda ? "cuda" : "cpu") || status.global_step <= 0 ||
+        status.checkpoint.empty() || !std::filesystem::is_regular_file(voc::to_path(status.checkpoint)))
+        throw std::runtime_error("GSV 训练服务未返回实际设备、进度或检查点");
     if (!std::filesystem::is_regular_file(report))
         throw std::runtime_error("训练完成后缺少报告");
     const auto report_path = voc::wide_to_utf8(report.wstring());
@@ -161,6 +182,8 @@ int check_gsv_training(std::string_view kind, const Arguments& args) {
     if (resumed && !report_text.contains("resume_from="))
         throw std::runtime_error("训练报告未记录恢复断点");
     if (save_weights) {
+        if (status.weights.empty() || !std::filesystem::is_regular_file(voc::to_path(status.weights)))
+            throw std::runtime_error("GSV 训练服务未返回导出权重");
         constexpr std::string_view key = "shared_weights=";
         const auto position = report_text.rfind(key);
         if (position == std::string::npos)
@@ -171,7 +194,123 @@ int check_gsv_training(std::string_view kind, const Arguments& args) {
             throw std::runtime_error("训练报告中的导出权重文件不存在");
         std::println("[OK] GSV {} 已导出推理权重 {}", kind, weights);
     }
-    std::println("[OK] GSV {} {} {}", kind, resumed ? "续跑完成" : "训练完成", report_path);
+    std::println("[OK] GSV {} {} {} 步数 {} 检查点 {}", kind, status.device,
+                 resumed ? "续跑完成" : "训练完成", status.global_step, status.checkpoint);
+    if (args.contains("--infer-out")) {
+        voc::App app;
+        configure_gsv(app, args, read_option(args, "--infer-out"), cuda);
+        if (save_weights) {
+            if (kind == "s1") app.cfg.gsv_gpt_weights = status.weights;
+            else {
+                app.cfg.gsv_sovits_weights = status.weights;
+                app.cfg.gsv_sovits_base = read_option(args, "--base");
+            }
+            std::println("使用训练导出权重进行同进程合成 {}", status.weights);
+        }
+        app.cfg.gsv_text = "欢迎使用声匠。";
+        if (!app.gsv_can_run() || !app.start_gsv()) throw std::runtime_error("无法启动训练后的 GSV 合成");
+        wait_for_gsv(app, false);
+        std::println("[OK] GSV 同进程合成 {}", app.gsv.out_path);
+    }
+    return 0;
+}
+
+int check_rvc_training(const Arguments& args) {
+    const bool cuda = cuda_option(args);
+    const bool resume = integer_option(args, "--resume", "0", 0, 1) == 1;
+    const bool cancel = integer_option(args, "--cancel", "0", 0, 1) == 1;
+    const auto devices = voc::query_training_devices(voc::TrainingModel::Rvc);
+    if (cuda ? !devices.cuda : !devices.cpu)
+        throw std::runtime_error(cuda ? devices.cuda_error : "RVC CPU 训练模块不可用");
+    const auto media = read_option(args, "--media");
+    const auto root = read_option(args, "--rvc-root");
+    const auto output = voc::to_path(read_option(args, "--out"));
+    voc::RvcTrainOptions options;
+    options.media_path = media;
+    options.assets_root = root;
+    options.base_model = read_option(args, "--base");
+    options.dataset_dir = voc::wide_to_utf8((output / "dataset").wstring());
+    options.checkpoint_dir = voc::wide_to_utf8((output / "checkpoints").wstring());
+    options.output_model = voc::wide_to_utf8((output / "trained.pth").wstring());
+    options.stage = resume ? voc::RvcTrainStage::Model : voc::RvcTrainStage::All;
+    options.epochs = integer_option(args, "--epochs", resume ? "2" : "1", 1);
+    options.batch_size = 1;
+    options.max_segments = 1;
+    options.n_process = 1;
+    options.use_cuda = cuda;
+    options.use_gan = false;
+    options.build_index = false;
+    options.amp_mode = 2;
+    options.save_every_epoch = 1;
+    options.save_weights = true;
+    // Keep the initial checkpoint so a second invocation can resume it.
+    options.resume = true;
+    voc::RvcTrainOutcome outcome;
+    std::int64_t step = 0;
+    bool requested = false;
+    {
+        voc::RvcTrainRunner runner;
+        if (!runner.start(std::move(options))) throw std::runtime_error("无法启动 RVC 训练");
+        const auto deadline = std::chrono::steady_clock::now() + 600s;
+        const auto poll = [&] {
+            for (const auto& event : runner.drain_lines()) std::println("{}", event.text);
+            for (const auto& point : runner.drain_diagnostics().points) step = std::max(step, point.step);
+            voc::RvcTrainProgress progress;
+            if (runner.take_progress(progress) && cancel && !requested && progress.fraction > 0) {
+                requested = true;
+                runner.cancel();
+            }
+        };
+        while (runner.running() && std::chrono::steady_clock::now() < deadline) {
+            poll();
+            std::this_thread::sleep_for(10ms);
+        }
+        poll();
+        if (!runner.take_outcome(outcome)) {
+            runner.cancel();
+            throw std::runtime_error("等待 RVC 训练完成超时");
+        }
+    }
+    if (cancel) {
+        if (!requested || !outcome.cancelled) throw std::runtime_error("RVC 训练未报告预期的取消和进度");
+        std::println("[OK] RVC 训练阶段取消");
+        return 0;
+    }
+    if (!outcome.ok) throw std::runtime_error(outcome.error);
+    if (outcome.device != (cuda ? "cuda" : "cpu") || step != (resume ? 2 : 1) ||
+        !voc::path_exists(outcome.model_path) ||
+        !std::filesystem::is_regular_file(voc::to_path(outcome.checkpoint_dir) / std::format("G_{}.pth", step)))
+        throw std::runtime_error("RVC 训练服务未返回预期的设备、步数或产物");
+    std::println("[OK] RVC {} 步数 {} 检查点 {}", outcome.device, step, outcome.checkpoint_dir);
+    if (args.contains("--infer-out")) {
+        voc::RvcRunner runner;
+        voc::RvcOptions conversion;
+        conversion.input_wav = media;
+        conversion.output_wav = read_option(args, "--infer-out");
+        conversion.rvc_root = root;
+        conversion.model_path = outcome.model_path;
+        conversion.use_cuda = cuda;
+        conversion.index_rate = 0;
+        if (!runner.start(std::move(conversion))) throw std::runtime_error("无法启动训练后的 RVC 变声");
+        const auto deadline = std::chrono::steady_clock::now() + 180s;
+        while (runner.running() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(20ms);
+        bool gpu_conversion = false;
+        for (const auto& event : runner.drain_lines()) {
+            std::println("{}", event.text);
+            gpu_conversion = gpu_conversion || event.text.starts_with("[GPU] 使用运行时模块");
+            if (cuda && event.text.starts_with("CUDA 不可用"))
+                throw std::runtime_error(event.text);
+        }
+        voc::RvcOutcome converted;
+        if (!runner.take_outcome(converted)) {
+            runner.cancel();
+            throw std::runtime_error("等待 RVC 变声完成超时");
+        }
+        if (!converted.ok || !voc::path_exists(converted.out_path)) throw std::runtime_error(converted.error);
+        if (cuda && !gpu_conversion) throw std::runtime_error("RVC 变声未调用 CUDA DLL");
+        std::println("[OK] RVC 同进程变声 {}", converted.out_path);
+    }
     return 0;
 }
 
@@ -201,6 +340,7 @@ int integration_selftest(std::span<const std::string> args) {
         }
         if (action == "--gsv-cancel") return check_gsv_cancel(options);
         if (action == "--gsv-train") return check_gsv_training(args[1], options);
+        if (action == "--rvc-train") return check_rvc_training(options);
         return check_rvc_duplex(options);
     } catch (const std::exception& error) {
         std::println(stderr, "[FAIL] {}", error.what());

@@ -1,6 +1,3 @@
-module;
-#include <cmath>
-
 module voc.gui.application;
 import std;
 import mkui;

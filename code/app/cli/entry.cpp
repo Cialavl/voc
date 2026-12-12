@@ -11,7 +11,6 @@ module;
 #include <shellapi.h>
 
 #include <cstdio>
-#include <cstdlib>
 
 module voc.cli;
 import std;
@@ -27,11 +26,12 @@ void print_usage() {
     std::println("      自检：WAV 往返 / 文本处理 / 能量谷 / profile.pt / 媒体解码 / 分割");
     std::println("  voc selftest --gsv-cancel --models <模型目录> --ref <WAV> --ref-text <TXT> --out <空目录> --device cpu|cuda");
     std::println("  voc selftest --gsv-train s1|s2-lora --dataset <目录> --frontend <目录> --graphs <目录> --out <目录>");
+    std::println("  voc selftest --rvc-train --media <音频> --rvc-root <目录> --base <权重> --out <目录>");
     std::println("      [--base <S2底模>] [--resume-from <断点>] [--epochs 1] [--max-steps 5] [--device cpu|cuda] [--save-weights 0|1]");
     std::println("  voc selftest --rvc-duplex --rvc-root <目录> --rvc-model <权重> --out <日志前缀> [--seconds 8] [--device cpu|cuda]");
     std::println("");
     std::println("  voc models");
-    std::println("      打印模型加载路径解析结果（程序目录 models 自动探测 / 手动指定）与区块状态");
+    std::println("      打印模型加载路径解析结果（工作区 models 自动探测 / 手动指定）与区块状态");
     std::println("");
     std::println("  voc slice --raw <素材目录> --out <切片输出目录> [--preset quick|standard|high] [--whisper <模型>] [--asr-cache <目录>] [--diagnostics <诊断.tsv>] [--cpu]");
     std::println("      只做语音切片：按台词/静音切分，输出 <out>/<角色>/<切片>/source.wav + source.txt（不生成音色包）");

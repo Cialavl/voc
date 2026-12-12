@@ -1,8 +1,3 @@
-module;
-#include <cmath>
-#include <cstdio>
-#include <cstdlib>
-#include <ctime>
 module voc.gui.pages.longcat.workshop.slice_editor.page_slice_workbench;
 import std;
 import mkui;

@@ -24,10 +24,8 @@ endforeach ()
 
 message(STATUS "CTranslate2 CPU: ${VOC_CT2_CPU_ROOT}")
 add_library(voc_ct2_cpu STATIC model.cpp)
+voc_configure_msvc(voc_ct2_cpu)
 target_sources(voc_ct2_cpu PUBLIC FILE_SET CXX_MODULES FILES model.ixx)
 target_link_libraries(voc_ct2_cpu PRIVATE ${ct2_cpu_libraries} "${OPENBLAS_ROOT}/lib/openblas.lib")
 include("${CMAKE_CURRENT_LIST_DIR}/sdk_headers.cmake")
 voc_ct2_sdk_headers(voc_ct2_cpu "${VOC_CT2_CPU_ROOT}/include")
-
-add_subdirectory("${PROJECT_SOURCE_DIR}/backend/inference/models/whisper/ctranslate2"
-    "${CMAKE_CURRENT_BINARY_DIR}/whisper_model")

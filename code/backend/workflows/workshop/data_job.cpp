@@ -4,11 +4,30 @@ import gsv;
 import voc.training.service;
 
 import voc.foundation.text;
+import voc.foundation.paths;
 
 extern "C++" {
 namespace voc {
 using gsv::i18n::gsv_caption;
 using gsv::i18n::gsv_format;
+
+std::string review_annotations(const std::string& input, const std::string& output, bool in_place,
+                               std::stop_token stop, const gsv::train::AnnotationView& view) {
+    namespace fs = std::filesystem;
+    const auto source = to_path(input);
+    auto target = source;
+    if (!in_place) {
+        const auto folder = to_path(output);
+        const auto base = source.stem().wstring() + L".reviewed";
+        const auto extension = source.extension().wstring();
+        target = folder / (base + extension);
+        for (int suffix = 2; !stop.stop_requested() && fs::exists(target); ++suffix)
+            target = folder / (base + L"-" + std::to_wstring(suffix) + extension);
+    }
+    if (stop.stop_requested()) return {};
+    const gsv::train::AnnotationOptions request{.input = source, .output = target, .in_place = in_place};
+    return edit_gsv_annotations(request, view) ? wide_to_utf8(fs::absolute(target).wstring()) : std::string{};
+}
 
 DataProgress DataJob::snapshot() const {
     std::lock_guard lock(mutex_);

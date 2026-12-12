@@ -1,6 +1,3 @@
-module;
-#include <cstdio>
-
 // 运行日志页：mkui 控件树（Card + 行 + 按钮 + ChildRegion）
 // 日志行是流式文本（时间戳 + 按级别着色 + 自动滚到底）：
 //   - 按行用 mkui 画布（Canvas）手工排版（时间戳固定宽 + 正文同一行）；
