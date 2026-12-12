@@ -1,5 +1,6 @@
 module;
 #include <torch/torch.h>
+#include <torch/script.h>
 
 #include <cmath>
 #include <cstdint>
@@ -124,6 +125,198 @@ void check_multichannel_wav(const Events& events, const std::string& dir) {
     }
 }
 
+void check_editing(const Events& events, const std::string& tmp) {
+    SliceProject p;
+    p.pcm = SliceSamples::analyze(synth_speech_like(SliceProject::kEditRate));
+    p.character = "test";
+    whisper::AsrResult words;
+    words.tokens = {{"一", 0.1, 1.0}, {"二。", 1.4, 2.2}, {"三", 2.6, 3.7}};
+    const auto standalone = slice_analysis::segment_transcript(*p.pcm, words, {});
+    report(events, standalone.size() == 2 && standalone[0].text == "一二。" && standalone[0].confidence < 0 &&
+        standalone[0].end > 2.2 && standalone[0].end <= 2.35 && standalone[1].start >= 2.45 &&
+        standalone[1].start < 2.6, "独立 ASR 低谷保护尾音并保留长停顿");
+    const std::vector<float> speech(140, 1.f);
+    const auto uncertain = slice_analysis::segment_transcript(*p.pcm, words, speech);
+    report(events, uncertain.size() == 2 && uncertain[0].end == 2.2 && uncertain[1].start == 2.6 &&
+        !uncertain[0].review_reason.empty(), "VAD 否决切点时保留词边界并提示复核");
+    words.tokens = {{std::string("华").substr(0, 1), .1, .3}, {std::string("华").substr(1), 1., 1.3}};
+    const auto joined = slice_analysis::segment_transcript(*p.pcm, words, {});
+    report(events, joined.size() == 1 && joined.front().text == "华", "转写断句不切开 UTF-8 字符");
+    words.tokens = {{"甲", .1, 2.21}, {"乙", 2.5, 3.9}, {"丙", 3.9, 6.1}, {"丁", 6.1, 7.0}};
+    auto signal = synth_speech_like(24000);
+    signal.resize(8 * 24000, .25f);
+    auto long_pcm = SliceSamples::analyze(std::move(signal));
+    const auto long_line = slice_analysis::segment_transcript(*long_pcm, words, {});
+    report(events, long_line.size() == 2 && long_line[0].text == "甲" && long_line[1].text == "乙丙丁",
+        "超长句回找较早的自然停顿");
+    p.cuts = {{1, 0, 1, "A"}, {2, 1, 2, "B"}, {3, 2.25, 3, "C"}};
+    p.recheck();
+    int row = 1;
+    std::string error;
+    SliceEdit edit{SliceAction::Adjust, 1, 24001, 48001, "B"};
+    const bool adjusted = p.apply(edit, row, error);
+    report(events, adjusted && p.cuts[0].end == 1.0 && p.cuts[2].start == 2.25, "独立边界不改邻段");
+    edit.first = 23999;
+    edit.link_shared = true;
+    report(events, !p.apply(edit, row, error) && SliceProject::sample(p.cuts[1].start) == 24001,
+           "禁止跨越间隙造成单采样重叠");
+    edit.first = 24000;
+    p.apply(edit, row, error);
+    edit.first = 23760;
+    report(events, p.apply(edit, row, error) && p.cuts[0].end == p.cuts[1].start && p.cuts[2].start == 2.25,
+           "只联动原本共用的边界");
+    edit.last = 96001;
+    const bool past = !p.apply(edit, row, error);
+    edit.last = edit.first;
+    report(events, past && !p.apply(edit, row, error), "拒绝越界和空区间");
+    edit = {SliceAction::Split, 1, 36000, 0, "B"};
+    const bool rejected = !p.apply(edit, row, error);
+    edit.right_text = "D";
+    report(events, rejected && p.apply(edit, row, error) && p.cuts[1].text == "B" && p.cuts[2].text == "D",
+           "切分须确认两段文本");
+    auto merged = p;
+    report(events, merged.apply({SliceAction::MergePrevious, 2}, row, error) &&
+           merged.cuts[1].text == "B D" && SliceProject::sample(merged.cuts[1].end) == 48001, "合并保留两段文本");
+    report(events, p.apply({SliceAction::Remove, 2}, row, error) && p.cuts[1].end == 1.5 && p.cuts[2].start == 2.25,
+           "删除保留原空档");
+    auto overlap = p;
+    overlap.cuts = {{1, 0, 3, "A"}, {2, 0, 1, "B"}, {3, 1, 2, "C"}, {4, 2, 2.5, "D"}, {5, 3, 4, "E"}};
+    overlap.recheck();
+    const auto overlapping = [](const SliceCut& cut) {
+        return std::ranges::any_of(cut.issues, [](const auto& issue) { return issue.code == "overlap"; });
+    };
+    report(events, std::ranges::count_if(overlap.cuts, overlapping) == 4 && !overlapping(overlap.cuts.back()) &&
+        !overlap.validate_export(error), "同起点、嵌套、跨多段重叠与相接边界");
+
+    p.cuts = {{1, SliceProject::seconds(1), SliceProject::seconds(24578), "test"}};
+    p.cuts.front().source_block = 7;
+    p.cuts.front().recognized_text = "heard";
+    p.excluded = {"漏句"};
+    p.recheck();
+    const auto path = path_join(tmp, "edit.json");
+    SliceProject loaded;
+    report(events, p.save_json(path, error) && loaded.load_json(path, error) &&
+        loaded.cuts.size() == 1 && loaded.cuts.front().start == p.cuts.front().start &&
+        loaded.cuts.front().end == p.cuts.front().end && !loaded.cuts.front().approximate &&
+        loaded.excluded == p.excluded && loaded.cuts.front().source_block == 7 &&
+        loaded.cuts.front().text == "test" && loaded.cuts.front().recognized_text == "heard",
+        "JSON 采样序号、原文段号、导出台词与独立转写往返");
+    write_text_file(path, R"({"version":1,"cuts":[{"start":0.2,"end":1.6,"text":"legacy"}]})");
+    report(events, loaded.load_json(path, error) && loaded.cuts.front().approximate &&
+        loaded.cuts.front().end == 1.6, "旧 JSON 保留近似标记");
+    const auto dir = path_join(tmp, "edit");
+    const auto gsv = path_join(tmp, "gsv");
+    const bool saved = p.export_longcat(dir, "test", error) && p.export_gsv(gsv, "test", "zh", error);
+    report(events, saved && read_wav(path_join(dir, "test/1_0ms/source.wav")).mono.size() == 24577 &&
+        std::abs(static_cast<double>(read_wav(path_join(gsv, "test_1.wav")).mono.size()) - 24577.0 * 4 / 3) <= 1,
+        "原始 WAV 及 GSV 样本数");
+    report(events, saved && loaded.import_slice_output(dir, "test", error) && !loaded.cuts[0].approximate &&
+        loaded.cuts[0].start == p.cuts[0].start && loaded.cuts[0].end == p.cuts[0].end &&
+        loaded.cuts[0].source_block == 7, "切片目录采样范围与原文段号往返");
+
+    // 工作台提交只读 PCM 后不应再尝试从虚拟文件名解码。
+    Options options;
+    options.raw_dir = path_join(tmp, "raw");
+    options.voices_dir = path_join(tmp, "generated");
+    options.slice_only = true;
+    options.character = "test";
+    options.min_confidence = options.min_seconds = options.min_snr_db = 0;
+    ensure_directory(path_join(options.raw_dir, options.character));
+    options.editor = {options.character, "already-decoded.wav", path_join(tmp, "transcript.txt"), p.pcm};
+    const auto role = path_join(options.raw_dir, options.character);
+    write_text_file(path_join(role, "notes.txt"), "备注");
+    write_text_file(path_join(role, "test.txt"), "角色台词");
+    write_text_file(path_join(role, "take.txt"), "媒体台词");
+    report(events, slice_analysis::find_transcript(role, "take.wav", "test", error) == path_join(role, "take.txt") &&
+        slice_analysis::find_transcript(role, "unknown.wav", "test", error) == path_join(role, "test.txt") &&
+        slice_analysis::find_transcript(role, "unknown.wav", "other", error).empty() && !error.empty(),
+        "台词优先同名媒体、角色名，多份无匹配时不猜测");
+    const std::string verbatim = "第“ABC”段测试。";
+    write_text_file(options.editor.transcript, verbatim + "\n\n" + verbatim + "\n");
+    const auto summary = generate(options, {});
+    const bool roundtrip = loaded.import_slice_output(options.voices_dir, "test", error);
+    report(events, summary.failed == 0 && !summary.cuts.empty() && roundtrip &&
+        summary.cuts.size() + summary.excluded.size() == 2 &&
+        std::ranges::equal(summary.cuts, loaded.cuts, [&](const SliceCut& a, const SliceCut& b) {
+            return a.start == b.start && a.end == b.end && a.text == verbatim && b.text == verbatim &&
+                   a.source_block > 0 && a.source_block == b.source_block;
+        }), "同文不同段按原文编号交付，保留引号和大小写");
+    options.min_seconds = 100;
+    const auto filtered = generate(options, {});
+    report(events, filtered.cuts.empty() && filtered.excluded.size() == 2 &&
+        filtered.excluded[0].starts_with("原文 1") && filtered.excluded[1].starts_with("原文 2") &&
+        filtered.excluded[1].ends_with(verbatim), "未收录台词依原文顺序逐条保留");
+}
+
+void check_script_recovery(const Events& events) {
+    // 两秒对白，只有首尾各 100 ms 和句内 60 ms 为停顿。两端静音本身不能证明底噪低。
+    constexpr int frame = 480;
+    std::vector<float> audio(100 * frame, .10f);
+    std::fill_n(audio.begin(), 5 * frame, .001f);
+    std::fill_n(audio.end() - 5 * frame, 5 * frame, .001f);
+    QualityOptions options;
+    options.verify_dense_speech = true;
+    report(events, !measure_quality(audio, 24000, options).ok, "只补首尾静音不能绕过信噪比检查");
+    std::fill_n(audio.begin() + 46 * frame, 3 * frame, .003f);
+    const auto dense = measure_quality(audio, 24000, options);
+    report(events, !measure_quality(audio, 24000, {}).ok && dense.ok && dense.used_pause_noise &&
+                   dense.snr_db > 30 && dense.snr_db < 31, "密集对白按首尾和句内三处停顿复测底噪");
+    options.min_snr_db = 35;
+    report(events, !measure_quality(audio, 24000, options).ok, "停顿复测保留配置的信噪比下限");
+    options.min_snr_db = 10;
+    std::fill_n(audio.begin() + 46 * frame, 3 * frame, .045f);
+    report(events, !measure_quality(audio, 24000, options).ok, "句中持续噪声不得按安静停顿放行");
+
+    EnergyTrace trace;
+    trace.frames.resize(201, 0.f);
+    std::fill_n(trace.frames.begin() + 50, 100, .1f);
+    const std::vector<float> vad(64, .94f);
+    const std::vector<SpeechIsland> islands{{0, 2}};
+    const std::vector<std::string> blocks{"一二三四", "五六七八"};
+    AlignV5Result aligned;
+    auto& row = aligned.segments.emplace_back();
+    row.start = 0;
+    row.end = 48000;
+    row.quality.text = 1;
+    row.quality.vad = .94f;
+    auto evaluate = [&] { rescore_alignment(aligned, blocks, islands, trace, &vad, {}); };
+    evaluate();
+    const bool unverified = row.quality.decision != Decision::Accepted;
+    row.quality.ctc_available = true;
+    row.quality.ctc = .75f;
+    evaluate();
+    const bool verified = row.quality.decision == Decision::Accepted && row.start == 0 && row.end == 48000;
+    row.quality.text = .3f;
+    evaluate();
+    report(events, unverified && verified && row.quality.decision == Decision::Rejected,
+           "慢句复测须有原文覆盖证据，保留原始边界且不放行错词");
+}
+
+void check_profile_tail(const Events& events, const std::string& tmp) {
+    torch::NoGradGuard guard;
+    std::optional<torch::jit::Module> encoder;
+    if (const auto* path = std::getenv("VOC_TEST_LONGCAT_ENCODER"); path && *path)
+        encoder.emplace(torch::jit::load(path, torch::kCPU));
+    for (int size : {2047, 2048, 2049}) {
+        const auto path = path_join(tmp, std::format("tail-{}.pt", size));
+        std::vector<float> audio(size, 0.1f);
+        audio.back() = .75f;
+        const auto info = tvlib::profile::write_profile(audio, 2048, 3, path);
+        const auto module = torch::jit::load(path, torch::kCPU);
+        const auto wav = module.attr("prompt_wav").toTensor();
+        const auto frames = module.attr("prompt_dur").toTensor().item<std::int64_t>();
+        const auto expected = (size + 2047) / 2048;
+        const bool exact = frames == expected && info.padding_samples == expected * 2048 - size &&
+            wav.size(2) == (expected + 3) * 2048 && wav.data_ptr<float>()[size - 1] == .75f &&
+            wav.slice(2, size).count_nonzero().item<int>() == 0;
+        report(events, exact, std::format("参考音 {} 采样保留末样本并补零", size));
+        if (encoder) {
+            const auto latent = encoder->forward({wav}).toTensor().slice(2, 0, -3);
+            report(events, latent.size(2) == frames, std::format("VAE 实际编码 {} 采样", size));
+        }
+    }
+}
+
 } // namespace
 
 int self_test(const Events& events, std::string_view media_probe, std::string_view whisper_model) {
@@ -137,6 +330,9 @@ int self_test(const Events& events, std::string_view media_probe, std::string_vi
     const std::string tmp = temp_dir();
     voc::ensure_directory(voc::path_join("out", "tmp"));
     voc::ensure_directory(tmp);
+    check_editing(events, tmp);
+    check_script_recovery(events);
+    check_profile_tail(events, tmp);
 
     // 2) WAV 往返
     {
@@ -256,7 +452,33 @@ int self_test(const Events& events, std::string_view media_probe, std::string_vi
     }
 
     // 9) ASR 后端（需要模型文件）
-    if (!whisper_model.empty()) {
+    const auto* vad = std::getenv("VOC_TEST_SLICE_VAD");
+    if (!whisper_model.empty() && !media_probe.empty() && vad && *vad) {
+        try {
+            SliceProject project;
+            std::string error;
+            if (!project.load_audio(std::string(media_probe), "test", "", error)) throw std::runtime_error(error);
+            const auto cache = path_join(tmp, "asr-cache");
+            const auto run = [&] {
+                const auto start = std::chrono::steady_clock::now();
+                auto result = slice_analysis::transcribe(*project.pcm, std::string(whisper_model), true, {},
+                    [&](const auto& phase) { if (events.log) events.log(Level::Stage, phase); }, vad, cache);
+                if (events.log) events.log(Level::Info, std::format("独立 ASR {} 段，耗时 {:.3f}s", result.size(),
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()));
+                return result;
+            };
+            project.cuts = run();
+            const auto repeat = run();
+            const bool same = std::ranges::equal(project.cuts, repeat, [](const SliceCut& a, const SliceCut& b) {
+                return a.start == b.start && a.end == b.end && a.text == b.text && a.language == b.language;
+            });
+            project.recheck();
+            const bool valid = project.validate_export(error) && project.save_json(path_join(tmp, "standalone.json"), error);
+            report(events, valid && same, "整轨 ASR 复跑结果一致且区间可导出", error);
+        } catch (const std::exception& e) {
+            report(events, false, "整轨 ASR", e.what());
+        }
+    } else if (!whisper_model.empty()) {
         std::string error;
         auto asr = WhisperSession::open({.model_path = std::string(whisper_model)}, error);
         if (!asr) {

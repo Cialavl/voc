@@ -1,5 +1,6 @@
 export module voc.workflows.workshop.voice_export;
 import std;
+export import voc.workflows.workshop.project.slice_project;
 
 export extern "C++" {
 
@@ -15,6 +16,12 @@ export extern "C++" {
 // 两者都留了接口（AsrVerifier），补上后端即可恢复原行为。
 
 namespace voc::vocsp {
+
+// 工作台指定单个角色及本次解码结果。批量任务自行扫描目录。
+struct EditorInput {
+    std::string character, media, transcript;
+    std::shared_ptr<const SliceSamples> pcm;
+};
 
 struct Options {
     std::string raw_dir;        // 原始素材目录（每个角色一个子目录）
@@ -45,7 +52,7 @@ struct Options {
     // 逐岛转写：DP 的文本证据改用「每个语音岛独立转写」，而不是全档转写按时间切片
     bool island_asr = true;
 
-    // 未匹配行回收：DP 判为 miss 的台词，用 CTC 贴到相邻空档，段级转写验证通过才补回
+    // 对漏句、低分连段和两侧锚句联合做 CTC 对齐，用独立分段转写复核候选。
     bool recover_missed = true;
     double recover_missed_text = 0.50;   // 回收要求的文本覆盖率下限
 
@@ -63,6 +70,7 @@ struct Options {
     double vad_min_speech = 0.25;   // 短于此的语音岛丢弃（秒）
     bool normalize = true;          // 入库前做去直流 + 响度归一 + 淡化
     double min_snr_db = 10.0;       // 质量闸门：信噪比下限
+    EditorInput editor;
 };
 
 enum class Level { Info, Stage, Warning, Error, Success };
@@ -75,6 +83,7 @@ struct PartialCut {
     int done = 0;
     int total = 0;
     int stage = 0;   // 1 = 全档 ASR 粗句，2 = CTC 后段级转写；新 stage 会替换上一轮草稿
+    int source_block = 0; // 粗识别阶段没有对应段号
 };
 
 struct Events {
@@ -98,6 +107,9 @@ struct Summary {
     double mean_confidence = 0.0;
     double median_confidence = 0.0;
     std::vector<std::string> errors;
+    std::vector<SliceCut> cuts;
+    std::vector<std::string> excluded;
+    bool cancelled = false;
 };
 
 Summary generate(const Options& options, const Events& events, std::stop_token stop = {});
@@ -167,12 +179,14 @@ struct QualityOptions {
     double max_clipping_ratio = 0.005;  // |x| > 0.99 的采样占比上限
     double max_silence_ratio = 0.70;  // 低于 -45 dBFS 的帧占比上限
     double min_peak = 0.02;           // 峰值（约 -34 dBFS）下限
+    bool verify_dense_speech = false; // 仅对已核过原文的密集对白，复测句内及两端停顿的噪声
 };
 
 struct QualityReport {
     double peak = 0.0;
     double rms_dbfs = -100.0;
     double snr_db = 0.0;
+    bool used_pause_noise = false;
     double clipping_ratio = 0.0;
     double silence_ratio = 0.0;
     double dc_offset = 0.0;

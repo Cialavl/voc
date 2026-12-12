@@ -24,6 +24,11 @@ struct SliceCut {
     std::string language = "zh";
     double confidence = 1.0;
     std::vector<SliceIssue> issues;
+    bool approximate = false;  // 由旧版秒数还原，无法推断原始采样位置
+    bool confirmed = false;
+    std::string review_reason;
+    int source_block = 0;  // 原台词段号，从 1 起，0 表示无原文或合并了不同段
+    std::string recognized_text;  // 分析时的转写，导出仍使用可编辑的 text
 
     double duration() const { return end > start ? end - start : 0.0; }
 };
@@ -42,9 +47,22 @@ struct SliceSamples {
     static std::shared_ptr<const SliceSamples> analyze(std::vector<float> mono);
 };
 
+enum class SliceAction { Adjust, Split, Remove, MergePrevious };
+
+struct SliceEdit {
+    SliceAction action = SliceAction::Adjust;
+    int row = -1;
+    std::int64_t first = 0, last = 0;  // 调整范围 [first, last)，切分时 first 为播放头
+    std::string text, right_text;
+    bool link_shared = false;
+};
+
 struct SliceProject {
-    static constexpr int kVersion = 1;
+    static constexpr int kVersion = 2;
     static constexpr int kEditRate = 24000;
+
+    static std::int64_t sample(double seconds) { return std::llround(seconds * kEditRate); }
+    static double seconds(std::int64_t index) { return static_cast<double>(index) / kEditRate; }
 
     int version = kVersion;
     std::string name;
@@ -53,6 +71,7 @@ struct SliceProject {
     SliceAudioInfo audio;
     std::string language = "zh";
     std::vector<SliceCut> cuts;
+    std::vector<std::string> excluded;  // 疑似漏句及未通过质量检查的台词，不参与导出
     std::shared_ptr<const SliceSamples> pcm;
     std::span<const float> samples() const {
         return pcm ? std::span<const float>(pcm->mono) : std::span<const float>{};
@@ -71,9 +90,17 @@ struct SliceProject {
     bool load_json(const std::string& path, std::string& error);
     bool save_json(const std::string& path, std::string& error) const;
 
-    // —— 检查 ——
+    // 成功时更新选中行，失败时工程不变。
+    bool apply(const SliceEdit& edit, int& selection, std::string& error);
     void recheck();
-    static std::vector<SliceIssue> check_cut(const SliceCut& cut, const std::vector<SliceCut>& all);
+    std::vector<int> review_rows;
+    std::vector<double> max_ends; // 起点有序时的终点前缀最大值，定位可见区间（含嵌套）
+    int first_visible(double time) const;
+    bool validate_export(std::string& error) const;
+
+private:
+    void update_checks(int first, int last);
+public:
 
     // —— 导出 ——
     // 龙猫：<root>/<character>/<切片名>/{source.wav, source.txt, from.txt}

@@ -83,6 +83,9 @@ struct FactoryState {
 	double mean_confidence = 0.0;
 	double median_confidence = 0.0;
 	std::deque<LogLine> lines;   // 独立于主日志
+	std::vector<SliceCut> cuts;
+	std::vector<std::string> excluded;
+	bool cancelled = false;
 	std::vector<vocsp::PartialCut> partial_cuts;   // 流式展示：本帧新到的区间
 
 	bool active() const { return running; }
@@ -372,7 +375,7 @@ struct App {
 	bool start_factory();
 	void cancel_factory();
 	void poll_factory();
-	bool start_slicing();
+	bool start_slicing(vocsp::EditorInput editor = {});
 	void cancel_slicing();
 	void poll_slicing();
 

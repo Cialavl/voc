@@ -43,6 +43,7 @@ struct CtcSpan {
     double begin = 0.0;
     double end = 0.0;
     int labels = 0;
+    int supported = 0;   // 字符所在帧的最高概率标签与原文相同
 };
 
 class CtcAligner {
@@ -59,6 +60,10 @@ public:
 
     // 把一段台词（最多 40 字）对齐到从 window_begin 开始的 10s 窗口
     CtcSpan align_span(std::string_view text, const std::vector<float>& audio16k, double window_begin) const;
+
+    // 以相邻可信段为界，整段原文共享一条单调路径。返回各句首末标签的时间，不直接作为切点。
+    std::vector<CtcSpan> align_sequence(std::span<const std::string> lines, std::span<const float> audio16k,
+                                        double begin, double end, std::stop_token stop = {}) const;
 
     std::string describe() const;
     bool using_gpu() const;

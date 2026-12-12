@@ -21,6 +21,14 @@ COLORREF to_colorref(unsigned r, unsigned g, unsigned b) {
 
 void set_native_window(std::uintptr_t handle) { g_native_window = reinterpret_cast<HWND>(handle); }
 
+bool main_window_has_pointer() {
+	POINT cursor{};
+	RECT bounds{};
+	return g_native_window && GetForegroundWindow() == g_native_window &&
+		GetCursorPos(&cursor) && ScreenToClient(g_native_window, &cursor) &&
+		GetClientRect(g_native_window, &bounds) && PtInRect(&bounds, cursor);
+}
+
 void set_native_window_title(const char* utf8_title) {
 	if (g_native_window != nullptr && utf8_title != nullptr) SetWindowTextW(g_native_window, utf8_to_wide(utf8_title).c_str());
 }

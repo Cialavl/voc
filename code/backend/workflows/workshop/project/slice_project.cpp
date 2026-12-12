@@ -18,21 +18,17 @@ namespace {
 
 namespace json = boost::json;
 
-double parse_time(const std::string& line, const char* tag) {
-    const auto pos = line.find(tag);
-    if (pos == std::string::npos) return -1.0;
-    const auto end = line.find(']', pos);
-    if (end == std::string::npos) return -1.0;
-    const std::string inside = line.substr(pos + std::string(tag).size(), end - pos - std::string(tag).size());
-    const auto dash = inside.find('-');
-    if (dash == std::string::npos) return -1.0;
-    const auto from = inside.substr(0, dash);
-    const auto to = inside.substr(dash + 1);
-    char* end_ptr = nullptr;
-    const double start = std::strtod(from.c_str(), &end_ptr);
-    if (end_ptr == from.c_str()) return -1.0;
-    (void)to;
-    return start;
+bool read_samples(const std::string& text, double& start, double& end) {
+    const std::string tag = "samples@24000=";
+    const auto pos = text.find(tag);
+    if (pos == std::string::npos) return false;
+    std::int64_t first{}, last{};
+    char comma{};
+    std::istringstream input(text.substr(pos + tag.size()));
+    if (!(input >> first >> comma >> last) || comma != ',' || first < 0 || last <= first) return false;
+    start = SliceProject::seconds(first);
+    end = SliceProject::seconds(last);
+    return true;
 }
 
 double parse_confidence(const std::string& text) {
@@ -100,9 +96,16 @@ json::object issue_to_json(const SliceIssue& issue) {
 json::object cut_to_json(const SliceCut& cut) {
     json::object out;
     out["id"] = cut.id;
+    if (cut.source_block > 0) out["source_block"] = cut.source_block;
+    out["start_sample"] = SliceProject::sample(cut.start);
+    out["end_sample"] = SliceProject::sample(cut.end);
+    out["approximate"] = cut.approximate;
+    out["confirmed"] = cut.confirmed;
+    out["review_reason"] = cut.review_reason;
     out["start"] = cut.start;
     out["end"] = cut.end;
     out["text"] = cut.text;
+    if (!cut.recognized_text.empty()) out["recognized_text"] = cut.recognized_text;
     out["language"] = cut.language;
     out["confidence"] = cut.confidence;
     json::array issues;
@@ -183,23 +186,29 @@ bool SliceProject::import_slice_output(const std::string& output_root, const std
         if (mtime_error || mtime < min_mtime) continue;
         const std::string from = read_text_file(from_path);
         double start = 0.0, end = 0.0;
-        if (!parse_range(from, start, end) || end <= start) continue;
+        const bool exact = read_samples(from, start, end);
+        if (!exact && (!parse_range(from, start, end) || !std::isfinite(start) || !std::isfinite(end) || end <= start)) continue;
         SliceCut cut;
+        cut.approximate = !exact || from.contains("approximate=1");
         cut.start = start;
         cut.end = end;
         cut.text = trim_text(read_text_file(text_path));
         cut.language = language;
         cut.confidence = parse_confidence(from);
-        if (cut.confidence < 0.0) cut.confidence = 1.0;
+        constexpr std::string_view marker = "\nsource_block=";
+        if (auto pos = from.find(marker); pos != std::string::npos) {
+            int block = 0;
+            const auto parsed = std::from_chars(from.data() + pos + marker.size(), from.data() + from.size(), block);
+            if (parsed.ec == std::errc{} && block > 0) cut.source_block = block;
+        }
         imported.push_back(std::move(cut));
     }
     if (imported.empty()) {
         error = "该角色目录下没有可导入的切片（需要 source.txt + from.txt）";
         return false;
     }
-    std::sort(imported.begin(), imported.end(), [](const SliceCut& a, const SliceCut& b) { return a.start < b.start; });
-    for (std::size_t i = 0; i < imported.size(); ++i) imported[i].id = static_cast<int>(i) + 1;
     cuts = std::move(imported);
+    excluded.clear();
     character = char_name;
     recheck();
     return true;
@@ -208,11 +217,13 @@ bool SliceProject::import_slice_output(const std::string& output_root, const std
 bool SliceProject::save_json(const std::string& path, std::string& error) const {
     json::object root;
     root["version"] = kVersion;
+    root["edit_rate"] = kEditRate;
     root["name"] = name;
     root["character"] = character;
     root["raw_dir"] = raw_dir;
     root["language"] = language;
     root["notes"] = notes;
+    root["excluded"] = json::value_from(excluded);
     json::object audio_obj;
     audio_obj["source_path"] = audio.source_path;
     audio_obj["source_sample_rate"] = audio.source_sample_rate;
@@ -229,6 +240,8 @@ bool SliceProject::save_json(const std::string& path, std::string& error) const 
         return false;
     }
     file << json::serialize(root);
+    file.close();
+    if (!file) { error = "切点文件写入失败：" + path; return false; }
     return true;
 }
 
@@ -245,11 +258,19 @@ bool SliceProject::load_json(const std::string& path, std::string& error) {
         error = "切点文件 JSON 解析失败";
         return false;
     }
+    if (json_number(root, "edit_rate", kEditRate) != kEditRate) {
+        error = "切点文件编辑采样率不是 24 kHz";
+        return false;
+    }
     name = json_string(root, "name");
     character = json_string(root, "character");
     raw_dir = json_string(root, "raw_dir");
     language = json_string(root, "language", "zh");
     notes = json_string(root, "notes");
+    excluded.clear();
+    if (const auto* lines = root.as_object().if_contains("excluded"); lines && lines->is_array())
+        for (const auto& line : lines->as_array())
+            if (line.is_string()) excluded.emplace_back(line.as_string());
     if (root.as_object().contains("audio") && root.as_object().at("audio").is_object()) {
         const json::value& a = root.as_object().at("audio");
         audio.source_path = json_string(a, "source_path");
@@ -264,11 +285,35 @@ bool SliceProject::load_json(const std::string& path, std::string& error) {
             if (!item.is_object()) continue;
             SliceCut cut;
             cut.id = static_cast<int>(json_number(item, "id", static_cast<double>(cuts.size() + 1)));
-            cut.start = json_number(item, "start");
-            cut.end = json_number(item, "end");
+            const auto& obj = item.as_object();
+            const auto flag = [&](const char* key) {
+                const auto* value = obj.if_contains(key);
+                return value && value->is_bool() && value->as_bool();
+            };
+            if (obj.contains("start_sample") || obj.contains("end_sample")) {
+                const auto* first = obj.if_contains("start_sample");
+                const auto* last = obj.if_contains("end_sample");
+                if (!first || !last || !first->is_int64() || !last->is_int64()) {
+                    error = "切点采样范围不完整或格式错误";
+                    return false;
+                }
+                cut.start = seconds(first->as_int64());
+                cut.end = seconds(last->as_int64());
+                cut.approximate = flag("approximate");
+            } else {
+                cut.start = json_number(item, "start");
+                cut.end = json_number(item, "end");
+                cut.approximate = true;
+            }
+            cut.confirmed = flag("confirmed");
+            if (const auto* block = obj.if_contains("source_block"); block && block->is_int64() &&
+                block->as_int64() > 0 && block->as_int64() <= std::numeric_limits<int>::max())
+                cut.source_block = static_cast<int>(block->as_int64());
+            cut.review_reason = json_string(item, "review_reason");
             cut.text = json_string(item, "text");
+            cut.recognized_text = json_string(item, "recognized_text");
             cut.language = json_string(item, "language", language);
-            cut.confidence = json_number(item, "confidence", 1.0);
+            cut.confidence = json_number(item, "confidence", -1.0);
             cuts.push_back(std::move(cut));
         }
     }
@@ -301,52 +346,163 @@ std::shared_ptr<const SliceSamples> SliceSamples::analyze(std::vector<float> sam
     return result;
 }
 
-void SliceProject::recheck() {
-    std::sort(cuts.begin(), cuts.end(), [](const SliceCut& a, const SliceCut& b) { return a.start < b.start; });
-    const double total = duration();
-    const auto samples = this->samples();
-    const double speech_rms = pcm ? pcm->speech_rms : 0.0;
-    for (std::size_t i = 0; i < cuts.size(); ++i) {
-        SliceCut& cut = cuts[i];
-        cut.id = static_cast<int>(i) + 1;
-        cut.issues.clear();
-        for (const SliceIssue& issue : check_cut(cut, cuts)) cut.issues.push_back(issue);
-        if (cut.start < 0.0) add_issue(cut, "negative_start", "起点小于 0", 2);
-        if (total > 0.0 && cut.end > total + 0.05) add_issue(cut, "past_end", "终点超过音频长度", 2);
-        if (!samples.empty() && speech_rms > 0.0) {
-            const int radius = kEditRate / 40;  // 25 ms
-            const auto energy_at = [&](double time) {
-                const std::size_t center = static_cast<std::size_t>(std::clamp(time, 0.0, total) * kEditRate);
-                const std::size_t begin = center > static_cast<std::size_t>(radius) ? center - static_cast<std::size_t>(radius) : 0;
-                const std::size_t end = std::min(samples.size(), center + static_cast<std::size_t>(radius));
-                if (end <= begin) return 0.0f;
-                double sum = 0.0;
-                for (std::size_t k = begin; k < end; ++k) sum += static_cast<double>(samples[k]) * samples[k];
-                return static_cast<float>(std::sqrt(sum / (end - begin)));
-            };
-            const float edge = std::max(energy_at(cut.start), energy_at(cut.end));
-            if (edge > speech_rms * 1.8f) add_issue(cut, "boundary_voice", "切点落在语音上（可能切断字）", 1);
+bool SliceProject::apply(const SliceEdit& edit, int& selection, std::string& error) {
+    const auto fail = [&](const char* why) { error = why; return false; };
+    const int i = edit.row;
+    const int n = static_cast<int>(cuts.size());
+    if (i < 0 || i >= n) return fail("请先选中区间");
+    auto& cut = cuts[i];
+    const auto a = sample(cut.start), b = sample(cut.end);
+    int next = i;
+    if (edit.action == SliceAction::Remove) {
+        cuts.erase(cuts.begin() + i);
+        next = std::min(i, n - 2);
+    } else if (edit.action == SliceAction::MergePrevious) {
+        if (i == 0) return fail("第一段没有上一段");
+        auto& prev = cuts[i - 1];
+        if (prev.end > cut.start || cut.end <= cut.start) return fail("请先修正重叠或倒置的区间");
+        for (int j = 0; j < i - 1; ++j)
+            if (cuts[j].end > prev.start) return fail("合并范围与其他区间重叠");
+        if (i + 1 < n && cuts[i + 1].start < cut.end) return fail("合并范围与下一段重叠");
+        prev.end = cut.end;
+        if (!prev.text.empty() && !cut.text.empty()) prev.text += " ";
+        prev.text += cut.text;
+        prev.recognized_text.clear();
+        if (prev.source_block != cut.source_block) prev.source_block = 0;
+        prev.confidence = std::min(prev.confidence, cut.confidence);
+        prev.approximate |= cut.approximate;
+        prev.confirmed = false;
+        cuts.erase(cuts.begin() + i);
+        next = i - 1;
+    } else if (edit.action == SliceAction::Split) {
+        if (edit.first - a < kEditRate / 20 || b - edit.first < kEditRate / 20)
+            return fail("播放头两侧各需至少 50 ms");
+        if (trim_text(edit.text).empty() || trim_text(edit.right_text).empty())
+            return fail("请分别填写并确认左右两段台词");
+        if (i + 1 < n && sample(cuts[i + 1].start) < edit.first) return fail("请先修正与下一段的重叠");
+        auto right = cut;
+        cut.end = right.start = seconds(edit.first);
+        cut.text = trim_text(edit.text);
+        right.text = trim_text(edit.right_text);
+        cut.recognized_text.clear();
+        right.recognized_text.clear();
+        cut.confirmed = right.confirmed = true;
+        cuts.insert(cuts.begin() + i + 1, std::move(right));
+        next = i + 1;
+    } else {
+        const auto first = edit.first, last = edit.last;
+        if (!valid() || first < 0 || last > static_cast<std::int64_t>(samples().size()) || first >= last)
+            return fail("起点须早于终点，且都在音频内");
+        const bool left = edit.link_shared && i > 0 && sample(cuts[i - 1].end) == a && first != a;
+        const bool right = edit.link_shared && i + 1 < n && sample(cuts[i + 1].start) == b && last != b;
+        if ((left && first <= sample(cuts[i - 1].start)) || (right && last >= sample(cuts[i + 1].end)))
+            return fail("联动后相邻区间将为空或倒置");
+        // 旧工程可能已经重叠。允许缩小原重叠，禁止扩大、越过邻段或引入新重叠。
+        for (int j = 0; j < i; ++j) {
+            if (left && j == i - 1) continue;
+            const auto end = sample(cuts[j].end);
+            if (first < std::min(a, end) || (left && first > a && end > a) || first < sample(cuts[j].start))
+                return fail("起点与前面的区间冲突");
         }
+        for (int j = i + 1; j < n; ++j) {
+            if (right && j == i + 1) continue;
+            const auto start = sample(cuts[j].start);
+            if (last > std::max(b, start) || (right && last < b && start < b) || first > start)
+                return fail("终点与后面的区间冲突");
+        }
+        if (left) { cuts[i - 1].end = seconds(first); cuts[i - 1].confirmed = false; }
+        if (right) { cuts[i + 1].start = seconds(last); cuts[i + 1].confirmed = false; }
+        cut.start = seconds(first);
+        cut.end = seconds(last);
+        cut.text = trim_text(edit.text);
+        cut.confirmed = true;
+    }
+    selection = next;
+    update_checks(i - 1, i + 1);
+    return true;
+}
+
+int SliceProject::first_visible(double time) const {
+    return static_cast<int>(std::upper_bound(max_ends.begin(), max_ends.end(), time) - max_ends.begin());
+}
+
+void SliceProject::recheck() {
+    for (auto& cut : cuts) {
+        cut.start = seconds(sample(cut.start));
+        cut.end = seconds(sample(cut.end));
+    }
+    std::stable_sort(cuts.begin(), cuts.end(), [](const SliceCut& a, const SliceCut& b) { return a.start < b.start; });
+    update_checks(0, static_cast<int>(cuts.size()));
+}
+
+void SliceProject::update_checks(int first, int last) {
+    review_rows.clear();
+    max_ends.clear();
+    const auto data = samples();
+    const double total = duration();
+    const auto energy = [&](double time) {
+        constexpr std::size_t radius = kEditRate / 40;
+        const auto center = static_cast<std::size_t>(sample(std::clamp(time, 0.0, total)));
+        const auto begin = center > radius ? center - radius : 0;
+        const auto end = std::min(data.size(), center + radius);
+        double sum = 0.0;
+        for (auto k = begin; k < end; ++k) sum += static_cast<double>(data[k]) * data[k];
+        return end > begin ? std::sqrt(sum / (end - begin)) : 0.0;
+    };
+    int farthest = -1;
+    for (int i = 0; i < static_cast<int>(cuts.size()); ++i) {
+        auto& cut = cuts[i];
+        cut.id = i + 1;
+        if (i >= first && i <= last) {
+            cut.issues.clear();
+            if (cut.start < 0 || cut.end <= cut.start || (valid() && cut.end > total))
+                add_issue(cut, "invalid_range", "区间越界或起止时间无效", 2);
+            if (trim_text(cut.text).empty()) add_issue(cut, "empty_text", "没有对应文字", 2);
+            if (cut.duration() < 0.8) add_issue(cut, "too_short", "切片过短（<0.8s）", 1);
+            if (cut.duration() > 15.0) add_issue(cut, "too_long", "切片过长（>15s）", 1);
+            if (!cut.review_reason.empty()) add_issue(cut, "review", cut.review_reason.c_str(), 1);
+            if (cut.approximate) add_issue(cut, "approximate", "旧记录，原始采样位置未知", 1);
+            if (cut.confidence < 0) add_issue(cut, "unscored", "置信度未评估", 1);
+            else if (cut.confidence < 0.30) add_issue(cut, "low_confidence", "对齐置信度很低", 2);
+            else if (cut.confidence < 0.60) add_issue(cut, "low_confidence", "对齐置信度偏低", 1);
+            if (valid() && pcm->speech_rms > 0.0 && std::max(energy(cut.start), energy(cut.end)) > pcm->speech_rms * 1.8)
+                add_issue(cut, "boundary_voice", "边界可能切断人声", 1);
+        } else {
+            std::erase_if(cut.issues, [](const auto& issue) { return issue.code == "overlap"; });
+        }
+        // 起点已排序。只需维护最远终点，其余仍活动的区间在进入时已被标记。
+        if (cut.end > cut.start && farthest >= 0 && cuts[farthest].end > cut.start) {
+            add_issue(cut, "overlap", "与其他区间重叠", 2);
+            add_issue(cuts[farthest], "overlap", "与其他区间重叠", 2);
+        }
+        if (farthest < 0 || cut.end > cuts[farthest].end) farthest = i;
+        max_ends.push_back(cuts[farthest].end);
+    }
+    for (int i = 0; i < static_cast<int>(cuts.size()); ++i) {
+        const auto& cut = cuts[i];
+        if (!cut.issues.empty() && (!cut.confirmed ||
+            std::ranges::any_of(cut.issues, [](const auto& issue) { return issue.severity >= 2; })))
+            review_rows.push_back(i);
     }
 }
 
-std::vector<SliceIssue> SliceProject::check_cut(const SliceCut& cut, const std::vector<SliceCut>& all) {
-    std::vector<SliceIssue> issues;
-    const double d = cut.duration();
-    if (d < 0.8) issues.push_back({"too_short", "切片过短（<0.8s）", 1});
-    if (d > 15.0) issues.push_back({"too_long", "切片过长（>15s）", 1});
-    if (trim_text(cut.text).empty()) issues.push_back({"empty_text", "没有对应文字", 2});
-    if (cut.confidence < 0.30) issues.push_back({"low_confidence", "对齐置信度很低", 2});
-    else if (cut.confidence < 0.60) issues.push_back({"low_confidence", "对齐置信度偏低", 1});
-    for (const SliceCut& other : all) {
-        if (other.id == cut.id) continue;
-        if (cut.start < other.end - 0.001 && cut.end > other.start + 0.001 && cut.start < other.start)
-            issues.push_back({"overlap", "与相邻切片重叠", 2});
+bool SliceProject::validate_export(std::string& error) const {
+    if (!valid() || cuts.empty()) { error = "没有可导出的音频区间"; return false; }
+    SliceProject checked = *this;
+    checked.recheck();
+    for (const auto& cut : checked.cuts) {
+        for (const auto& issue : cut.issues) {
+            if (issue.code == "invalid_range" || issue.code == "overlap" || issue.code == "empty_text") {
+                error = std::format("第 {} 段：{}", cut.id, issue.message);
+                return false;
+            }
+        }
     }
-    return issues;
+    return true;
 }
 
 bool SliceProject::export_longcat(const std::string& root, const std::string& char_name, std::string& error) const {
+    if (!validate_export(error)) return false;
     const auto samples = this->samples();
     const std::string safe_char = sanitize_name(char_name.empty() ? character : char_name);
     const std::string base = path_join(root, safe_char);
@@ -365,8 +521,8 @@ bool SliceProject::export_longcat(const std::string& root, const std::string& ch
         const std::string name = sanitize_name(std::to_string(cut.id) + "_" + std::to_string(static_cast<int>(cut.start * 1000)) + "ms");
         const std::string dir = path_join(base, name);
         ensure_directory(dir);
-        const std::size_t begin = static_cast<std::size_t>(std::clamp(cut.start, 0.0, duration()) * kEditRate);
-        const std::size_t end = static_cast<std::size_t>(std::clamp(cut.end, 0.0, duration()) * kEditRate);
+        const std::size_t begin = static_cast<std::size_t>(sample(cut.start));
+        const std::size_t end = static_cast<std::size_t>(sample(cut.end));
         if (end <= begin) continue;
         std::vector<float> mono(samples.begin() + static_cast<std::ptrdiff_t>(begin), samples.begin() + static_cast<std::ptrdiff_t>(end));
         vocsp::write_wav(path_join(dir, "source.wav"), mono, kEditRate);
@@ -374,8 +530,10 @@ bool SliceProject::export_longcat(const std::string& root, const std::string& ch
         text_file << cut.text;
         std::ofstream from_file(to_path(path_join(dir, "from.txt")), std::ios::binary);
         from_file << "源: raw/" << safe_char << "/" << source_name << "\n"
-                  << "时间: [" << std::fixed << std::setprecision(1) << cut.start << "s-" << cut.end << "s]\n"
+                  << "时间: [" << std::fixed << std::setprecision(6) << cut.start << "s-" << cut.end << "s]\nsamples@24000=" << begin << "," << end
+                  << (cut.approximate ? "\napproximate=1\n" : "\n")
                   << "情绪: 切片\n场景: 工作台\n对齐置信度: " << std::setprecision(2) << cut.confidence << "\n";
+        if (cut.source_block > 0) from_file << "source_block=" << cut.source_block << "\n";
     }
         std::string json_error;
         save_json(path_join(base, "cuts.json"), json_error);
@@ -388,6 +546,7 @@ bool SliceProject::export_longcat(const std::string& root, const std::string& ch
 
 bool SliceProject::export_gsv(const std::string& root, const std::string& speaker, const std::string& lang,
     std::string& error) const {
+    if (!validate_export(error)) return false;
     const auto samples = this->samples();
     if (!ensure_tree(root)) {
         error = "无法创建 GSV 导出目录：" + root;
@@ -401,8 +560,8 @@ bool SliceProject::export_gsv(const std::string& root, const std::string& speake
     try {
     for (const SliceCut& cut : cuts) {
         if (cut.end <= cut.start) continue;
-        const std::size_t begin = static_cast<std::size_t>(std::clamp(cut.start, 0.0, duration()) * kEditRate);
-        const std::size_t end = static_cast<std::size_t>(std::clamp(cut.end, 0.0, duration()) * kEditRate);
+        const std::size_t begin = static_cast<std::size_t>(sample(cut.start));
+        const std::size_t end = static_cast<std::size_t>(sample(cut.end));
         if (end <= begin) continue;
         vocsp::AudioBuffer buffer;
         buffer.sample_rate = kEditRate;
@@ -424,8 +583,9 @@ bool SliceProject::export_gsv(const std::string& root, const std::string& speake
 
 bool SliceProject::export_voice_pack(const std::string& voices_root, const std::string& char_name,
     int& written, std::string& error) const {
-    const auto samples = this->samples();
     written = 0;
+    if (!validate_export(error)) return false;
+    const auto samples = this->samples();
     const std::string safe_char = sanitize_name(char_name.empty() ? character : char_name);
     if (!ensure_tree(voices_root)) {
         error = "无法创建音色库目录：" + voices_root;
@@ -438,17 +598,11 @@ bool SliceProject::export_voice_pack(const std::string& voices_root, const std::
     try {
         for (const SliceCut& cut : cuts) {
             if (cut.end <= cut.start) continue;
-            const std::size_t begin = static_cast<std::size_t>(std::clamp(cut.start, 0.0, duration()) * kEditRate);
-            const std::size_t end = static_cast<std::size_t>(std::clamp(cut.end, 0.0, duration()) * kEditRate);
+            const std::size_t begin = static_cast<std::size_t>(sample(cut.start));
+            const std::size_t end = static_cast<std::size_t>(sample(cut.end));
             if (end <= begin) continue;
             std::vector<float> chunk(samples.begin() + static_cast<std::ptrdiff_t>(begin),
                 samples.begin() + static_cast<std::ptrdiff_t>(end));
-            const std::size_t usable = chunk.size() / kHop * kHop;
-            if (usable < static_cast<std::size_t>(kHop)) {
-                ++failed;
-                continue;
-            }
-            chunk.resize(usable);
             vocsp::normalize_audio(chunk, kEditRate, vocsp::NormalizeOptions{});
 
             const auto tag = vocsp::classify_emotion(cut.text);
@@ -472,9 +626,12 @@ bool SliceProject::export_voice_pack(const std::string& voices_root, const std::
                 const std::string source_name = audio.source_path.empty() ? std::string("audio") : path_filename(audio.source_path);
                 std::ostringstream from;
                 from << "源: raw/" << safe_char << "/" << source_name << "\n"
-                     << "时间: [" << std::fixed << std::setprecision(1) << cut.start << "s-" << cut.end << "s]\n"
+                     << "时间: [" << std::fixed << std::setprecision(6) << cut.start << "s-" << cut.end << "s]\nsamples@24000=" << begin << "," << end
+                  << (cut.approximate ? "\napproximate=1\n" : "\n")
                      << "情绪: " << tag.emotion << "\n场景: " << tag.scene
                      << "\n对齐置信度: " << std::setprecision(2) << cut.confidence << "\n";
+                if (cut.source_block > 0) from << "source_block=" << cut.source_block << "\n";
+                from << "valid_samples=" << chunk.size() << "\npadding_samples=" << info.padding_samples << "\n";
                 write_text_file(path_join(voice_dir, "from.txt"), from.str());
                 std::string verify_error;
                 if (!tvlib::profile::verify_profile(path_join(voice_dir, "profile.pt"), info.frames, verify_error)) {

@@ -64,6 +64,21 @@ void check_whisper_cache_keys() {
     const auto before = key(first);
     require(!before.empty(), "valid Whisper model did not produce a cache key");
     require(before == key(first.parent_path() / "." / first.filename()), "canonical model alias missed the cache");
+    const auto directory = voc::wide_to_utf8(fixture.root.wstring());
+    const auto cache = fixture.root / (before + ".asr");
+    voc::whisper::AsrResult result, restored;
+    result.language = "zh";
+    result.seconds = 1.2345678;
+    result.text = "中文\tEnglish\n";
+    result.tokens.push_back({result.text, 0.00012345, result.seconds});
+    require(voc::vocsp::save_asr_cache(directory, before, result) &&
+            voc::vocsp::load_asr_cache(directory, before, restored) && restored.tokens.size() == 1 &&
+            restored.tokens.front().start == result.tokens.front().start &&
+            restored.tokens.front().end == result.seconds && restored.tokens.front().text == result.text &&
+            restored.text == result.text && restored.language == result.language, "lossy Whisper cache round trip");
+    fs::resize_file(cache, fs::file_size(cache) - 1);
+    require(!voc::vocsp::load_asr_cache(directory, before, restored), "truncated Whisper cache accepted");
+    fs::remove(cache);
     require(before != key(second), "Whisper cache mixed models with equal filenames");
     require(before != key(first, "CUDA"), "Whisper cache mixed CPU and CUDA");
     decode.beam_size = 4;

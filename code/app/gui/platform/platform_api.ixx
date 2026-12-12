@@ -54,6 +54,7 @@ DialogService& dialogs();
 // 原生窗口外观（Windows 标题栏 / 边框跟随应用主题）
 namespace voc::ui {
 void set_native_window(std::uintptr_t handle);   // MKUI 的 Win32 原生窗口句柄
+bool main_window_has_pointer();
 void apply_window_icon();
 void configure_locale_font(Mk::MainWindow<Mk::window>& window);
 void apply_native_window_theme(bool light_theme);

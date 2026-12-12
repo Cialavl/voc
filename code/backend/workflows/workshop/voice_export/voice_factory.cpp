@@ -116,7 +116,7 @@ void App::poll_factory() {
     }
 }
 
-bool App::start_slicing() {
+bool App::start_slicing(vocsp::EditorInput editor) {
     if (slice.running)
         return false;
     if (factory.running) {
@@ -140,6 +140,9 @@ bool App::start_slicing() {
     options.raw_dir = input;
     options.voices_dir = output;
     options.slice_only = true;
+    if (editor.pcm) options.asr_cache_dir = path_join(output, ".asr-cache");
+    options.character = editor.character;
+    options.editor = std::move(editor);
     options.use_cuda = true;
     options.asr_gpu = cfg.asr_gpu;
     options.min_confidence = static_cast<float>(cfg.min_confidence);
@@ -208,6 +211,9 @@ void App::poll_slicing() {
     }
     if (vocsp::Summary summary; slice_runner.take_summary(summary)) {
         slice.running = false;
+        slice.cancelled = summary.cancelled;
+        slice.cuts = std::move(summary.cuts);
+        slice.excluded = std::move(summary.excluded);
         slice.voices = summary.voices;
         slice.blocks = summary.blocks;
         slice.skipped_confidence = summary.skipped_low_confidence;
@@ -216,8 +222,8 @@ void App::poll_slicing() {
         slice.failed = summary.failed;
         slice.mean_confidence = summary.mean_confidence;
         slice.median_confidence = summary.median_confidence;
-        slice.phase = summary.failed > 0 ? "有失败" : "完成";
-        toast("语音切片完成 · 新增 " + std::to_string(summary.voices) + " 个切片");
+        slice.phase = summary.cancelled ? "已取消" : summary.failed > 0 ? "有失败" : "完成";
+        toast(summary.cancelled ? "已取消语音切片" : "语音切片完成 · 新增 " + std::to_string(summary.voices) + " 个切片");
         append_log("--- 语音切片完成：切片 " + std::to_string(summary.voices) + " 个 ---", 5);
         for (const auto &error : summary.errors)
             append_log("  " + error, 4);

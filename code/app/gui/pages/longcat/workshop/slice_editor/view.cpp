@@ -70,6 +70,72 @@ Color32 spectrum_color(float intensity) {
 }
 }
 
+std::optional<TimelineGesture::Seek> TimelineGesture::update(const TimelineInput& p, double duration,
+                                                             double& start, double& span) {
+    if (!p.active || p.width <= 1.f || duration <= 0) { *this = {}; return {}; }
+    const double limit = std::max(0.0, duration - span);
+    const float thumb = std::clamp(static_cast<float>(p.width * span / duration), std::min(p.min_thumb, p.width), p.width);
+    const float travel = p.width - thumb;
+    if (source == Source::None) {
+        if (!p.inside) return {};
+        if (p.left_press || p.middle_press) {
+            origin_x = p.x;
+            origin_y = p.y;
+            initial_start = start;
+            moved = false;
+            if (p.y >= p.bar_top) {
+                if (!p.left_press || travel <= 0.f) return {};
+                source = Source::Scrollbar;
+                const float left = limit > 0 ? static_cast<float>(travel * start / limit) : 0.f;
+                grab = p.x >= left && p.x <= left + thumb ? p.x - left : thumb * .5f;
+            } else {
+                source = p.middle_press ? Source::Middle : p.y < p.ruler_bottom ? Source::Ruler : Source::Body;
+            }
+        } else if (p.wheel != 0 && p.y < p.bar_top) {
+            const double next = std::clamp(span * std::pow(.82, p.wheel), std::min(kMinSpan, duration), duration);
+            start = std::clamp(start + (span - next) * (p.x / p.width), 0.0, duration - next);
+            span = next;
+            return {};
+        } else return {};
+    }
+    const bool down = source == Source::Middle ? p.middle_down : p.left_down;
+    const float dx = p.x - origin_x, dy = p.y - origin_y;
+    moved |= dx * dx + dy * dy > p.threshold * p.threshold;
+    if (source == Source::Scrollbar) {
+        if (travel > 0) start = std::clamp((p.x - grab) / travel * limit, 0.0, limit);
+    } else if (moved) {
+        start = std::clamp(initial_start - dx / p.width * span, 0.0, limit);
+    }
+    if (down) return {};
+    const auto released = std::exchange(source, Source::None);
+    if (moved || !p.inside || released == Source::Middle || released == Source::Scrollbar) return {};
+    return Seek{std::clamp(start + origin_x / p.width * span, 0.0, duration), released == Source::Body};
+}
+
+void SliceWorkbenchPage::navigate(const TimelineInput& input) {
+    if (const auto seek = gesture.update(input, project.duration(), view_start, view_span)) {
+        stop_preview();
+        playhead = SliceProject::seconds(SliceProject::sample(seek->time));
+        if (!seek->select || draft.row >= 0) return;
+        if (streaming()) {
+            draft_selected = -1;
+            for (int i = 0; i < static_cast<int>(draft_cuts.size()); ++i)
+                if (playhead >= draft_cuts[i].start && playhead < draft_cuts[i].end) { draft_selected = i; break; }
+            center_text_selection = true;
+            return;
+        }
+        int row = -1;
+        for (int i = project.first_visible(playhead); i < static_cast<int>(project.cuts.size()); ++i) {
+            const auto& cut = project.cuts[i];
+            if (cut.start > playhead) break;
+            if (playhead < cut.end) { row = i; break; }
+        }
+        if (row >= 0 && review_only && !std::binary_search(project.review_rows.begin(), project.review_rows.end(), row))
+            review_only = false;
+        select_cut(row, true);
+    }
+}
+
 void SliceWorkbenchPage::draw(const Rect& rect) {
     if (!app) return;
     const float fs = metrics::fontSize();
@@ -93,12 +159,15 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
         } else last_error = "无法播放预览音频";
     }
 
-    // 流式展示：接收分析线程已完成的区间，先画草稿；最终结果仍由 import_result 覆盖。
-    if (!a.slice.partial_cuts.empty()) {
+    // 流式展示：接收分析线程已完成的区间，先画草稿；结束时替换为通过质量检查的区间。
+    if (was_analyzing && !a.slice.partial_cuts.empty()) {
+        int focused = streaming() && draft_selected >= 0 ? draft_cuts[draft_selected].source_block : 0;
         for (const vocsp::PartialCut& partial : a.slice.partial_cuts) {
             if (partial.stage != 0 && partial.stage != draft_stage) {
                 draft_cuts.clear();
                 draft_stage = partial.stage;
+                interval_scroll = 0;
+                focused = 0;
                 draft_done = 0;
                 draft_total = 0;
             }
@@ -106,27 +175,36 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
             cut.start = partial.start;
             cut.end = partial.end;
             cut.text = partial.text;
+            cut.source_block = partial.source_block;
             cut.language = "zh";
-            cut.confidence = 0.8;
+            cut.confidence = -1;
             draft_cuts.push_back(std::move(cut));
-            draft_done = partial.done;
+            draft_done = std::max(draft_done, partial.done);
             draft_total = partial.total;
         }
-        a.slice.partial_cuts.clear();
-        if (draft_cuts.size() > 4000) draft_cuts.erase(draft_cuts.begin(), draft_cuts.begin() + 1000);
+        // 并行转写的回调顺序不固定，按时间展示，按原文段号恢复选中行。
+        std::stable_sort(draft_cuts.begin(), draft_cuts.end(),
+            [](const auto& l, const auto& r) { return l.start < r.start; });
+        rebuild_links();
+        draft_selected = focused > 0 && focused <= static_cast<int>(script_rows.size()) ? script_rows[focused - 1] : -1;
         requestFrame();
     }
+    a.slice.partial_cuts.clear();
 
     root.height = rect.h;
     auto& sheet = root.at<Id("swSheet")>();
-    sheet.minimum_height = fs * (use_uvr || use_denoise ? 40.f : 35.f);
     auto& card = sheet.card;
     style_card(card, fs);
     auto& controls = card.child;
     controls.marginX = controls.marginY = 0.f;
     controls.spacing = fs * .38f;
     sizeOf(controls.at<Id("swTimeline")>()).minHEm = 5.5f;
-    sizeOf(controls.at<Id("swLists")>()).minHEm = 4.3f;
+    auto& lists = controls.at<Id("swLists")>();
+    sizeOf(lists).minHEm = 4.3f;
+    lists.spacing = fs * 0.55f;
+    const Vec2 list_padding{fs * 0.35f, fs * 0.25f};
+    lists.at<Id("swIntervals")>().padding = list_padding;
+    lists.at<Id("swTexts")>().padding = list_padding;
 
     if (!json_loaded) {
         json_loaded = true;
@@ -139,7 +217,14 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
             project = std::move(*update->first);
             if (project.character.empty()) project.character = character;
             character = project.character;
+            if (!character.empty() && std::ranges::find(characters, character) == characters.end()) {
+                characters.push_back(character);
+                character_items.clear();
+                for (const auto& name : characters) character_items.push_back(name.c_str());
+            }
+            if (!character.empty()) character_index = static_cast<int>(std::ranges::find(characters, character) - characters.begin());
             selected = project.cuts.empty() ? -1 : 0;
+            load_script();
             if (!project.audio.source_path.empty()) begin_audio_load(project.audio.source_path);
             app->toast("已加载切点文件");
         } else {
@@ -149,7 +234,8 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     }
 
     // 角色列表
-    if (raw_dir != scanned_raw) {
+    const bool directory_changed = raw_dir != scanned_raw;
+    if (directory_changed) {
         scanned_raw = raw_dir;
         rescan_characters();
     }
@@ -177,7 +263,9 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     output.valueFn = [this] { return output_dir.empty() ? std::string("（未设置）") : output_dir; };
 
     // 角色切换不自动解码大文件；点「分析」或加载工程时再加载音频
-    (void)previous_character;
+    if (!previous_character.empty() && character != previous_character && !importing && !audio_loading)
+        clear_loaded_audio();
+    if (previous_character != character || directory_changed) load_script();
 
     poll_audio_load();
     poll_preprocess();
@@ -193,14 +281,19 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     // 分析完成 → 自动导入切片
     if (was_analyzing && !a.slice.running && !asr_running.load()) {
         was_analyzing = false;
-        if (a.slice.failed > 0 && a.slice.voices == 0) {
+        if (a.slice.cancelled) {
+            draft_cuts.clear();
+            last_analysis_summary = "分析已取消";
+        } else if (a.slice.failed > 0 && a.slice.voices == 0) {
             last_error = "切片分析失败，见运行日志";
             draft_cuts.clear();
             draft_done = 0;
             draft_total = 0;
         } else {
-            import_result();
+            accept_analysis(std::move(a.slice.cuts), std::move(a.slice.excluded));
         }
+        draft_selected = -1;
+        rebuild_links();
     }
 
     // 播放进度
@@ -216,8 +309,21 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     }
 
     // 时间轴/列表高度
-    setVisible(controls.at<Id("swPreCfgRow")>(), use_uvr);
-    setVisible(controls.at<Id("swDenoiseWeight")>(), use_denoise);
+    const bool editing = draft.row >= 0;
+    const bool settings = !editing && (!project.valid() || expand_settings);
+    auto& toggle = controls.at<Id("swPlayRow")>().at<Id("swSettings")>();
+    toggle.label = settings ? "收起设置" : "素材设置";
+    setVisible(toggle, project.valid() && !editing);
+    setVisible(controls.at<Id("swTitle")>(), settings);
+    setVisible(raw, settings);
+    setVisible(output, settings);
+    setVisible(controls.at<Id("swPreRow")>(), settings);
+    setVisible(controls.at<Id("swPreCfgRow")>(), settings && use_uvr);
+    setVisible(controls.at<Id("swDenoiseWeight")>(), settings && use_denoise);
+    setVisible(role_row, !editing);
+    setVisible(controls.at<Id("swStatus")>(), settings);
+    sheet.minimum_height = fs * (settings ? 35.f + (use_uvr ? 2.5f : 0.f) + (use_denoise ? 2.5f : 0.f)
+                                          : editing ? 23.f : 21.f);
     setVisible(controls.at<Id("swPreCfgRow")>().at<Id("swDeviceLabel")>(), false);
     setVisible(controls.at<Id("swPreCfgRow")>().at<Id("swDevice")>(), false);
     sizeOf(controls.at<Id("swPreRow")>().at<Id("swUvr")>()).fixedW = fs * 12.0f;
@@ -227,10 +333,12 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
 
     // 按钮状态
     auto& analyze = role_row.at<Id("swAnalyze")>();
-    setEnabled(analyze, !importing && !a.slice.running && !asr_running.load() && !preprocess_running.load() && !audio_loading.load());
-    setEnabled(role, !importing && !a.slice.running && !asr_running.load() && !preprocess_running.load());
     auto& cancel = role_row.at<Id("swCancel")>();
-    setEnabled(cancel, a.slice.running || asr_running.load() || preprocess_running.load() || audio_loading.load());
+    const bool busy = a.slice.running || asr_running || preprocess_running || audio_loading;
+    setVisible(cancel, busy);
+    setVisible(analyze, !busy);
+    analyze.label = force_asr || (script_blocks.empty() && script_error.empty()) ? "识别音频" : "按原文对齐";
+    sizeOf(controls.at<Id("swPlayRow")>().at<Id("swSpeed")>()).fixedW = fs * 5.2f;
     auto& play = controls.at<Id("swPlayRow")>().at<Id("swPlay")>();
     setEnabled(play, project.valid());
     play.label = preparing_preview ? "准备试听…" : playing ? "重新播放" : "播放区间";
@@ -262,7 +370,7 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     } else if (!last_error.empty()) {
         line = "错误：" + last_error;
     } else if (!project.valid()) {
-        line = "选择 raw/<角色>/ 目录后点「分析」；也可加载已有切点 JSON。";
+        line = script_blocks.empty() ? "选择角色后识别音频，或打开已有工程。" : "原文已就绪，点击「按原文对齐」生成切片。";
     } else if (!last_analysis_summary.empty()) {
         line = last_analysis_summary;
     } else {
@@ -280,15 +388,49 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     a.slice_workbench_progress = a.slice.running && a.slice.total > 0 ? a.slice.progress() : -1.0f;
     a.slice_workbench_level = !last_error.empty() ? 3 : (a.slice_workbench_busy ? 0 : (project.valid() && !project.cuts.empty() ? 1 : 2));
 
-    setEnabled(controls.at<Id("swFooter")>().at<Id("swExportLongcat")>(), !exporting && (project.valid() && !project.cuts.empty()));
-    setEnabled(controls.at<Id("swFooter")>().at<Id("swExportGsv")>(), !exporting && (project.valid() && !project.cuts.empty()));
-    setEnabled(controls.at<Id("swFooter")>().at<Id("swSaveJson")>(), !exporting && (project.valid() || !project.cuts.empty()));
-    setEnabled(controls.at<Id("swFooter")>().at<Id("swAddCut")>(), selected >= 0);
-    setEnabled(controls.at<Id("swFooter")>().at<Id("swLoadJson")>(),
-        !audio_loading && !asr_running && !preprocess_running && !a.slice.running);
-    setEnabled(controls.at<Id("swFooter")>().at<Id("swDeleteCut")>(), selected >= 0);
+    can_edit = !importing && !a.slice.running && !asr_running && !preprocess_running && !audio_loading;
+    const bool split = editing && draft.action == SliceAction::Split;
+    const bool idle = can_edit && !editing;
+    const bool has_row = selected >= 0 && selected < static_cast<int>(project.cuts.size());
+    setEnabled(analyze, idle && !characters.empty() && (force_asr || script_error.empty()));
+    setEnabled(role_row.at<Id("swReloadScript")>(), idle);
+    setEnabled(role, idle);
+    setEnabled(raw, idle);
+    setEnabled(output, idle);
+    setEnabled(role_row.at<Id("swForceAsr")>(), idle);
+    setEnabled(controls.at<Id("swPreRow")>(), idle);
+    setEnabled(pre_cfg, idle);
+    setEnabled(controls.at<Id("swDenoiseWeight")>(), idle);
+    auto& review = controls.at<Id("swReview")>();
+    auto& filter = review.at<Id("onlyIssues")>();
+    filter.name = std::format("只看待复核 ({})", project.review_rows.size());
+    setEnabled(filter, idle && (review_only || !project.review_rows.empty()));
+    auto& excluded = review.at<Id("excluded")>();
+    excluded.name = std::format("未收录 ({})", project.excluded.size());
+    setVisible(excluded, !project.excluded.empty() && !busy);
+    setEnabled(review.at<Id("listen")>(), idle && has_row && project.valid());
+    setEnabled(review.at<Id("adjust")>(), idle && has_row && project.valid());
+    setEnabled(review.at<Id("merge")>(), idle && selected > 0);
+    setEnabled(review.at<Id("undo")>(), idle && !history.empty());
+    setVisible(controls.at<Id("swFirst")>(), editing && !split);
+    setVisible(controls.at<Id("swLast")>(), editing && !split);
+    auto& edit = controls.at<Id("swEdit")>();
+    setVisible(edit, editing);
+    setVisible(review, !editing && !busy && (!project.cuts.empty() || !project.excluded.empty() || !history.empty()));
+    setVisible(edit.at<Id("link")>(), !split);
+    setVisible(edit.at<Id("right")>(), split);
+    auto& footer = controls.at<Id("swFooter")>();
+    setVisible(footer, !editing && !busy);
+    setVisible(footer.at<Id("swAddCut")>(), !project.cuts.empty());
+    setVisible(footer.at<Id("swDeleteCut")>(), !project.cuts.empty());
+    setEnabled(footer.at<Id("swExportLongcat")>(), idle && !exporting && project.valid() && !project.cuts.empty());
+    setEnabled(footer.at<Id("swExportGsv")>(), idle && !exporting && project.valid() && !project.cuts.empty());
+    setEnabled(footer.at<Id("swSaveJson")>(), idle && !exporting && (project.valid() || !project.cuts.empty()));
+    setEnabled(footer.at<Id("swAddCut")>(), idle && has_row && project.valid());
+    setEnabled(footer.at<Id("swLoadJson")>(), idle);
+    setEnabled(footer.at<Id("swDeleteCut")>(), idle && has_row);
 
-    if (preprocess_running.load() || asr_running.load() || a.slice.running || audio_loading.load()) requestFrame();
+    if (!can_edit || exporting || preparing_preview) requestFrame();
     if (!autorun_started && std::getenv("VOC_SLICE_WORKBENCH_AUTORUN") != nullptr) {
         autorun_started = true;
         start_analysis();
@@ -329,7 +471,7 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
         return;
     }
     if (view_span <= 0.0) view_span = duration;
-    view_span = std::clamp(view_span, kMinSpan, std::max(kMinSpan, duration));
+    view_span = std::clamp(view_span, std::min(kMinSpan, duration), duration);
     view_start = std::clamp(view_start, 0.0, std::max(0.0, duration - view_span));
 
     const float ruler_h = fs * 1.55f;
@@ -341,6 +483,21 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
 
     const auto time_to_x = [&](double t) { return body.x + static_cast<float>((t - view_start) / view_span) * body.w; };
     const auto x_to_time = [&](float x) { return view_start + static_cast<double>((x - body.x) / std::max(1.0f, body.w)) * view_span; };
+
+    const Vec2 mouse = metrics::mousePos();
+    const bool inside = metrics::windowHovered() && metrics::mouseHoveringRect(area);
+    const unsigned int frame = metrics::frameCount();
+    if (last_timeline_frame + 1 != frame) gesture = {};
+    last_timeline_frame = frame;
+    if (inside || gesture.source != TimelineGesture::Source::None) {
+        const TimelineInput input{mouse.x - area.x, mouse.y - area.y, area.w, ruler_h, area.h - bar_h,
+            fs * 1.2f, 4.f * mk::dpiScale(), inside, main_window_has_pointer(),
+            metrics::mouseClicked(0), metrics::mouseClicked(2), metrics::mouseDown(0), metrics::mouseDown(2),
+            metrics::mouseWheel()};
+        navigate(input);
+        if (input.left_press || input.middle_press || input.wheel != 0.f || gesture.source != TimelineGesture::Source::None)
+            requestFrame();
+    }
 
     // 标尺与竖向网格
     const double step = nearest_nice_step(view_span, area.w, fs);
@@ -361,22 +518,38 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
     // 频谱（列 × 频带）+ 底部波形
     const float wave_h = body.h * 0.18f;
     const Rect spec{body.x, body.y + lane_h, body.w, std::max(fs, body.h - wave_h - lane_h)};
-    if (spectrum_columns > 0 && !spectrum.empty()) {
-        const int draw_bands = 10;
-        const int width = std::max(1, static_cast<int>(body.w));
-        for (int px = 0; px < width; ++px) {
-            const float x = body.x + static_cast<float>(px);
-            const double t = x_to_time(x);
-            if (t < 0.0 || t > duration) continue;
-            const int col = std::clamp(static_cast<int>(t / duration * spectrum_columns), 0, spectrum_columns - 1);
-            const float band_h = spec.h / draw_bands;
-            for (int b = 0; b < draw_bands; ++b) {
-                const int src = std::clamp(b * spectrum_bands / draw_bands, 0, spectrum_bands - 1);
-                const float value = spectrum[static_cast<std::size_t>(col) * static_cast<std::size_t>(spectrum_bands) +
-                    static_cast<std::size_t>(src)];
-                if (value <= 0.02f) continue;
-                const float y0 = spec.y + spec.h - band_h * static_cast<float>(b + 1);
-                dl.rectFilled(Vec2{x, y0}, Vec2{x + 1.0f, y0 + band_h + 0.5f}, spectrum_color(value));
+    if (spectrum_columns > 0 && !spectrum.empty() && body.w > 1.f) {
+        // 以 2 的幂聚合原始频谱。首次进入缩放档时计算颜色，平移与播放只提交可见列。
+        const double columns_per_pixel = spectrum_columns * view_span / (duration * body.w);
+        int stride = 1;
+        while (stride * 2 <= columns_per_pixel) stride *= 2;
+        const int columns = (spectrum_columns + stride - 1) / stride;
+        constexpr int bands = 10;
+        auto& colors = spectrum_levels[stride];
+        if (colors.empty()) {
+            colors.resize(static_cast<std::size_t>(columns) * bands);
+            for (int col = 0; col < columns; ++col) {
+                const int end = std::min((col + 1) * stride, spectrum_columns);
+                for (int band = 0; band < bands; ++band) {
+                    float peak = 0.f;
+                    const int index = band * spectrum_bands / bands;
+                    for (int i = col * stride; i < end; ++i)
+                        peak = std::max(peak, spectrum[static_cast<std::size_t>(i) * spectrum_bands + index]);
+                    if (peak > .02f) colors[col * bands + band] = spectrum_color(peak);
+                }
+            }
+        }
+        const double step = duration * stride / spectrum_columns;
+        const float band_h = spec.h / bands;
+        const int end = std::min(columns, static_cast<int>(std::ceil((view_start + view_span) / step)));
+        for (int col = static_cast<int>(view_start / step); col < end; ++col) {
+            const float x = std::max(body.x, time_to_x(col * step));
+            const float right = std::min(body.x + body.w, time_to_x((col + 1) * step));
+            for (int band = 0; band < bands; ++band) {
+                const auto color = colors[col * bands + band];
+                if (!color) continue;
+                const float y = spec.y + spec.h - band_h * (band + 1);
+                dl.rectFilled(Vec2{x, y}, Vec2{right, y + band_h + .5f}, color);
             }
         }
     }
@@ -386,7 +559,7 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
     const float amp = wave.h * 0.42f;
     dl.line(Vec2{wave.x, mid}, Vec2{wave.x + wave.w, mid}, rgba(p.border, 0.35f), 1.0f);
     const int columns = std::max(1, static_cast<int>(wave.w));
-    for (int i = 0; i < columns; ++i) {
+    for (int i = 0; buckets && i < columns; ++i) {
         const float x = wave.x + static_cast<float>(i);
         const double t = x_to_time(x);
         if (t < 0.0 || t > duration) continue;
@@ -399,14 +572,15 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
     const auto draw_interval_texts = [&](const std::vector<SliceCut>& cuts, bool draft) {
         if (cuts.empty() || lane_h <= fs * 0.5f) return;
         const float label_size = fs * 0.68f;
-        for (int i = 0; i < static_cast<int>(cuts.size()); ++i) {
+        for (int i = draft ? 0 : project.first_visible(view_start); i < static_cast<int>(cuts.size()); ++i) {
             const SliceCut& cut = cuts[static_cast<std::size_t>(i)];
-            if (cut.text.empty()) continue;
+            if (!draft && cut.start >= view_start + view_span) break;
+            if (cut.text.empty() || cut.end <= view_start) continue;
             const float x0 = std::clamp(time_to_x(cut.start), body.x, body.x + body.w);
             const float x1 = std::clamp(time_to_x(cut.end), body.x, body.x + body.w);
             const float inner = x1 - x0 - fs * 0.30f;
             if (inner < fs * 2.0f) continue;
-            const bool active = !draft && selected == i;
+            const bool active = (draft ? draft_selected : selected) == i;
             const Rect lane{x0 + fs * 0.15f, body.y + fs * 0.10f, inner, lane_h - fs * 0.20f};
             if (active) dl.rectFilled(lane, rgba(p.accent_soft, 0.65f), fs * 0.22f);
             else if (draft) dl.rectFilled(lane, rgba(p.warning, 0.10f), fs * 0.22f);
@@ -419,34 +593,36 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
             dl.popClip();
         }
     };
-    draw_interval_texts(project.cuts, false);
-    draw_interval_texts(draft_cuts, true);
+    const bool preview = streaming();
+    const auto& visible = preview ? draft_cuts : project.cuts;
+    const int current = preview ? draft_selected : selected;
+    draw_interval_texts(visible, preview);
 
-    // 切点
-    int hover_cut = -1;
-    bool hover_start = true;
-    const Vec2 mouse = metrics::mousePos();
-    const bool in_area = mouse.x >= area.x && mouse.x <= area.x + area.w && mouse.y >= area.y && mouse.y <= area.y + area.h;
-    float nearest = fs * 0.5f;
-    for (int i = 0; i < static_cast<int>(project.cuts.size()); ++i) {
-        const SliceCut& cut = project.cuts[static_cast<std::size_t>(i)];
-        for (const bool is_start : {true, false}) {
-            const double t = is_start ? cut.start : cut.end;
-            const float x = time_to_x(t);
-            if (x < body.x - 2.0f || x > body.x + body.w + 2.0f) continue;
-            const float distance = in_area ? std::abs(mouse.x - x) : 1e9f;
-            const bool selected_edge = selected == i;
-            const bool has_error = std::any_of(cut.issues.begin(), cut.issues.end(), [](const SliceIssue& issue) { return issue.severity >= 2; });
-            const bool has_warning = !cut.issues.empty();
-            Color32 color = selected_edge ? rgba(p.accent) : (has_error ? rgba(p.danger) : (has_warning ? rgba(p.warning) : rgba(p.text_muted)));
-            // 切点竖线只画到频谱上沿，不穿进频谱/波形区域。
-            dl.line(Vec2{x, area.y + ruler_h * 0.25f}, Vec2{x, body.y + lane_h}, color, selected_edge ? 2.2f : 1.2f);
-            if (distance < nearest) {
-                nearest = distance;
-                hover_cut = i;
-                hover_start = is_start;
-            }
+    // 切割线只作视觉定位，不注册命中区域。相邻区间共用的端点只绘制一次。
+    if (show_boundaries && body.h > 0.f && body.w > 0.f) {
+        dl.pushClip(body);
+        float last_x = body.x - 4.f;
+        const auto edge = [&](double t, bool active) {
+            if (t < view_start || t > view_start + view_span) return;
+            const float x = std::round(time_to_x(t));
+            if (!active && x - last_x < 2.f) return;
+            last_x = x;
+            const auto color = active ? rgba(p.accent) : rgba(Vec4{.9f, .95f, 1.f, preview ? .45f : .76f});
+            const float top = body.y + lane_h * .15f;
+            dl.line({x, top}, {x, body.y + body.h}, color, active ? 2.f : 1.f);
+            if (active) dl.line({x - 4.f, top + 1}, {x + 4.f, top + 1}, color, 3.f);
+        };
+        for (int i = preview ? 0 : project.first_visible(view_start); i < static_cast<int>(visible.size()); ++i) {
+            const auto& cut = visible[i];
+            if (cut.start > view_start + view_span) break;
+            edge(cut.start, false);
+            edge(cut.end, false);
         }
+        if (current >= 0 && current < static_cast<int>(visible.size())) {
+            edge(visible[current].start, true);
+            edge(visible[current].end, true);
+        }
+        dl.popClip();
     }
 
     // 播放头
@@ -461,204 +637,157 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
     // 横向滚动条：放大后可拖动查看整个时间轴
     if (body.w > 1.0f) {
         dl.rectFilled(scrollbar, rgba(p.hover, 0.55f), bar_h * 0.45f);
-        const float thumb_w = std::clamp(scrollbar.w * static_cast<float>(view_span / duration), fs * 1.2f, scrollbar.w);
-        const float travel = std::max(0.0f, scrollbar.w - thumb_w);
-        const float start_ratio = duration > 0.0 ? static_cast<float>(view_start / duration) : 0.0f;
-        const float thumb_x = scrollbar.x + travel * std::clamp(start_ratio / std::max(1e-6f, 1.0f - static_cast<float>(view_span / duration)), 0.0f, 1.0f);
+        const float thumb_w = std::clamp(scrollbar.w * static_cast<float>(view_span / duration),
+            std::min(fs * 1.2f, scrollbar.w), scrollbar.w);
+        const float travel = scrollbar.w - thumb_w;
+        const float thumb_x = scrollbar.x + (duration > view_span ? travel * static_cast<float>(view_start / (duration - view_span)) : 0.f);
         const Rect thumb{thumb_x, scrollbar.y + bar_h * 0.12f, thumb_w, bar_h * 0.76f};
         dl.rectFilled(thumb, rgba(p.accent, 0.75f), bar_h * 0.38f);
-        const bool in_scrollbar = mouse.x >= scrollbar.x && mouse.x <= scrollbar.x + scrollbar.w &&
-            mouse.y >= scrollbar.y && mouse.y <= scrollbar.y + scrollbar.h;
-        if (in_scrollbar && metrics::mouseClicked(0)) {
-            timeline_panning = true;
-            timeline_sb_drag = true;
-            timeline_pan_x = mouse.x;
-        }
-        if (timeline_panning && timeline_sb_drag && metrics::mouseDown(0)) {
-            const double ratio = static_cast<double>((mouse.x - scrollbar.x) / std::max(1.0f, scrollbar.w));
-            view_start = std::clamp(ratio * duration - view_span * 0.5, 0.0, std::max(0.0, duration - view_span));
-            requestFrame();
-        }
     }
+}
 
-    // 鼠标：缩放、拖动切点、平移、点击 seek
-    const float wheel = metrics::mouseWheel();
-    if (in_area && wheel != 0.0f) {
-        const double anchor = x_to_time(mouse.x);
-        const double factor = wheel > 0.0f ? 0.82 : 1.22;
-        const double next_span = std::clamp(view_span * factor, kMinSpan, std::max(kMinSpan, duration));
-        const double ratio = (anchor - view_start) / std::max(1e-9, view_span);
-        view_start = anchor - ratio * next_span;
-        view_span = next_span;
-        requestFrame();
+namespace {
+std::string issue_details(const SliceCut& cut) {
+    std::string details = cut.confirmed ? "已人工确认" : "";
+    for (const auto& issue : cut.issues) {
+        if (!details.empty()) details += "\n";
+        details += issue.message;
     }
-    if (in_area && metrics::mouseClicked(2)) {
-        timeline_panning = true;
-        timeline_sb_drag = false;
-        timeline_pan_x = mouse.x;
-    }
-    if (in_area && mouse.y < area.y + ruler_h && hover_cut < 0 && metrics::mouseClicked(0)) {
-        timeline_panning = true;
-        timeline_sb_drag = false;
-        timeline_pan_x = mouse.x;
-    }
-    if (timeline_panning && !timeline_sb_drag && metrics::mouseDown(0)) {
-        const float dx = mouse.x - timeline_pan_x;
-        timeline_pan_x = mouse.x;
-        view_start = std::clamp(view_start - static_cast<double>(dx) / std::max(1.0f, body.w) * view_span,
-            0.0, std::max(0.0, duration - view_span));
-        requestFrame();
-    }
-    if (timeline_panning && !timeline_sb_drag && !metrics::mouseDown(0)) timeline_panning = false;
+    return details;
+}
 
-    if (in_area && hover_cut >= 0 && metrics::mouseClicked(0)) {
-        dragging_cut = hover_cut;
-        dragging_start = hover_start;
-        select_cut(hover_cut, true);
-        requestFrame();
-    }
-    if (dragging_cut >= 0 && metrics::mouseDown(0)) {
-        double t = x_to_time(mouse.x);
-        if (dragging_cut > 0) {
-            const double lower = project.cuts[static_cast<std::size_t>(dragging_cut - 1)].start + 0.05;
-            t = std::max(t, lower);
-        }
-        if (dragging_cut + 1 < static_cast<int>(project.cuts.size()))
-            t = std::min(t, project.cuts[static_cast<std::size_t>(dragging_cut + 1)].end - 0.05);
-        t = std::clamp(t, 0.0, duration);
-        SliceCut& cut = project.cuts[static_cast<std::size_t>(dragging_cut)];
-        if (dragging_start) {
-            cut.start = t;
-            if (dragging_cut > 0) project.cuts[static_cast<std::size_t>(dragging_cut - 1)].end = t;
-        } else {
-            cut.end = t;
-            if (dragging_cut + 1 < static_cast<int>(project.cuts.size()))
-                project.cuts[static_cast<std::size_t>(dragging_cut + 1)].start = t;
-        }
-        playhead = t;
-        requestFrame();
-    } else if (dragging_cut >= 0) {
-        dragging_cut = -1;
-        project.recheck();
-        select_cut(selected, true);
-    }
-    if (timeline_sb_drag && !metrics::mouseDown(0)) {
-        timeline_panning = false;
-        timeline_sb_drag = false;
-    }
-    if (in_area && dragging_cut < 0 && hover_cut < 0 && !timeline_panning && metrics::mouseClicked(0)) {
-        playhead = std::clamp(x_to_time(mouse.x), 0.0, duration);
-        for (int i = 0; i < static_cast<int>(project.cuts.size()); ++i) {
-            const SliceCut& cut = project.cuts[static_cast<std::size_t>(i)];
-            if (playhead >= cut.start && playhead <= cut.end) {
-                select_cut(i, true);
-                break;
-            }
-        }
-        requestFrame();
-    }
+void scroll_rows(const Rect& list, float row_h, int count, int center, float& offset) {
+    if (center >= 0) offset = center * row_h - (list.h - row_h) * .5f;
+    if (metrics::windowHovered() && metrics::mouseHoveringRect(list))
+        offset -= metrics::mouseWheel() * row_h * 2.f;
+    offset = std::clamp(offset, 0.f, std::max(0.f, count * row_h - list.h));
+}
 
-    if (in_area && hover_cut >= 0 && !metrics::mouseDown(0)) {
-        // 切点悬停只给拖拽光标，不再显示文本/提示；区间文本已在时间轴区间内展示。
-        mk::setCursor(mk::Cursor::ResizeEW);
-    }
+// 表头固定在滚动内容上方，两侧行高一致，滚动位置独立。
+Rect list_panel(Canvas& dl, const Rect& area, const std::string& title, const std::string& info) {
+    const auto& p = pal();
+    const float fs = metrics::fontSize(), header = fs * 1.9f;
+    dl.rectFilled(area, rgba(p.panel), fs * .35f);
+    const float x = area.x + fs * .65f, y = area.y + fs * .49f;
+    dl.text({x, y}, title, rgba(p.text), fs * .90f);
+    const float width = metrics::textSizeAt(.78f * fs, info).x;
+    if (area.w > width + metrics::textSizeAt(.90f * fs, title).x + fs * 2.f)
+        dl.text({area.x + area.w - fs * .65f - width, y + .06f * fs}, info, rgba(p.text_muted), fs * .78f);
+    dl.line({area.x, area.y + header}, {area.x + area.w, area.y + header}, rgba(p.border), 1.f);
+    return {area.x, area.y + header, area.w, std::max(0.f, area.h - header)};
+}
+
+void list_scrollbar(Canvas& dl, const Rect& list, float row_h, int count, float offset) {
+    const float height = row_h * count;
+    if (height <= list.h || list.h <= 0) return;
+    const float thumb = std::min(list.h, std::max(metrics::fontSize(), list.h * list.h / height));
+    const float y = list.y + (list.h - thumb) * offset / (height - list.h);
+    dl.rectFilled(Rect{list.x + list.w - 4.f, y, 3.f, thumb}, rgba(pal().text_dim, .65f), 1.5f);
+}
+
+std::string row_text(std::string text, float width) {
+    std::replace(text.begin(), text.end(), '\n', ' ');
+    return detail::ellipsize(text, std::max(1.f, width));
+}
 }
 
 void SliceWorkbenchPage::draw_interval_list(const Rect& area) {
     Canvas dl = Canvas::window();
-    const Palette& p = pal();
-    const float fs = metrics::fontSize();
-    dl.rectFilled(area, rgba(p.panel), fs * 0.35f);
-    dl.text(Vec2{area.x + fs * 0.25f, area.y + fs * 0.20f},
-        "切分区间 " + std::to_string(project.cuts.size()), rgba(p.text), fs * 0.85f);
-    const float header = fs * 1.6f;
-    const float row_h = fs * 2.15f;
-    const Rect list{area.x, area.y + header, area.w, std::max(0.0f, area.h - header)};
-    const int rows = std::max(0, static_cast<int>(list.h / row_h));
-    const std::size_t total_rows = project.cuts.size() + draft_cuts.size();
-    const float max_scroll = std::max(0.0f, static_cast<float>(total_rows) * row_h - list.h);
-    const float wheel = metrics::mouseWheel();
-    const Vec2 mouse = metrics::mousePos();
-    if (mouse.x >= list.x && mouse.x <= list.x + list.w && mouse.y >= list.y && mouse.y <= list.y + list.h)
-        interval_scroll = std::clamp(interval_scroll - wheel * row_h * 2.0f, 0.0f, max_scroll);
-    if (selected != last_interval_selected) {
-        last_interval_selected = selected;
-        if (selected >= 0) {
-            const float row_y = static_cast<float>(selected) * row_h;
-            if (row_y < interval_scroll) interval_scroll = row_y;
-            else if (row_y + row_h > interval_scroll + list.h) interval_scroll = row_y + row_h - list.h;
-            interval_scroll = std::clamp(interval_scroll, 0.0f, max_scroll);
-        }
-    }
+    const auto& p = pal();
+    const float fs = metrics::fontSize(), row_h = fs * 2.7f;
+    const bool preview = streaming();
+    const int count = preview ? static_cast<int>(draft_cuts.size()) : list_size();
+    const auto title = preview ? std::format("{}  {}/{}", draft_stage == 1 ? "识别草稿" : "分段复核", draft_done, draft_total)
+        : std::format("{}  {}", review_only ? "待复核" : "切片与识别", count);
+    const auto list = list_panel(dl, area, title, preview ? "分析中 · 只读" :
+        review_only ? std::format("共 {} 段", project.cuts.size()) : "点击定位 · 悬停查看详情");
+    const int current = preview ? draft_selected : selected;
+    const int center = current == last_interval_selected ? -1 : preview ? current : selected_row();
+    last_interval_selected = current;
+    scroll_rows(list, row_h, count, center, interval_scroll);
     dl.pushClip(list);
-    for (int i = 0; i < static_cast<int>(project.cuts.size()); ++i) {
-        const SliceCut& cut = project.cuts[static_cast<std::size_t>(i)];
-        const float y = list.y + static_cast<float>(i) * row_h - interval_scroll;
-        if (y + row_h < list.y || y > list.y + list.h) continue;
+    if (!count) {
+        const auto message = !can_edit ? "正在分析音频，识别结果将在这里显示" :
+            review_only ? "没有待复核的区间" : "分析音频或打开工程，查看分段时间和识别文字";
+        dl.text({list.x + fs * .75f, list.y + fs * .85f}, message, rgba(p.text_muted), fs * .85f);
+    }
+    for (int k = static_cast<int>(interval_scroll / row_h); k < count; ++k) {
+        const float y = list.y + k * row_h - interval_scroll;
+        if (y >= list.y + list.h) break;
+        const int i = preview ? k : list_index(k);
+        const auto& cut = preview ? draft_cuts[i] : project.cuts[i];
         const Rect row{list.x, y, list.w, row_h};
-        const bool active = selected == i;
-        if (active) dl.rectFilled(row, rgba(p.accent_soft), fs * 0.3f);
-        Color32 marker = rgba(p.success);
-        for (const SliceIssue& issue : cut.issues) {
-            if (issue.severity >= 2) { marker = rgba(p.danger); break; }
-            marker = rgba(p.warning);
-        }
-        dl.circleFilled(Vec2{row.x + fs * 0.55f, row.y + row_h * 0.5f}, fs * 0.17f, marker, 10);
-        const std::string time = format_time(cut.start) + " - " + format_time(cut.end);
-        dl.text(Vec2{row.x + fs * 1.05f, row.y + fs * 0.18f}, time, rgba(active ? p.text : p.text_dim), fs * 0.72f);
-        const std::string text = cut.text.empty() ? "（无文本）" : cut.text;
-        const float text_x = row.x + fs * 1.05f;
-        const float text_w = std::max(1.0f, row.w - fs * 1.3f);
-        dl.text(Vec2{text_x, row.y + fs * 1.05f}, detail::ellipsize(text, text_w), rgba(p.text), fs * 0.78f);
-        if (const auto hit = hitTest(i, "##swIntervalRow", row); hit.hovered || hit.pressed) {
-            if (hit.pressed) select_cut(i, true);
-            if (!cut.issues.empty() && hit.hovered) metrics::tooltip(cut.issues.front().message);
+        const auto hit = hitTest(i, "##swIntervalRow", row);
+        const bool active = current == i;
+        if (active || hit.hovered) dl.rectFilled(row, rgba(active ? p.accent_soft : p.hover), fs * .22f);
+        const bool error = std::ranges::any_of(cut.issues, [](const auto& issue) { return issue.severity >= 2; });
+        const auto color = rgba(preview ? p.text_dim : error ? p.danger : cut.issues.empty() || cut.confirmed ? p.success : p.warning);
+        const float x = row.x + fs * 1.3f;
+        dl.circleFilled({row.x + fs * .68f, y + fs * .67f}, fs * .15f, color, 10);
+        auto time = std::format("{:02}    {} – {}    {:.2f} s", i + 1, format_time(cut.start), format_time(cut.end), cut.duration());
+        if (cut.source_block > 0) time += std::format("    原文 {}", cut.source_block);
+        dl.text({x, y + fs * .29f}, time, rgba(active ? p.accent : p.text_muted), fs * .75f);
+        const auto reason = issue_details(cut);
+        const auto& heard = cut.recognized_text.empty() ? cut.text : cut.recognized_text;
+        const std::string tag = preview ? "" : !cut.recognized_text.empty() ? "识别" : "台词";
+        const std::string label = (tag.empty() ? "" : tag + "  ") + (heard.empty() ? "未识别出文字" : heard);
+        dl.text({x, y + fs * 1.37f}, row_text(label, row.w - fs * 2.f), rgba(p.text), fs * .87f);
+        if (hit.pressed) focus_row(i);
+        if (hit.hovered) {
+            auto details = label;
+            if (!cut.recognized_text.empty() && cut.text != heard) details += "\n导出  " + cut.text;
+            if (!reason.empty()) details += "\n" + reason;
+            metrics::tooltip(details);
         }
     }
     dl.popClip();
+    list_scrollbar(dl, list, row_h, count, interval_scroll);
 }
 
 void SliceWorkbenchPage::draw_text_list(const Rect& area) {
     Canvas dl = Canvas::window();
-    const Palette& p = pal();
-    const float fs = metrics::fontSize();
-    dl.rectFilled(area, rgba(p.panel), fs * 0.35f);
-    dl.text(Vec2{area.x + fs * 0.25f, area.y + fs * 0.20f}, "文本清单", rgba(p.text), fs * 0.85f);
-    const float header = fs * 1.6f;
-    const float row_h = fs * 2.25f;
-    const Rect list{area.x, area.y + header, area.w, std::max(0.0f, area.h - header)};
-    ensure_text_centered();
-    const float max_scroll = std::max(0.0f, static_cast<float>(project.cuts.size()) * row_h - list.h);
-    const float wheel = metrics::mouseWheel();
-    const Vec2 mouse = metrics::mousePos();
-    if (mouse.x >= list.x && mouse.x <= list.x + list.w && mouse.y >= list.y && mouse.y <= list.y + list.h)
-        text_scroll = std::clamp(text_scroll - wheel * row_h * 2.0f, 0.0f, max_scroll);
+    const auto& p = pal();
+    const float fs = metrics::fontSize(), row_h = fs * 2.7f;
+    const bool preview = streaming();
+    const bool excluded = show_excluded && !was_analyzing;
+    const auto& lines = excluded ? project.excluded : script_blocks;
+    const auto& cuts = preview ? draft_cuts : project.cuts;
+    const int current = preview ? draft_selected : selected;
+    const int block = current >= 0 && current < static_cast<int>(cuts.size()) ? cuts[current].source_block : 0;
+    const int count = static_cast<int>(lines.size());
+    const auto title = std::format("{}  {}", excluded ? "未收录台词" : "素材原文", count);
+    auto info = excluded ? std::string("不参与导出") : path_filename(script_path);
+    if (!excluded && linked_blocks > 0) info += std::format("  ·  已关联 {}/{}", linked_blocks, count);
+    const auto list = list_panel(dl, area, title, info);
+    float& offset = excluded ? excluded_scroll : text_scroll;
+    const int center = !excluded && std::exchange(center_text_selection, false) && block > 0 && block <= count ? block - 1 : -1;
+    scroll_rows(list, row_h, count, center, offset);
     dl.pushClip(list);
-    for (int i = 0; i < static_cast<int>(project.cuts.size()); ++i) {
-        const SliceCut& cut = project.cuts[static_cast<std::size_t>(i)];
-        const float y = list.y + static_cast<float>(i) * row_h - text_scroll;
-        if (y + row_h < list.y || y > list.y + list.h) continue;
-        const Rect row{list.x, y, list.w, row_h};
-        const bool active = selected == i;
-        if (active) dl.rectFilled(row, rgba(p.accent_soft), fs * 0.3f);
-        const std::string text = cut.text.empty() ? "（无文本）" : cut.text;
-        Color32 color = cut.issues.empty() ? rgba(p.text) : rgba(cut.issues.front().severity >= 2 ? p.danger : p.warning);
-        dl.text(Vec2{row.x + fs * 0.20f, row.y + (row_h - fs) * 0.5f}, detail::ellipsize(text, row.w - fs * 0.4f), color, fs * 0.82f);
-        if (const auto hit = hitTest(10000 + i, "##swTextRow", row); hit.hovered || hit.pressed) {
-            if (hit.pressed) select_cut(i, true);
-            if (!cut.issues.empty() && hit.hovered) metrics::tooltip(cut.issues.front().message);
-        }
+    if (!count) {
+        const auto hint = script_error.empty() ? "未找到原文。把同名 TXT 放到音频旁，再点「重读原文」。" : script_error;
+        dl.text({list.x + fs * .75f, list.y + fs * .85f}, row_text(hint, list.w - fs), rgba(p.text_muted), fs * .85f);
+        if (metrics::mouseHoveringRect(list)) metrics::tooltip(hint);
     }
-    for (int i = 0; i < static_cast<int>(draft_cuts.size()); ++i) {
-        const SliceCut& cut = draft_cuts[static_cast<std::size_t>(i)];
-        const float y = list.y + static_cast<float>(project.cuts.size() + static_cast<std::size_t>(i)) * row_h - text_scroll;
-        if (y + row_h < list.y || y > list.y + list.h) continue;
+    for (int k = static_cast<int>(offset / row_h); k < count; ++k) {
+        const float y = list.y + k * row_h - offset;
+        if (y >= list.y + list.h) break;
         const Rect row{list.x, y, list.w, row_h};
-        const std::string text = cut.text.empty() ? "（识别中）" : cut.text;
-        dl.text(Vec2{row.x + fs * 0.20f, row.y + (row_h - fs) * 0.5f},
-            detail::ellipsize(text, row.w - fs * 0.4f), rgba(p.text_dim), fs * 0.82f);
+        const int i = excluded ? -1 : script_rows[k];
+        const bool active = !excluded && block == k + 1;
+        const auto hit = hitTest(k, "##swTextRow", row);
+        if (active || hit.hovered) dl.rectFilled(row, rgba(active ? p.accent_soft : p.hover), fs * .22f);
+        const float x = row.x + fs * .72f;
+        const bool missing = !excluded && !preview && linked_blocks > 0 && i < 0;
+        const auto meta = excluded ? "未收录" : active ? std::format("对应切片 {}", current + 1) :
+            i >= 0 ? std::format("对应切片 {}", i + 1) : missing ? "未关联" : preview ? "待对齐" : "";
+        dl.text({x, y + fs * .29f}, std::format("{:02}    {}", k + 1, meta),
+            rgba(excluded || missing ? p.warning : active ? p.accent : p.text_muted), fs * .75f);
+        dl.text({x, y + fs * 1.37f}, row_text(lines[k], row.w - fs * 1.4f), rgba(p.text), fs * .87f);
+        if (hit.pressed && !excluded) select_script(k);
+        if (hit.hovered) metrics::tooltip(lines[k]);
     }
     dl.popClip();
+    list_scrollbar(dl, list, row_h, count, offset);
 }
 
 } // namespace voc::ui

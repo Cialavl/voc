@@ -39,18 +39,19 @@ ProfileInfo write_profile(const std::vector<float>& chunk, int hop, int offset, 
     if (chunk.empty()) throw std::runtime_error("参考音为空，无法生成 profile.pt");
     if (hop <= 0) throw std::runtime_error("hop 必须为正");
 
-    const std::size_t usable = chunk.size() / static_cast<std::size_t>(hop) * static_cast<std::size_t>(hop);
-    if (usable == 0) throw std::runtime_error("参考音短于一个音频帧（hop=" + std::to_string(hop) + "）");
-
-    const auto frames = static_cast<std::int64_t>(usable / static_cast<std::size_t>(hop));
-    std::vector<float> padded(chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(usable));
-    padded.resize(usable + static_cast<std::size_t>(hop) * static_cast<std::size_t>(offset), 0.0f);
+    if (offset < 0) throw std::runtime_error("offset 不能为负");
+    const auto width = static_cast<std::size_t>(hop);
+    const auto frames = static_cast<std::int64_t>((chunk.size() - 1) / width + 1);
+    // VAE 会移除最后 offset 帧。末帧中有效的尾音必须位于这几帧之前。
+    std::vector<float> padded((frames + offset) * width, 0.0f);
+    std::copy(chunk.begin(), chunk.end(), padded.begin());
 
     auto wav = torch::from_blob(padded.data(), {1, 1, static_cast<std::int64_t>(padded.size())}, torch::kFloat32).clone();
     auto dur = torch::tensor({frames}, torch::kLong);
 
     ProfileInfo info;
     info.frames = frames;
+    info.padding_samples = frames * width - chunk.size();
 
     std::string why;
     if (try_write_script_module(wav, dur, utf8_path, &why)) {

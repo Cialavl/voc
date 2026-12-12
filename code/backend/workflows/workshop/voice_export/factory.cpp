@@ -33,6 +33,7 @@ bool FactoryRunner::start(const vocsp::Options& options) {
     {
         std::lock_guard lock(mutex_);
         lines_.clear();
+        partials_.clear();
         has_progress_ = false;
         has_summary_ = false;
         summary_ = vocsp::Summary{};
@@ -87,7 +88,8 @@ void FactoryRunner::run(vocsp::Options options, std::stop_token token) {
 
     {
         std::lock_guard lock(mutex_);
-        summary_ = summary;
+        summary.cancelled = token.stop_requested();
+        summary_ = std::move(summary);
         has_summary_ = true;
     }
     running_.store(false, std::memory_order_release);
@@ -118,7 +120,7 @@ std::vector<vocsp::PartialCut> FactoryRunner::take_partials() {
 bool FactoryRunner::take_summary(vocsp::Summary& out) {
     std::lock_guard lock(mutex_);
     if (!has_summary_) return false;
-    out = summary_;
+    out = std::move(summary_);
     has_summary_ = false;
     return true;
 }

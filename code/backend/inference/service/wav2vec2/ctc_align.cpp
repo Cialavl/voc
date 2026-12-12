@@ -372,6 +372,87 @@ std::string CtcAligner::describe() const {
                        impl_->vocab.size(), impl_->options.window);
 }
 
+std::vector<CtcSpan> CtcAligner::align_sequence(std::span<const std::string> lines,
+                                                 std::span<const float> audio, double begin, double end,
+                                                 std::stop_token stop) const {
+    if (lines.empty() || audio.empty() || !std::isfinite(begin) || !std::isfinite(end) ||
+        begin < 0 || end <= begin || end - begin > 60 || begin >= double(audio.size()) / kRate) return {};
+    constexpr int hop = 320;  // 20 ms
+    constexpr int context = kRate;
+    constexpr int stride = kWindowSamples - 2 * context;
+    const auto first = std::llround(begin * kRate);
+    const auto last = std::min<long long>(audio.size(), std::llround(end * kRate));
+    const int frames = static_cast<int>((last - first) / hop);
+    if (frames <= 0) return {};
+
+    // 只存空白和原文用到的列。局部重对齐的内存上界与整轨长度无关。
+    std::vector<int> columns{0}, labels;
+    std::vector<std::size_t> offsets{0};
+    for (const auto& line : lines) {
+        const auto clean = clean_for_match(line);
+        for (std::size_t pos = 0; pos < clean.size();) {
+            const auto a = pos;
+            voc::utf8_next(clean, pos);
+            const auto it = impl_->vocab.find(clean.substr(a, pos - a));
+            if (it == impl_->vocab.end() || it->second <= 0) continue;
+            const auto found = std::ranges::find(columns, it->second);
+            labels.push_back(static_cast<int>(found - columns.begin()));
+            if (found == columns.end()) columns.push_back(it->second);
+            if (labels.size() > 384) return {};
+        }
+        if (labels.size() == offsets.back()) return {};
+        offsets.push_back(labels.size());
+    }
+    if (labels.size() > static_cast<std::size_t>(frames)) return {};
+    const int width = static_cast<int>(columns.size());
+    std::vector<float> scores;
+    scores.reserve(frames * width);
+    std::vector<int> strongest;
+    // 10 秒模型每次只用中间 8 秒的输出，左右 1 秒作为上下文，拼接处不重复计帧。
+    for (auto base = first; base < last && static_cast<int>(strongest.size()) < frames; base += stride) {
+        if (stop.stop_requested()) return {};
+        const auto start = base - context;
+        const auto src = std::max(0LL, start);
+        const auto finish = std::min<long long>(start + kWindowSamples, audio.size());
+        std::vector<float> clip(kWindowSamples);
+        std::copy(audio.begin() + src, audio.begin() + finish, clip.begin() + (src - start));
+        auto logits = impl_->forward_logits(clip);
+        if (!logits.defined() || logits.dim() != 3 || logits.size(1) < (stride + context) / hop ||
+            logits.size(2) <= std::ranges::max(columns)) return {};
+        logits = logits.contiguous();
+        const auto* data = logits.data_ptr<float>();
+        for (int t = context / hop; t < (stride + context) / hop && static_cast<int>(strongest.size()) < frames; ++t) {
+            const auto* row = data + t * logits.size(2);
+            // 每条路径在每一帧恰好取一个值，log_softmax 的按帧常量不影响最优路径。
+            for (int id : columns) scores.push_back(row[id]);
+            strongest.push_back(static_cast<int>(std::max_element(row, row + logits.size(2)) - row));
+        }
+    }
+    const auto path = ctc_viterbi(scores.data(), frames, width, labels);
+    std::vector<int> starts(labels.size(), frames), ends(labels.size(), -1);
+    std::vector<bool> supported(labels.size());
+    for (int t = 0; t < frames; ++t) {
+        if (path[t] % 2 == 0) continue;
+        const int i = path[t] / 2;
+        starts[i] = std::min(t, starts[i]);
+        ends[i] = t + 1;
+        if (strongest[t] == columns[labels[i]]) supported[i] = true;
+    }
+    if (std::ranges::contains(ends, -1)) return {};
+    std::vector<CtcSpan> result;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const auto a = offsets[i], b = offsets[i + 1];
+        CtcSpan span;
+        span.ok = true;
+        span.begin = double(first + starts[a] * hop) / kRate;
+        span.end = double(first + ends[b - 1] * hop) / kRate;
+        span.labels = static_cast<int>(b - a);
+        span.supported = static_cast<int>(std::count(supported.begin() + a, supported.begin() + b, true));
+        result.push_back(span);
+    }
+    return result;
+}
+
 CtcSpan CtcAligner::align_span(std::string_view text, const std::vector<float>& audio16k,
                               double window_begin) const {
     CtcSpan out;

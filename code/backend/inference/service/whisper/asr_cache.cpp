@@ -48,53 +48,51 @@ std::string asr_cache_key(const std::vector<float>& mono_16k, const std::string&
         static_cast<std::uint64_t>(options.beam_size), static_cast<std::uint64_t>(options.num_threads),
         options.token_timestamps, options.defer_chinese_decode};
     hash = fnv1a(metadata, sizeof(metadata), hash);
-    return std::format("v2-{:016x}", hash);
+    return std::format("v3-{:016x}", hash);
 }
 
 bool load_asr_cache(const std::string& cache_dir, const std::string& key, whisper::AsrResult& out) {
     std::ifstream f(voc::to_path(cache_file(cache_dir, key)), std::ios::binary);
     if (!f) return false;
 
+    std::string header;
+    if (!std::getline(f, header)) return false;
+    const std::string body(std::istreambuf_iterator<char>{f}, {});
+    if (f.bad() || header != std::format("{} {:016x}", key, fnv1a(body.data(), body.size()))) return false;
+
+    std::istringstream input(body);
+    input.imbue(std::locale::classic());
     whisper::AsrResult result;
-    std::string line;
-    bool saw_header = false;
-    while (std::getline(f, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.empty()) continue;
-        if (!saw_header) {
-            if (line.rfind("seconds=", 0) != 0) return false;
-            result.seconds = std::atof(line.c_str() + 8);
-            saw_header = true;
-            continue;
-        }
-        const auto t1 = line.find('\t');
-        if (t1 == std::string::npos) return false;
-        const auto t2 = line.find('\t', t1 + 1);
-        if (t2 == std::string::npos) return false;
+    std::size_t count{};
+    if (!(input >> result.seconds >> count >> std::quoted(result.language) >> std::quoted(result.text)) ||
+        !std::isfinite(result.seconds) || result.seconds < 0 || count == 0 || count > body.size()) return false;
+    for (std::size_t i = 0; i < count; ++i) {
         whisper::AsrToken token;
-        token.start = std::atof(line.substr(0, t1).c_str()) / 1000.0;
-        token.end = std::atof(line.substr(t1 + 1, t2 - t1 - 1).c_str()) / 1000.0;
-        token.text = line.substr(t2 + 1);
-        result.text += token.text;
+        if (!(input >> token.start >> token.end >> std::quoted(token.text)) ||
+            !std::isfinite(token.start) || !std::isfinite(token.end) || token.start < 0 || token.end < token.start)
+            return false;
         result.tokens.push_back(std::move(token));
     }
-    if (!saw_header) return false;
+    if (!(input >> std::ws).eof()) return false;
     out = std::move(result);
     return true;
 }
 
 bool save_asr_cache(const std::string& cache_dir, const std::string& key, const whisper::AsrResult& result) {
-    if (!voc::ensure_directory(cache_dir)) return false;
+    if (result.tokens.empty() || !voc::ensure_directory(cache_dir)) return false;
+    // 完整保留浮点时间戳和词内空白，缓存命中与首次识别给对齐器相同的输入。
+    std::ostringstream payload;
+    payload.imbue(std::locale::classic());
+    payload << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << result.seconds << ' ' << result.tokens.size() << ' ' << std::quoted(result.language)
+            << ' ' << std::quoted(result.text) << '\n';
+    for (const auto& token : result.tokens)
+        payload << token.start << ' ' << token.end << ' ' << std::quoted(token.text) << '\n';
+    const auto body = payload.view();
     std::ofstream f(voc::to_path(cache_file(cache_dir, key)), std::ios::binary | std::ios::trunc);
     if (!f) return false;
-    f << "seconds=" << result.seconds << '\n';
-    for (const auto& token : result.tokens) {
-        std::string text = token.text;
-        for (char& c : text)
-            if (c == '\t' || c == '\n' || c == '\r') c = ' ';
-        f << static_cast<long long>(token.start * 1000.0) << '\t'
-          << static_cast<long long>(token.end * 1000.0) << '\t' << text << '\n';
-    }
+    f << std::format("{} {:016x}\n", key, fnv1a(body.data(), body.size())) << body;
+    f.close();
     return static_cast<bool>(f);
 }
 

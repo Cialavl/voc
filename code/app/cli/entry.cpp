@@ -33,7 +33,7 @@ void print_usage() {
     std::println("  voc models");
     std::println("      打印模型加载路径解析结果（程序目录 models 自动探测 / 手动指定）与区块状态");
     std::println("");
-    std::println("  voc slice --raw <素材目录> --out <切片输出目录> [--preset quick|standard|high] [--whisper <模型>] [--cpu]");
+    std::println("  voc slice --raw <素材目录> --out <切片输出目录> [--preset quick|standard|high] [--whisper <模型>] [--asr-cache <目录>] [--diagnostics <诊断.tsv>] [--cpu]");
     std::println("      只做语音切片：按台词/静音切分，输出 <out>/<角色>/<切片>/source.wav + source.txt（不生成音色包）");
     std::println("");
     std::println("  voc ctc   --model-dir <wav2vec2 目录> [--dump] [--probe <媒体>] [--seconds 20]");

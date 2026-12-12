@@ -181,7 +181,11 @@ int voc::ui::run_application() {
 		if (!frames_ok) std::fprintf(stderr, "[voc] cannot create GUI screenshot directory\n");
 		window.show();
 		auto shot = [&window, &dir, &frames_ok](const std::string& name) {
-			for (int i = 0; i < 6; ++i) window.render();   // 多帧：字体/布局/动画稳定
+			for (int i = 0; i < 6; ++i) {
+				Mk::wg2::backend::PollEvents();
+				if (window.shouldClose()) { frames_ok = false; return; }
+				window.render();
+			}
 			if (dir.empty() || !capture_frame(window, voc::path_join(dir, name + ".bmp"))) {
 				std::fprintf(stderr, "[voc] GUI screenshot failed: %s\n", name.c_str());
 				frames_ok = false;
@@ -189,7 +193,12 @@ int voc::ui::run_application() {
 		};
         const auto until = [&window](auto finished, std::chrono::seconds timeout) {
             const auto deadline = std::chrono::steady_clock::now() + timeout;
-            while (!finished() && std::chrono::steady_clock::now() < deadline) window.render();
+            // 手动 render 不派发窗口消息。长音频推理期间也要响应移动、取消和关闭。
+            while (!finished() && std::chrono::steady_clock::now() < deadline) {
+                Mk::wg2::backend::WaitEventsTimeout(.025);
+                if (window.shouldClose()) return false;
+                window.render();
+            }
             return finished();
         };
         bool passed = until([&] { return app.catalog_ready(); }, std::chrono::seconds(20));
@@ -204,6 +213,29 @@ int voc::ui::run_application() {
         if (std::getenv("VOC_REALTIME_AUTORUN")) {
             until([&] { return app.realtime.ready || app.realtime.failed; }, std::chrono::seconds(60));
             passed = passed && app.realtime.ready;
+        }
+        if (std::getenv("VOC_SLICE_WORKBENCH_CHECK")) {
+            app.page = 5;
+            app.craft_tab_index = 0;
+            auto& editor = shell.pages.workshop.editor;
+            // 真实对齐需等待模型与逐段复核，导入既有工程只需等待解码。
+            const bool analyze = std::getenv("VOC_SLICE_WORKBENCH_AUTORUN") != nullptr;
+            const auto ready = [&] {
+                return editor.can_edit && editor.project.valid() && !editor.project.cuts.empty() &&
+                       (!analyze || (editor.autorun_started && !editor.was_analyzing));
+            };
+            const bool completed = until([&] { return ready() || !editor.last_error.empty() ||
+                    (analyze && editor.autorun_started && editor.can_edit && !editor.was_analyzing &&
+                     !editor.audio_loading && !editor.preprocess_running && !editor.asr_running); },
+                std::chrono::seconds(analyze ? 600 : 30));
+            const bool ok = completed && ready() && editor.check_timeline(dir);
+            passed = passed && ok;
+            if (ok) {
+                auto& controls = editor.root.at<Mk::wg2::Id("swSheet")>().card.child;
+                controls.at<Mk::wg2::Id("swReview")>().at<Mk::wg2::Id("adjust")>().onClick();
+                shot("page5-adjust");
+                controls.at<Mk::wg2::Id("swEdit")>().at<Mk::wg2::Id("discard")>().onClick();
+            } else std::cerr << "[voc] slice timeline checks failed: " << editor.last_error << '\n';
         }
         if (std::getenv("VOC_SLICE_WORKBENCH_EXPORT_DIR")) {
             app.page = 5;

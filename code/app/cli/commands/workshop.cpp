@@ -128,6 +128,10 @@ int slice_command(const std::vector<std::string>& args) {
             options.voices_dir = value;
         } else if (args[i] == "--preset" && next_value(args, i, value)) {
             preset = value;
+        } else if (args[i] == "--asr-cache" && next_value(args, i, value)) {
+            options.asr_cache_dir = value;
+        } else if (args[i] == "--diagnostics" && next_value(args, i, value)) {
+            options.diagnostics_path = value;
         } else if (args[i] == "--whisper" && next_value(args, i, value)) {
             options.whisper_model = value;
         } else if (args[i] == "--help" || args[i] == "-h") {
@@ -142,7 +146,7 @@ int slice_command(const std::vector<std::string>& args) {
         }
     }
     if (options.raw_dir.empty() || options.voices_dir.empty()) {
-        std::println(stderr, "用法：voc slice --raw <素材目录> --out <切片输出目录> [--preset quick|standard|high] [--whisper <模型>] [--cpu]");
+        std::println(stderr, "用法：voc slice --raw <素材目录> --out <切片输出目录> [--preset quick|standard|high] [--whisper <模型>] [--asr-cache <目录>] [--diagnostics <诊断.tsv>] [--cpu]");
         return 1;
     }
     const voc::AppConfig cfg = voc::AppConfig::load();

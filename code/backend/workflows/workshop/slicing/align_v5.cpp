@@ -420,9 +420,26 @@ void rescore_alignment(AlignV5Result& result, const std::vector<std::string>& bl
             const double b = std::min(end, island.end);
             if (b > a) speech += (b - a);
         }
-        const double duration = speech > 1e-3 ? speech : std::max(0.0, end - start);
+        double duration = speech > 1e-3 ? speech : std::max(0.0, end - start);
 
         const double expected = std::max(expected_duration[idx], 0.25);
+        // 已用独立无外扩音频核过全文的慢句，VAD 的延迟释放、呼吸和岛内停顿可能
+        // 把短句时长显著拉长。仅在异常时按本句能量包络统计实际发声帧，保留原音区间。
+        if (segment.quality.ctc_available && segment.quality.text >= .90f && segment.quality.vad >= .75f &&
+            duration > expected * 1.6 && !trace.frames.empty()) {
+            const auto first = trace.frames.begin() + frame_index_of(start, trace.frames.size());
+            const auto last = trace.frames.begin() + frame_index_of(end, trace.frames.size()) + 1;
+            if (first < last) {
+                const float floor = std::max(.002f, *std::max_element(first, last) * .1f);
+                double active = 0;
+                for (auto frame = first; frame < last; ++frame) {
+                    if (*frame <= floor) continue;
+                    const auto vi = static_cast<std::size_t>((frame - trace.frames.begin()) * kFrameSec / kVadWindowSec);
+                    active += vad_probs && vi < vad_probs->size() ? std::clamp((*vad_probs)[vi], 0.f, 1.f) : 1.f;
+                }
+                duration = std::min(duration, active * kFrameSec);
+            }
+        }
         const double duration_fit = 1.0 - std::min(1.0, std::fabs(duration - expected) / expected);
         const double edge_in = edge_quality(start, trace.frames, peak, vad_probs);
         const double edge_out = edge_quality(end, trace.frames, peak, vad_probs);

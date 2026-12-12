@@ -50,8 +50,34 @@ QualityReport measure_quality(const std::vector<float>& mono, int sample_rate, c
         std::sort(sorted.begin(), sorted.end());
         const auto noise_index = static_cast<std::size_t>(0.20 * static_cast<double>(sorted.size() - 1));
         const auto speech_index = static_cast<std::size_t>(0.70 * static_cast<double>(sorted.size() - 1));
-        const double noise = sorted[noise_index];
+        double noise = sorted[noise_index];
         const double speech = sorted[speech_index];
+        // 连续说话时第 20 百分位可能仍是人声。短停顿须同时出现在首尾和句内，
+        // 各取稳态帧，按三处中最响的一处保守估算。只在边缘补静音不能通过复测。
+        if (options.verify_dense_speech && speech > 0 && frame_rms.size() >= 50 &&
+            to_db(speech / std::max(noise, kFloor)) < options.min_snr_db) {
+            const double quiet = speech * .1;
+            const auto nframes = frame_rms.size();
+            const auto margin = std::min<std::size_t>(nframes / 5, 15);
+            const auto head = *std::max_element(frame_rms.begin(), frame_rms.begin() + 3);
+            const auto tail = *std::max_element(frame_rms.end() - 3, frame_rms.end());
+            if (head < quiet && tail < quiet) {
+                double internal = 0;
+                for (auto i = margin; i + margin + 1 < nframes; ++i) {
+                    const auto level = std::max(frame_rms[i], frame_rms[i + 1]);
+                    if (level >= quiet || level <= kFloor) continue;
+                    // 两侧均有发声，排除数字补零和连续的片头片尾静音。
+                    if (*std::max_element(frame_rms.begin() + i - margin, frame_rms.begin() + i) < speech * .5 ||
+                        *std::max_element(frame_rms.begin() + i + 2, frame_rms.begin() + i + margin + 2) < speech * .5)
+                        continue;
+                    internal = std::max(internal, level);
+                }
+                if (internal > 0) {
+                    noise = std::max({head, tail, internal});
+                    report.used_pause_noise = true;
+                }
+            }
+        }
         report.snr_db = speech > 0.0 ? to_db(speech / std::max(noise, kFloor)) : 0.0;
 
         // 静音比例：低于 -45 dBFS 的帧

@@ -87,6 +87,7 @@ struct AlignedSegmentV5 {
     int island_last = -1;
     float cost = 0.0f;
     SegmentQuality quality;
+    std::string recognized_text; // 该区间的独立转写，仅供核对
 };
 
 struct AlignV5Options {
@@ -171,14 +172,20 @@ std::vector<Segment> segments_from_islands(const std::vector<std::string>& block
 
 namespace voc::slice_analysis {
 using Progress = std::function<void(std::string)>;
+// 默认优先同名台词，再找角色名或目录内唯一的 TXT。多个候选时返回错误，避免用错原文。
+std::string find_transcript(const std::string& dir, const std::string& media, const std::string& role,
+                            std::string& error);
 struct PreprocessRequest {
     std::string media, role, output_root, denoise_weights;
     bool do_uvr, do_denoise;
-    std::string uvr_weight, uvr_name, uvr_device_value, denoise_device_value, transcript;
+    std::string uvr_weight, uvr_name, uvr_device_value, denoise_device_value;
 };
 std::string preprocess(const PreprocessRequest &request, std::stop_token token, const Progress &set_phase);
+std::vector<SliceCut> segment_transcript(const SliceSamples& pcm, const whisper::AsrResult& result,
+                                         std::span<const float> speech_probabilities);
 std::vector<SliceCut> transcribe(const SliceSamples &pcm, const std::string &model, bool use_gpu,
-                                 std::stop_token token, const Progress &set_phase);
+                                 std::stop_token token, const Progress &set_phase,
+                                 const std::string& vad_model = {}, const std::string& cache_dir = {});
 } // namespace voc::slice_analysis
 
 }
