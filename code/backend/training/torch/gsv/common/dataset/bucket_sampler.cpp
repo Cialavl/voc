@@ -1,11 +1,10 @@
 module;
-#include <torch/torch.h>
 
 #include <cstddef>
 
-module gsv.training.dataset.storage;
+module voc.compute.gsv.manifest;
 import std;
-import gsv.training.api_types;
+import voc.compute.runtime;
 
 extern "C++" {
 namespace gsv::train {
@@ -28,18 +27,6 @@ int bisect_bucket(const std::vector<std::int64_t>& boundaries, std::int64_t leng
         }
     }
     return -1;
-}
-
-std::vector<std::size_t> randperm_indices(std::int64_t count, at::Generator& generator) {
-    std::vector<std::size_t> indices;
-    if (count <= 0) return indices;
-    const torch::Tensor permutation = at::randperm(count, generator);
-    indices.reserve(static_cast<std::size_t>(count));
-    const auto accessor = permutation.accessor<std::int64_t, 1>();
-    for (std::int64_t i = 0; i < count; ++i) {
-        indices.push_back(static_cast<std::size_t>(accessor[i]));
-    }
-    return indices;
 }
 
 }  // namespace
@@ -82,14 +69,14 @@ BucketSamplerResult build_bucket_batches(const std::vector<std::int64_t>& length
     }
 
     // torch.Generator(manual_seed(epoch))：官方 g = torch.Generator(); g.manual_seed(self.epoch)
-    at::Generator generator = at::detail::createCPUGenerator(
+    voc::compute::Permutations generator(
         static_cast<std::uint64_t>(options.epoch < 0 ? 0 : options.epoch));
 
     std::vector<std::vector<std::size_t>> batches;
     for (std::size_t i = 0; i < buckets.size(); ++i) {
         const auto len_bucket = static_cast<std::int64_t>(buckets[i].size());
         std::vector<std::size_t> ids = options.shuffle
-                                           ? randperm_indices(len_bucket, generator)
+                                           ? generator.next(len_bucket)
                                            : [&] {
                                                  std::vector<std::size_t> ordered;
                                                  ordered.reserve(static_cast<std::size_t>(len_bucket));
@@ -126,7 +113,7 @@ BucketSamplerResult build_bucket_batches(const std::vector<std::int64_t>& length
         }
     }
     if (options.shuffle && batches.size() > 1) {
-        const std::vector<std::size_t> order = randperm_indices(static_cast<std::int64_t>(batches.size()), generator);
+        const std::vector<std::size_t> order = generator.next(batches.size());
         std::vector<std::vector<std::size_t>> shuffled;
         shuffled.reserve(batches.size());
         for (const std::size_t index : order) shuffled.push_back(std::move(batches[index]));

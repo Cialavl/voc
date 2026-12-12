@@ -1,11 +1,8 @@
 module;
 #include <ATen/Tensor.h>
-#include <sentencepiece_processor.h>
 
 export module tvlib.longcat.text_encoder;
 import std;
-
-extern "C++" { namespace torch::jit { struct Module; } }
 
 export extern "C++" {
 namespace tvlib::detail {
@@ -19,6 +16,7 @@ struct TextTokens {
 
 class TextEncoder {
 public:
+    TextEncoder();
     void load_tokenizer(const std::filesystem::path& models, std::string_view models_dir);
     void load_model(const std::filesystem::path& models);
     std::int64_t count_tokens(const std::string& text) const;
@@ -26,8 +24,8 @@ public:
     at::Tensor encode(const TextTokens& tokens) const;
 
 private:
-    sentencepiece::SentencePieceProcessor tokenizer_;
-    std::shared_ptr<torch::jit::Module> model_;
+    struct State;
+    std::shared_ptr<State> state_;
 };
 }
 }

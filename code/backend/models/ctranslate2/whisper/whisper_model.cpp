@@ -1,6 +1,7 @@
 module;
 
-#include <torch/torch.h>
+#include <torch/types.h>
+#include <torch/csrc/autograd/InferenceMode.h>
 
 #include <cmath>
 

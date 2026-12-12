@@ -1,6 +1,5 @@
 module;
 
-#include <torch/torch.h>
 #include <torch/version.h>
 
 #ifndef RVC_VERSION_STRING

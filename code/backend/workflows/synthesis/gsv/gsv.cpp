@@ -606,10 +606,10 @@ void App::poll_gsv() {
     for (const gsv::Event &event : update->events) {
         switch (event.kind) {
         case gsv::Event::Kind::Log: {
-            // FP16 决策/模块表、非 WAV 解码（Media Foundation）：审计行（level 3 + [audit]）
+            // FP16 决策/模块表、非 WAV 解码（FFmpeg）：审计行（level 3 + [audit]）
             // 额外落盘一次；页面仍按引擎原始级别显示，避免刷屏。
             const bool fp16_line = event.text.rfind("FP16", 0) == 0;
-            const bool decode_line = event.text.find("Media Foundation") != std::string::npos ||
+            const bool decode_line = event.text.find("FFmpeg") != std::string::npos ||
                                      event.text.find("非 WAV") != std::string::npos;
             if (fp16_line || decode_line) {
                 append_audit_once("gsv_engine:" + event.text, event.text);

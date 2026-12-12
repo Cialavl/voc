@@ -1,5 +1,3 @@
-#include <torch/torch.h>
-
 #include <cmath>
 
 #include <torch/script.h>
@@ -24,7 +22,7 @@ constexpr std::int64_t kVocoderSr = 48000;
 constexpr std::int64_t kSovitsSr = 32000;  // TTS.py audio_postprocess 里 fragment_interval 用的是它
 
 // 参考音加载：.wav/.wave 仍走原 load_wav_1n（WAV 路径行为完全不变）；
-// 其它格式（mp3/flac/m4a/aac/wma/ogg 等）走 core::decode_audio（Windows Media Foundation）。
+// 其它格式（mp3/flac/m4a/aac/wma/ogg 等）走 core::decode_audio（FFmpeg）。
 torch::Tensor load_reference_audio_1n(const std::filesystem::path& path, std::int64_t* sample_rate,
                                       const char* what) {
     if (gsv::core::is_wav_path(path)) {
@@ -95,7 +93,7 @@ int run_infer(const InferOptions& options) {
 
     // ---------- 2) 参考音频：16k（SSL）与 32k（refprep） ----------
     std::int64_t raw_sr = 0;
-    // WAV 走原路径（行为不变）；mp3/flac/m4a 等走 Media Foundation 解码（core::decode_audio）
+    // WAV 走原路径（行为不变）；mp3/flac/m4a 等走 FFmpeg 解码（core::decode_audio）
     torch::Tensor raw = load_reference_audio_1n(options.ref_wav, &raw_sr, "参考音频");
     torch::Tensor ref16k;
     torch::Tensor ref32k;

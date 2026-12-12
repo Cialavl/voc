@@ -32,7 +32,7 @@ module;
 //   - mel 前端内部固定用 float64 计算（精度需要，见上），输入从 dtype upcast，输出再 cast 回 dtype；
 //     decode 返回 vector<float>，属于允许的“解码中转”，其内部把 salience 取到 CPU + float64 累加。
 
-#include <torch/torch.h>
+#include <torch/utils.h>
 
 #include <cmath>
 #include <cstddef>

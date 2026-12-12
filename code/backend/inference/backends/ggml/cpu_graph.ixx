@@ -6,24 +6,10 @@ module;
 export module voc.inference.backends.ggml.cpu_graph;
 import std;
 
+export import voc.inference.backends.ggml.execution;
+
 export namespace voc::ggml {
-struct Cancelled {};
-struct Stop {
-    bool (*test)(void *) = nullptr;
-    void *user = nullptr;
-    bool requested() const noexcept { return test && test(user); }
-    void check() const {
-        if (requested())
-            throw Cancelled{};
-    }
-    static bool poll(void *context) { return static_cast<Stop *>(context)->requested(); }
-};
-using Backend = std::unique_ptr<ggml_backend, decltype(&ggml_backend_free)>;
-Backend cuda_backend();
-// The caller owns the backend for the full transcription, including all segments.
-struct Execution : Stop {
-    ggml_backend_t gpu = nullptr;
-};
+ggml_backend_t native_device(const Device& device);
 using Context = std::unique_ptr<ggml_context, decltype(&ggml_free)>;
 Context graph_context();
 struct Weights {

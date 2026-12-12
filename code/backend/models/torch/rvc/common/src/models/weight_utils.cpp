@@ -1,5 +1,5 @@
 module;
-#include <torch/torch.h>
+#include <torch/types.h>
 
 module rvc.models.weight_utils;
 import std;

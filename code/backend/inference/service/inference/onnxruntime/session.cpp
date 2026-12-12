@@ -1,6 +1,5 @@
 module;
 #include "local.h"
-#include <onnxruntime_c_api.h>
 
 module voc.inference.backends.onnxruntime;
 import std;
@@ -15,7 +14,7 @@ void require(bool ok, const VocOrtError& error) {
 }
 
 TensorInfo describe(const VocOrtOutput& view) {
-    TensorInfo info{static_cast<ONNXTensorElementDataType>(view.type), {}, view.elements};
+    TensorInfo info{static_cast<ElementType>(view.type), {}, view.elements};
     if (view.rank) info.shape.assign(view.shape, view.shape + view.rank);
     return info;
 }

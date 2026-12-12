@@ -17,6 +17,6 @@ function(voc_configure_msvc target)
     target_compile_options(${target} PRIVATE
         "$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/permissive-;/Zc:preprocessor;/EHsc;/bigobj;/W3;/wd4267;/wd4244;/wd4305;/wd4309;/wd4005;/wd4068>")
     target_compile_definitions(${target} PRIVATE NOMINMAX _USE_MATH_DEFINES
-        _CRT_SECURE_NO_WARNINGS BOOST_ALL_NO_LIB
+        _CRT_SECURE_NO_WARNINGS
         _SILENCE_CXX23_DENORM_DEPRECATION_WARNING _SILENCE_ALL_CXX23_DEPRECATION_WARNINGS)
 endfunction()

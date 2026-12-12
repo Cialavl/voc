@@ -171,6 +171,23 @@ void App::poll_assets() {
     }
     if (auto update = wave_job_.poll()) {
         wave_loading_ = false;
+        if (update->second) {
+            const bool requested = std::exchange(play_when_loaded_, false) && clip_path == selected_result;
+            std::string message;
+            try {
+                std::rethrow_exception(update->second);
+            } catch (const std::exception &error) {
+                message = error.what();
+            } catch (...) {
+                message = "无法读取试听音频：" + wave_path_;
+            }
+            append_log(message, 4);
+            if (requested) {
+                set_status("试听失败");
+                toast(message);
+            }
+            return;
+        }
         if (update->first && update->first->source == clip_path) {
             auto &preview = *update->first;
             clip = std::move(preview.clip);
@@ -231,7 +248,7 @@ bool App::start_result_playback(std::string &error) {
         clip_path = item->path;
         return true;
     }
-    if (wave_path_ != item->path || clip_path != item->path)
+    if (wave_path_ != item->path || clip_path != item->path || (!wave_loading_ && !clip.valid()))
         load_clip(item->path);
     if (wave_loading_) {
         play_when_loaded_ = true;

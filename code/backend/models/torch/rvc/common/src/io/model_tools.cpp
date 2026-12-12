@@ -1,6 +1,6 @@
 module;
 
-#include <torch/torch.h>
+#include <torch/types.h>
 
 #include <boost/json.hpp>
 

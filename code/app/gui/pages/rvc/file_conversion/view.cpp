@@ -23,8 +23,7 @@ using namespace rvc_page;
 namespace {
 // 重采样下拉：索引 0..4 ↔ 目标采样率（0 = 保持模型采样率）
 const char* const kDeviceItems[] = {"CPU", "CUDA", "自动", "DirectML"};
-// 推理输入支持的文件（非 WAV 由 backend/models/torch/rvc/common 的 Media Foundation 解码；扩展名仅用于文件对话框过滤，
-// 真正的容器/编解码支持由 MF 决定，错误会以可读文本回到日志）。
+// 扩展名用于文件筛选。非 WAV 由 FFmpeg 探测容器并解码，错误写入日志。
 bool is_supported_input_ext(const std::string& path) {
 	std::string ext = path_extension(path);
 	for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));

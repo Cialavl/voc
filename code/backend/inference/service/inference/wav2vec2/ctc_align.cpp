@@ -1,11 +1,10 @@
-#include <torch/script.h>
-
 #include <windows.h>
 
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 import std;
+import voc.models.wav2vec2.ctc;
 import voc.inference.service.runtime;
 import voc.inference.service.wav2vec2.ctc_align;
 
@@ -308,11 +307,11 @@ std::unique_ptr<GpuCtcApi> load_gpu_ctc(const std::string& model_path, std::stri
 
 struct CtcAligner::Impl {
     CtcAlignOptions options;
-    std::shared_ptr<torch::jit::Module> module;
+    std::unique_ptr<voc::ctc::Model> module;
     std::unordered_map<std::string, int> vocab;
     std::unique_ptr<GpuCtcApi> gpu;
 
-    torch::Tensor forward_logits(const std::vector<float>& segment) const {
+    voc::ctc::Scores forward_logits(const std::vector<float>& segment) const {
         if (gpu && gpu->handle != nullptr && gpu->forward != nullptr) {
             static thread_local std::vector<float> buffer;
             if (buffer.size() < 4'000'000) buffer.resize(4'000'000);
@@ -329,15 +328,12 @@ struct CtcAligner::Impl {
                                      message, static_cast<int>(sizeof(message)));
             }
             if (count >= 0 && frames > 0 && vocab_size > 0) {
-                return torch::from_blob(buffer.data(), {1, frames, vocab_size}, torch::kFloat32).clone();
+                return voc::ctc::copy_logits(buffer, frames, vocab_size);
             }
             return {};
         }
         if (!module) return {};
-        torch::NoGradGuard no_grad;
-        auto input = torch::from_blob(const_cast<float*>(segment.data()), {1, static_cast<std::int64_t>(segment.size())},
-                                      torch::kFloat32).clone();
-        return module->forward({input}).toTensor();
+        return module->forward(segment);
     }
 };
 
@@ -353,8 +349,7 @@ std::unique_ptr<CtcAligner> CtcAligner::load(const CtcAlignOptions& options, std
     self->impl_->gpu = load_gpu_ctc(options.model_path, gpu_error);
     if (!self->impl_->gpu) {
         try {
-            self->impl_->module = std::make_shared<torch::jit::Module>(torch::jit::load(options.model_path));
-            self->impl_->module->eval();
+            self->impl_->module = std::make_unique<voc::ctc::Model>(options.model_path, false);
         } catch (const std::exception& e) {
             error = std::string("TorchScript 加载失败：") + e.what();
             return nullptr;
@@ -415,15 +410,13 @@ std::vector<CtcSpan> CtcAligner::align_sequence(std::span<const std::string> lin
         std::vector<float> clip(kWindowSamples);
         std::copy(audio.begin() + src, audio.begin() + finish, clip.begin() + (src - start));
         auto logits = impl_->forward_logits(clip);
-        if (!logits.defined() || logits.dim() != 3 || logits.size(1) < (stride + context) / hop ||
-            logits.size(2) <= std::ranges::max(columns)) return {};
-        logits = logits.contiguous();
-        const auto* data = logits.data_ptr<float>();
+        if (!logits || logits.frames < (stride + context) / hop || logits.vocab <= std::ranges::max(columns)) return {};
+        const auto* data = logits.data.get();
         for (int t = context / hop; t < (stride + context) / hop && static_cast<int>(strongest.size()) < frames; ++t) {
-            const auto* row = data + t * logits.size(2);
+            const auto* row = data + t * logits.vocab;
             // 每条路径在每一帧恰好取一个值，log_softmax 的按帧常量不影响最优路径。
             for (int id : columns) scores.push_back(row[id]);
-            strongest.push_back(static_cast<int>(std::max_element(row, row + logits.size(2)) - row));
+            strongest.push_back(static_cast<int>(std::max_element(row, row + logits.vocab) - row));
         }
     }
     const auto path = ctc_viterbi(scores.data(), frames, width, labels);
@@ -477,13 +470,10 @@ CtcSpan CtcAligner::align_span(std::string_view text, const std::vector<float>& 
     std::vector<float> segment(static_cast<std::size_t>(kWindowSamples), 0.0f);
     std::copy(audio16k.begin() + src_start, audio16k.begin() + src_start + copy_count, segment.begin() + pad);
 
-    auto logits = impl_->forward_logits(segment);
-    if (!logits.defined() || logits.numel() == 0) return out;
-    auto log_probs = torch::log_softmax(logits, -1).contiguous();
-    const int frames = static_cast<int>(log_probs.size(1));
-    const int vocab_size = static_cast<int>(log_probs.size(2));
-
-    const auto path = ctc_viterbi(log_probs.data_ptr<float>(), frames, vocab_size, labels);
+    const auto log_probs = voc::ctc::log_probabilities(impl_->forward_logits(segment));
+    if (!log_probs) return out;
+    const int frames = log_probs.frames;
+    const auto path = ctc_viterbi(log_probs.data.get(), frames, log_probs.vocab, labels);
     const int last_state = 2 * static_cast<int>(labels.size()) - 1;
     int first_frame = -1;
     int last_frame = -1;
@@ -543,13 +533,10 @@ CtcBoundary CtcAligner::refine_boundary(std::string_view tail, std::string_view 
     std::copy(audio16k.begin() + src_start, audio16k.begin() + src_start + copy_count,
               segment.begin() + pad);
 
-    auto logits = impl_->forward_logits(segment);
-    if (!logits.defined() || logits.numel() == 0) return out;
-    auto log_probs = torch::log_softmax(logits, -1).contiguous();
-    const int frames = static_cast<int>(log_probs.size(1));
-    const int vocab_size = static_cast<int>(log_probs.size(2));
-
-    const auto path = ctc_viterbi(log_probs.data_ptr<float>(), frames, vocab_size, labels);
+    const auto log_probs = voc::ctc::log_probabilities(impl_->forward_logits(segment));
+    if (!log_probs) return out;
+    const int frames = log_probs.frames;
+    const auto path = ctc_viterbi(log_probs.data.get(), frames, log_probs.vocab, labels);
 
     const int last_tail_state = 2 * tail_labels - 1;
     const int first_head_state = 2 * tail_labels + 1;

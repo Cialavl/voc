@@ -1,6 +1,5 @@
 module;
-#include <torch/torch.h>
-#include <onnxruntime_c_api.h>
+#include <torch/types.h>
 
 #include <cstring>
 
@@ -11,7 +10,7 @@ import voc.inference.backends.onnxruntime;
 namespace voc::models::onnx_features {
 torch::Tensor copy_float_output(const onnxruntime::Value& output, std::string_view what) {
     const auto info = output.info();
-    if (info.type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+    if (info.type != voc::onnxruntime::ElementType::Float32) {
         throw std::runtime_error(std::format("ONNX Runtime：{} 输出不是 float32（type={}）", what,
                                              static_cast<int>(info.type)));
     }
@@ -32,7 +31,7 @@ torch::Tensor run(const onnxruntime::Session& session, const torch::Tensor& inpu
     auto data = input.contiguous();
     const auto shape = data.sizes();
     const onnxruntime::TensorInput view{data.data_ptr(), data.nbytes(), {shape.data(), shape.size()},
-                                         ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT};
+                                         voc::onnxruntime::ElementType::Float32};
     try {
         auto values = session.run(std::span(&name, 1), std::span(&view, 1), outputs);
         return copy_float_output(values.at(selected), outputs[selected]);

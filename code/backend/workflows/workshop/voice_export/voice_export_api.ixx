@@ -7,7 +7,7 @@ export extern "C++" {
 // 音色库生成（原 tools/vocsp/generate_voices.py 的 C++ 版）
 //
 //   raw/{角色}/{角色}.mp4 + {角色}.txt
-//     → Media Foundation 解码为 24k 单声道
+//     → FFmpeg 解码为 24k 单声道
 //     → 空行分段 + 能量谷顺序分割
 //     → voices/{角色}_{情绪}_{场景}/{source.wav, source.txt, profile.pt, from.txt}
 //

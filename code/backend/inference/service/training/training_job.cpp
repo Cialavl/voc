@@ -44,11 +44,7 @@ TrainingDevices query_training_devices(TrainingModel model, const std::string& h
         return {.cpu = true, .cuda = available,
                 .cuda_error = available ? "" : "GPT-SoVITS CUDA 训练入口或设备不可用"};
     }
-#ifdef VOC_HAS_RVC_CPU_TRAINING
     constexpr bool cpu = true;
-#else
-    constexpr bool cpu = false;
-#endif
     const bool cuda = rvc_train_cuda_available();
     return {.cpu = cpu, .cuda = cuda, .cuda_error = cuda ? "" : "RVC CUDA 训练入口或设备不可用"};
 }

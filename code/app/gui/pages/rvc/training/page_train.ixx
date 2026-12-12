@@ -13,7 +13,7 @@ export extern "C++" {
 // 结构：根 HBox = 左卡（素材 / 数据集目录 / 输出目录 / 训练参数 / 操作）
 //                  + 右卡（阶段 + 进度 + 指标 + 日志）。
 // 后端：voc 内纯 C++/LibTorch 训练链（rvc_train）：
-//   素材解码（Media Foundation）→ 数据集特征（HuBERT/RMVPE/mel）→ 微调 net_g → 导出 savee .pth。
+//   素材解码 → 数据集特征（HuBERT/RMVPE/mel）→ 微调 net_g → 导出 savee .pth。
 // 训练产物可直接在「变声」页加载。
 
 namespace voc::ui {

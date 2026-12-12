@@ -51,7 +51,7 @@ using audio::analyze_energy;
 using audio::mean_abs_between;
 }
 
-// B v5：保留底座（MF 解码 / 能量 / Silero VAD / whisper），只替换"决策层"。
+// 切片决策使用解码后的波形、能量、Silero VAD 和 Whisper 结果。
 //
 //   - 边界候选：语音岛边缘 + 能量/静音/VAD 特征（不再由能量谷直接决定切点）
 //   - 全局 DP：match / miss（台词缺失）/ extra（音频多出），不再强迫一一对应

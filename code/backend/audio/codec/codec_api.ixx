@@ -29,8 +29,7 @@ void resample_sinc(AudioBuffer& buffer, int target_rate);
 
 } // namespace voc::vocsp
 
-// 音频来源：wav 走自带解码，其它容器（mp4/mkv/m4a/mp3…）走 Windows Media Foundation，
-// 不依赖外部 ffmpeg.exe。输出统一 24 kHz 单声道 float。
+// WAV 走内置读取器，其余容器由静态链接的 FFmpeg 解码到目标采样率的单声道 float。
 
 namespace voc::vocsp {
 

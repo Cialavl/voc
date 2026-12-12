@@ -4,7 +4,7 @@
 
 ## 0. 开发约定
 
-- 工程使用 C++23 命名模块和 `import std;`。接口、实现、测试和工具遵守相同约定。主程序与独立 GPU 构建分别编译和复用本构建树中的标准库模块。Win32、第三方 SDK 与 C ABI 保留必要的头文件和链接约定。
+- 工程使用 C++23 命名模块和 `import std;`。接口、实现、测试和工具遵守相同约定。主程序与 GPU 插件共用一张 Ninja 构建图和本配置的标准库模块。Win32、第三方 SDK 与 C ABI 保留必要的头文件和链接约定。
 - 用结构体表达状态，用组合划分职责，可在编译期确定的分派使用模板。文件名和模块名体现功能、模型或组件。资源句柄采用 RAII，所有权明确，静态共享对象要有线程安全的初始化与销毁策略。
 - GUI 与 CLI 共用业务流程。同一功能的路径解析、设备选择和错误处理集中在对应的业务或服务层。模型、训练与计算库不依赖页面控件。
 - 源码树按职责组织。设备、模型版本与权重格式有独立含义。在已有后端下实现所需模型，多个后端各自实现同一模型时分别归到对应目录。
@@ -15,7 +15,7 @@
 mkvoc/
 ├── code/
 │   ├── CMakeLists.txt              构建入口
-│   ├── CMakePresets.json           Windows x64 的配置、构建与测试预设
+│   ├── msvc.cmake                  MSVC 编译选项与模块支持
 │   ├── app/                        主程序、界面、命令行与打包
 │   ├── backend/                    业务、任务、音频、模型、服务和训练
 │   ├── resources/                  运行资源、模型目录数据和许可
@@ -28,11 +28,12 @@ mkvoc/
 ├── input/                          输入素材
 ├── output/                         处理结果
 ├── config/                         设置与窗口布局
-├── out/                            构建输出，也可能含用户保存的音频和界面设置
+├── build/                          独立开发构建树，产物随配置隔离
+├── out/                            VS 默认产物、旧版布局和用户保存的音频
 └── dist/voc/                       执行打包目标时生成
 ~~~
 
-本机工作区为 `.`。运行数据与源码分开管理。程序首先使用手动指定的有效路径，再按资源类别查找工作区和程序目录。缺少某一组权重时，应指出缺失的文件及受影响的功能。
+运行数据与源码分开管理。程序首先使用手动指定的有效路径，再按资源类别查找工作区和程序目录。缺少某一组权重时，应指出缺失的文件及受影响的功能。
 
 ## 2. 前端界面与命令行
 
@@ -44,7 +45,7 @@ mkvoc/
 
 | 目录 | 要求 |
 | --- | --- |
-| [foundation](../code/backend/foundation/) | `paths/` 和 `text/` 提供路径、文件访问、编码与文本处理 |
+| [foundation](../code/backend/foundation/) | `paths/` 和 `text/` 提供路径、文件访问、编码与文本处理。[标注模块](../code/backend/foundation/annotation.ixx)提供共享元数据接口 |
 | [tasks](../code/backend/tasks/) | 执行队列、任务状态、停止令牌、异常、进度与结果回传共用一套任务控制 |
 | [audio](../code/backend/audio/) | `buffer/`、`codec/`、`resample/`、`analysis/`、`devices/`、`playback/` 分别管理缓冲、编解码、重采样、分析、采集和播放 |
 
@@ -78,7 +79,13 @@ CPU 实现通过静态库链接到调用方。GPU DLL 由[服务层的构建规�
 
 [训练服务](../code/backend/inference/service/training/)向业务层提供设备查询、数据准备、启动、续训、取消、进度、错误和产物路径。CPU 入口静态链接，CUDA 训练与推理共用 `voc_torch_gpu.dll`，共用相同的模块加载器。
 
-训练实现归入 `code/backend/training/<训练后端>/<模型>/`。[GSV](../code/backend/training/torch/gsv/) 管理 GPT 与 SoVITS 训练，[RVC](../code/backend/training/torch/rvc/) 管理数据、特征、训练和导出。[共用组件](../code/backend/training/common/)处理并行、诊断和预览。提取 HuBERT、RMVPE 等特征时调用相应推理服务。损失计算、参数更新、断点恢复和权重导出归训练实现。
+| 层次 | 职责 |
+| --- | --- |
+| [训练业务](../code/backend/training/) | [GSV](../code/backend/training/torch/gsv/) 负责清单、分桶和 GPT、SoVITS 调度。[RVC](../code/backend/training/torch/rvc/) 负责多说话人、索引、训练与续训计划。[公共调度器](../code/backend/training/common/schedule.cpp)组织批次、取消和指标回传 |
+| [计算契约](../code/backend/compute/) | 以项目类型描述设备、随机排列、批次、执行请求和训练会话。业务代码只依赖这些契约，不直接引入第三方计算头文件、类型或别名 |
+| [Torch 计算实现](../code/backend/inference/backends/torch/training/) | 持有设备张量、模型副本、梯度、优化器和 AMP 状态，执行特征计算、反向传播、参数更新与权重序列化 |
+
+业务决定保存、恢复和发布的时机，后端负责按原格式读写。DLL 只传递约定的参数和句柄，插件分配的对象由对应插件释放。
 
 ## 6. 业务流程
 
@@ -98,7 +105,7 @@ GSV 合成在后台准备 G2PW，权重不可用时可使用词典处理多音�
 
 ## 7. 构建、部署与验收
 
-[开发与测试指南](../code/README.md)给出可复现的 Release 命令。工作区构建输出在 `out/bin/`，独立打包目标输出到 `dist/voc/`。构建和打包不得覆盖用户模型、训练、音色、素材与配置。
+[开发与测试指南](../code/README.md)给出可复现的 Release 命令。Release 默认输出到 `out/bin/`。隔离构建通过 `VOC_OUTPUT_ROOT` 指定独立产物目录。主工程按 CUDA Toolkit 13.3 的检测结果启用四个或零个 GPU 插件，默认目标、安装规则和 ABI 用例共用同一清单。`voc_package` 单独发布到 `dist/voc/`。构建和打包不得覆盖用户模型、训练、音色、素材与配置。
 
 | 场景 | 验收条件 |
 | --- | --- |

@@ -1,5 +1,4 @@
 module;
-#include <torch/torch.h>
 #include <torch/types.h>
 
 #include "net_graph.pb.h"

@@ -1,8 +1,6 @@
 module;
 #include <torch/script.h>
 
-#include <torch/torch.h>
-
 #include <windows.h>
 #include <bcrypt.h>
 
@@ -10,6 +8,7 @@ module;
 
 module gsv.acoustic.checkpoint;
 import std;
+import gsv.model.api;
 import gsv;
 import rvc.io;
 import gsv.utf8.paths;
@@ -175,7 +174,8 @@ const rvc::io::Value& SovitsCheckpoint::config() const {
     return impl_->config;
 }
 
-void SovitsCheckpoint::apply(torch::jit::Module& graph) const {
+void SovitsCheckpoint::apply(ScriptModule& script) const {
+    auto& graph = script.module();
     torch::NoGradGuard guard;
     const auto copy = [&](const auto& target, bool buffer) {
         const auto item = impl_->weights.find(target.name);

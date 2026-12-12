@@ -1,6 +1,3 @@
-module;
-#include <onnxruntime_c_api.h>
-
 export module voc.inference.backends.onnxruntime;
 import std;
 
@@ -30,14 +27,17 @@ private:
     friend class Session;
 };
 
+// Stable numeric values used by VocOrtInput and VocOrtOutput.
+enum class ElementType : std::int32_t { Undefined = 0, Float32 = 1, Int32 = 6, Int64 = 7, Float16 = 10 };
+
 struct TensorInput {
     void* data;
     std::size_t bytes;
     std::span<const std::int64_t> shape;
-    ONNXTensorElementDataType type;
+    ElementType type;
 };
 struct TensorInfo {
-    ONNXTensorElementDataType type;
+    ElementType type;
     std::vector<std::int64_t> shape;
     std::size_t elements;
 };

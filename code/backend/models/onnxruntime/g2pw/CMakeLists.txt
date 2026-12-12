@@ -1,11 +1,6 @@
-add_library(voc_g2pw_model STATIC g2pw.cpp)
-voc_configure_msvc(voc_g2pw_model)
-target_link_libraries(voc_g2pw_model PUBLIC voc_g2pw_modules PRIVATE voc_gsv_frontend_types)
-if (EXISTS "${CPP_LIBS_ROOT}/onnxruntime/include/onnxruntime_c_api.h")
-    target_compile_definitions(voc_g2pw_model PRIVATE GSV_WITH_G2PW=1)
-    if (VOC_BUILD_GSV_GPU)
-        target_compile_definitions(voc_g2pw_model PRIVATE VOC_G2PW_PREFER_DML=1)
-    endif ()
-    target_include_directories(voc_g2pw_model SYSTEM PRIVATE "${CPP_LIBS_ROOT}/onnxruntime/include")
-    target_link_libraries(voc_g2pw_model PRIVATE voc_onnxruntime_cpu)
-endif ()
+voc_device_library(voc_g2pw_device
+    SOURCES g2pw.cpp
+    LIBRARIES voc_g2pw_modules voc_gsv_frontend_types voc_onnxruntime_cpu
+    DEFINITIONS VOC_G2PW_PREFER_DML=1)
+add_library(voc_g2pw_model INTERFACE)
+target_link_libraries(voc_g2pw_model INTERFACE voc_g2pw_modules voc_g2pw_device)

@@ -421,7 +421,7 @@ public:
 	void rescan_results();
 	void select_voice(const std::string& dir, bool reload_if_ready = false);
 	void select_result(const std::string& path);
-	void load_clip(const std::string& path);   // 加载参考/结果波形（WAV 直读，非 WAV 走 Media Foundation）
+	void load_clip(const std::string& path);   // 加载参考/结果波形（WAV 直读，非 WAV 走 FFmpeg）
 	// 试听当前选中的生成结果：WAV 直接播；其它格式先解码成 24k WAV 临时文件再播
 	bool start_result_playback(std::string& error);
 	void set_status(std::string text);

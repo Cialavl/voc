@@ -3,7 +3,7 @@ module;
 
 module gsv.training;
 import std;
-import rvc.training.parallel;
+import voc.compute.runtime;
 import gsv;
 import gsv.core;
 import gsv.training.api;
@@ -135,7 +135,7 @@ TrainingJobResult run_training_job(const TrainingJobOptions& options, std::stop_
     }
     require_file(options.dataset / "2-name2text.txt");
     require_file(options.frontend / "symbols.bin");
-    if (!options.devices.empty()) rvc::train::parse_training_devices(options.devices);
+    if (!options.devices.empty()) voc::compute::validate_devices(options.devices);
     const auto graph = resolve_train_graph(options.train_models, s1 ? "s1_train_fwd" : "s2_train_fwd",
                                            resolve_train_amp(options.amp, options.cuda).enabled);
     require_file(graph.path);

@@ -8,4 +8,5 @@ voc_configure_msvc(voc_llama_session)
 target_sources(voc_llama_session PUBLIC FILE_SET CXX_MODULES FILES session.ixx)
 # llama's imported target also pulls in its CPU registry. Only take its archive here.
 get_target_property(voc_llama_archive llama IMPORTED_LOCATION)
-target_link_libraries(voc_llama_session PUBLIC voc_ggml_graph PRIVATE "${voc_llama_archive}")
+target_link_libraries(voc_llama_session PUBLIC voc_ggml_execution PRIVATE voc_ggml_graph "${voc_llama_archive}")
+target_include_directories(voc_llama_session SYSTEM PRIVATE "${VOC_LLAMA_ROOT}/include")

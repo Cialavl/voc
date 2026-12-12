@@ -1,6 +1,7 @@
 module;
 #include <windows.h>
 #include <ctranslate2/translator.h>
+#include "backend/inference/backends/ctranslate2/loaded_model.h"
 
 module voc.inference.service.ctranslate2.translation_gpu;
 import std;
@@ -9,9 +10,9 @@ import voc.inference.backends.ctranslate2;
 extern "C++" {
 
 struct VocCt2Translator {
-    explicit VocCt2Translator(const voc::ct2_backend::Models& models)
-        : translator(models), device_index(models.at(0)->device_index()),
-          compute_type(ctranslate2::compute_type_to_str(models.at(0)->effective_compute_type())) {}
+    explicit VocCt2Translator(const voc::ct2_backend::LoadedModel& models)
+        : translator(models.replicas), device_index(models.replicas.at(0)->device_index()),
+          compute_type(ctranslate2::compute_type_to_str(models.replicas.at(0)->effective_compute_type())) {}
 
     ctranslate2::Translator translator;
     std::int32_t device_index;
@@ -96,7 +97,7 @@ extern "C" VocCt2Status create_translator(VocCt2Text folder, std::int32_t device
         const auto models = voc::ct2_backend::load_model(
             std::filesystem::path(std::u8string(path.begin(), path.end())), "cuda",
             type.empty() ? "default" : type, device_index);
-        *out = new VocCt2Translator(models);
+        *out = std::make_unique<VocCt2Translator>(*models).release();
     });
 }
 

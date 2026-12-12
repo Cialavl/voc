@@ -4,15 +4,13 @@ export import voc.models.whisper.common.types;
 
 export extern "C++" {
 
-struct whisper_context;
-
 namespace voc::whisper::ggml {
 
+struct Context;
 struct FreeContext {
-    void operator()(whisper_context* context) const noexcept;
+    void operator()(Context*) const noexcept;
 };
-
-using Session = std::unique_ptr<whisper_context, FreeContext>;
+using Session = std::unique_ptr<Context, FreeContext>;
 
 struct Decode {
     int beam_size = 1;

@@ -51,7 +51,7 @@ constexpr float kCfgValues[4] = {-1.0f, 0.0f, 1.0f, 1.3f};
 const char* const kFp16Items[3] = {gsv_caption("auto（CUDA 满足官方规则才开）"), gsv_caption("on（强制 CUDA half）"), gsv_caption("off（强制 fp32）")};
 const char* const kFp16Values[3] = {"auto", "on", "off"};
 
-// 参考音格式（引擎侧 Media Foundation 解码；WAV 走内置读取）：与 gsv_infer/官方 TTS 一致
+// 参考音格式：WAV 直接读取，其他格式使用内置 FFmpeg。
 bool is_supported_ref_extension(const std::string& path) {
 	std::string ext = path_extension(path);
 	for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));

@@ -12,7 +12,7 @@
 // 「导出模块对非 trace 形状不正确」这类缺陷（--run-bundle 若基准也来自导出模块会抓不到）。
 // ============================================================================
 
-#include <torch/torch.h>
+#include <torch/types.h>
 
 import std;
 import gsv.core;

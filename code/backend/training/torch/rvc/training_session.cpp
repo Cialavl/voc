@@ -1,17 +1,13 @@
-#include <torch/torch.h>
-
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <windows.h>
 import std;
 import rvc.index;
-import rvc.index.api;
-import rvc.io;
-import rvc.train.api;
+import voc.compute.runtime;
+import voc.compute.rvc;
 import voc.audio.codec;
 import voc.training.conversion.rvc;
-import rvc.engine;
 
 import voc.foundation.paths;
 import voc.foundation.text;
@@ -31,52 +27,8 @@ bool is_media_container(const std::string& path) {
            || ext == ".flv" || ext == ".webm";
 }
 
-struct ModelMeta {
-    int sample_rate = 48000;
-    int if_f0 = 1;
-    std::string version = "v2";
-    std::string layout_note;   // 官方 download 布局推断说明（savee 布局时为空）
-    bool download_layout = false;
-};
-
-ModelMeta read_model_meta(const std::string& path) {
-    ModelMeta meta;
-    auto checkpoint = rvc::io::load_checkpoint(path);
-    if (!checkpoint) return meta;
-    // P1-3：支持官方 download 布局（{'model': ...}，无 config、float16），从权重推断
-    // version/sr/f0/config；savee 布局直接读 metadata。归一化失败时回退旧 metadata 逻辑。
-    auto info = rvc::train::normalize_training_base(*checkpoint, path);
-    if (info) {
-        meta.sample_rate = static_cast<int>(info->sample_rate);
-        meta.if_f0 = static_cast<int>(info->if_f0);
-        meta.version = info->version;
-        meta.layout_note = info->layout_note;
-        meta.download_layout = info->download_layout;
-        return meta;
-    }
-    const auto get_int = [&](const char* key) -> int64_t {
-        const auto it = checkpoint->metadata.find(key);
-        if (it == checkpoint->metadata.end()) return -1;
-        try {
-            return it->second.as_int();
-        } catch (...) {
-            return -1;
-        }
-    };
-    const auto get_string = [&](const char* key) -> std::string {
-        const auto it = checkpoint->metadata.find(key);
-        if (it == checkpoint->metadata.end()) return {};
-        try {
-            return it->second.as_string();
-        } catch (...) {
-            return {};
-        }
-    };
-    if (const int64_t sr = get_int("sr"); sr > 0) meta.sample_rate = static_cast<int>(sr);
-    if (const int64_t f0 = get_int("f0"); f0 >= 0) meta.if_f0 = static_cast<int>(f0);
-    if (const std::string version = get_string("version"); !version.empty()) meta.version = version;
-    return meta;
-}
+using compute::ModelMeta;
+using compute::read_model_meta;
 
 // ============================================================================
 // faiss index 工作流辅助（对齐官方 train/train_index.py）
@@ -302,9 +254,9 @@ RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token
             }
 
             // —— 训练精度/性能开关：探测实际 CUDA；AMP 默认走官方 get_training_dtype 自动规则 ——
-            const bool cuda_available = torch::cuda::is_available();
+            const bool cuda_available = compute::cuda_available();
             const bool use_cuda_actual = options.use_cuda && cuda_available;
-            if (options.all_cuda_devices && torch::cuda::device_count() < 2)
+            if (options.all_cuda_devices && compute::cuda_device_count() < 2)
                 throw std::invalid_argument("同步多卡训练需要至少两张 CUDA 显卡");
             if (options.use_cuda && !cuda_available) {
                 push_line("[audit] CUDA 不可用，训练回退 CPU（AMP 自动规则 → fp32；GPU 数据缓存关闭）", 3);
@@ -420,12 +372,12 @@ RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token
             // —— 1. 解码素材 ——
             std::string wav_path = options.media_path;
             if (preprocess && !multispeaker && is_media_container(options.media_path)) {
-                push_progress(RvcTrainProgress{"解码素材（Media Foundation）", 0.01F});
+                push_progress(RvcTrainProgress{"解码素材（FFmpeg）", 0.01F});
                 push_line("解码素材：" + options.media_path, 2);
-                // 非 WAV 素材解码（Media Foundation 动态加载）是审计点：落盘可见（每轮一次）
+                // 记录每轮非 WAV 素材解码。
                 const std::string media_ext = path_extension(options.media_path);
                 push_line("[audit] 非 WAV 素材解码：" + (media_ext.empty() ? std::string("未知扩展名") : media_ext) +
-                              " → Media Foundation 解码到 48k WAV（vocsp::decode_audio）",
+                              " → FFmpeg 解码到 48k WAV（vocsp::decode_audio）",
                           3);
                 const auto audio = vocsp::decode_audio(options.media_path, 48000);
                 if (token.stop_requested()) {
@@ -449,7 +401,8 @@ RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token
 
             // —— 2. 构建数据集 ——
             push_progress(RvcTrainProgress{"构建训练数据集", 0.03F});
-            rvc::train::DatasetOptions dataset_options;
+            const compute::RvcSession session(use_cuda_actual, options.all_cuda_devices);
+            rvc::train::DatasetPlan dataset_options;
             dataset_options.dataset_dir = options.dataset_dir;
             dataset_options.single_speaker_id = options.single_speaker_id;
             const auto mute_dir = path_join(options.assets_root, "logs/mute");
@@ -460,7 +413,7 @@ RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token
                 dataset_options.speaker_root = options.media_path;
             } else if (single_directory) {
                 // 官方 webui.py:2262-2266 单说话人「训练文件夹」：目录内音频作为一个单说话人数据集。
-                // 非 WAV 音频由 rvc::core::load_audio 走 Media Foundation 解码，不需要预先转 WAV。
+                // 非 WAV 音频由 rvc::core::load_audio 走 FFmpeg 解码，不需要预先转 WAV。
                 dataset_options.input_dir = options.media_path;
                 dataset_options.input_dir_recursive = true;
             } else if (preprocess) {
@@ -484,7 +437,6 @@ RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token
             dataset_options.n_process = options.n_process;
             dataset_options.feature_devices = options.feature_devices;
             dataset_options.pitch_devices = options.pitch_devices;
-            dataset_options.device = use_cuda_actual ? torch::Device(torch::kCUDA, 0) : torch::Device(torch::kCPU);
             // 官方布局产物（0_gt_wavs/1_16k_wavs/2a_f0/2b-f0nsf/3_feature* + filelist.txt）：
             // 默认写出，训练目录即可被官方 train.py/train_index.py 直接读取（官方 webui.py:1169-1273）。
             dataset_options.emit_official_layout = true;
@@ -516,29 +468,29 @@ RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token
             using rvc::train::DatasetStage;
             auto dataset = [&]() -> std::expected<rvc::train::DatasetSummary, std::string> {
                 if (all) {
-                    auto built = rvc::train::build_dataset(dataset_options, {}, log_dataset);
+                    auto built = session.prepare(dataset_options, DatasetStage::All, log_dataset);
                     if (!built || token.stop_requested()) return built;
                     auto checked = rvc::train::validate_prepared_dataset(built->manifest_path, true);
                     if (!checked) return std::unexpected(checked.error());
                     built->read_lock = std::move(checked->read_lock);
                     return built;
                 }
-                if (preprocess) return rvc::train::run_dataset_stage(dataset_options, DatasetStage::Preprocess, log_dataset);
+                if (preprocess) return session.prepare(dataset_options, DatasetStage::Preprocess, log_dataset);
                 if (extract) {
                     const auto uses_f0 = rvc::train::preprocessed_dataset_uses_f0(options.dataset_dir);
                     if (!uses_f0) return std::unexpected(uses_f0.error());
                     if (*uses_f0) {
                         push_progress(RvcTrainProgress{"提取 F0 特征", 0.10F});
-                        const auto pitch = rvc::train::run_dataset_stage(dataset_options, DatasetStage::Pitch, log_dataset);
+                        const auto pitch = session.prepare(dataset_options, DatasetStage::Pitch, log_dataset);
                         if (!pitch) return std::unexpected(pitch.error());
                         if (token.stop_requested()) return std::unexpected("已取消");
                     }
                     push_progress(RvcTrainProgress{"提取 HuBERT 特征", 0.40F});
-                    const auto hubert = rvc::train::run_dataset_stage(dataset_options, DatasetStage::Hubert, log_dataset);
+                    const auto hubert = session.prepare(dataset_options, DatasetStage::Hubert, log_dataset);
                     if (!hubert) return std::unexpected(hubert.error());
                     if (token.stop_requested()) return std::unexpected("已取消");
                     push_progress(RvcTrainProgress{"组装数据集", 0.75F});
-                    return rvc::train::run_dataset_stage(dataset_options, DatasetStage::Assemble, log_dataset);
+                    return session.prepare(dataset_options, DatasetStage::Assemble, log_dataset);
                 }
                 const auto manifest = rvc_prepared_manifest(options.dataset_dir);
                 const bool staged = manifest == path_join(options.dataset_dir, "dataset/manifest.json");
@@ -584,7 +536,7 @@ RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token
             // —— 3. 训练 ——
             if (train_model) {
                 push_progress(RvcTrainProgress{"训练中", 0.25F});
-                rvc::train::TrainOptions train_options;
+                rvc::train::TrainPlan train_options;
                 train_options.manifest_path = dataset->manifest_path;
                 train_options.base_model = options.base_model;
                 train_options.discriminator_base = options.discriminator_base;
@@ -601,11 +553,6 @@ RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token
                 train_options.save_every_epoch = std::clamp(options.save_every_epoch, 1, 50);
                 train_options.if_latest = options.save_latest;
                 train_options.save_every_weights = options.save_weights;
-                train_options.device = dataset_options.device;
-                if (options.all_cuda_devices) {
-                    const auto count = torch::cuda::device_count();
-                    for (int i = 0; i < count; ++i) train_options.devices.emplace_back(torch::kCUDA, i);
-                }
                 train_options.seed = 1234;
                 train_options.use_gan = options.use_gan;
                 // 多说话人：n_spk=0（Auto）→ 官方固定 110 行（webui.py:1291-1296）；
@@ -630,7 +577,7 @@ RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token
                 metrics_path.replace_extension(".loss.csv");
                 std::ofstream metrics(metrics_path, std::ios::binary);
                 if (metrics) metrics << "step,epoch,batch,total_loss,mel_l1\n";
-                auto trained = rvc::train::train(
+                auto trained = session.train(
                     train_options,
                     [&](const rvc::train::TrainProgress& progress) {
                         RvcTrainProgress mapped;
@@ -695,22 +642,8 @@ RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token
                 try {
                     push_progress(RvcTrainProgress{"构建 index（faiss IVF）", 0.94F});
                     push_line("构建 index：读取数据集 HuBERT 特征…", 2);
-                    const size_t count = rvc::train::sample_count(dataset->manifest_path);
-                    std::vector<torch::Tensor> features;
-                    std::vector<int64_t> row_speaker_ids;   // 与 features 行一一对应的 speaker_id
-                    features.reserve(count);
-                    row_speaker_ids.reserve(count);
-                    int64_t dim = 0;
-                    for (size_t i = 0; i < count; ++i) {
-                        if (token.stop_requested()) break;
-                        auto sample = rvc::train::load_sample(dataset->manifest_path, i);
-                        if (!sample) continue;
-                        if (sample->training_repeat || sample->hubert.numel() == 0) continue;
-                        dim = sample->hubert.size(1);
-                        features.push_back(sample->hubert.to(torch::kFloat32).contiguous());
-                        row_speaker_ids.push_back(sample->speaker_id);
-                    }
-                    if (features.empty() || dim <= 0) {
+                    auto groups = compute::IndexGroup::load(dataset->manifest_path, !dataset->speakers.empty(), token);
+                    if (groups.empty()) {
                         push_line("index：没有可用 HuBERT 特征，跳过", 3);
                     } else {
                         if (multispeaker) {
@@ -743,20 +676,15 @@ RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token
                             }
                         };
                         // 逐说话人分组（官方 train_index.py feature_groups）：单说话人 1 组、多说话人按 id 分组。
-                        for (const auto& group : rvc::train::group_index_features(features, row_speaker_ids,
-                                                                                   !dataset->speakers.empty())) {
+                        for (auto& group : groups) {
                             if (token.stop_requested()) break;
-                            if (!group.features.defined() || group.features.numel() == 0) continue;
-                            torch::Tensor group_vectors = group.features.to(torch::kCPU).contiguous();
                             if (options.index_save_total_features) {
-                                auto saved = rvc::index::prepare_experiment_features(
-                                    group_vectors, to_path(index_dir), group.speaker_id, token);
+                                auto saved = group.save(to_path(index_dir), token);
                                 if (token.stop_requested()) break;
                                 if (!saved) {
                                     push_line("index 特征落盘失败：" + saved.error(), 3);
                                     continue;
                                 }
-                                group_vectors = std::move(*saved);
                             }
                             const std::string speaker_suffix =
                                 group.speaker_id.has_value() ? ("_spkid" + std::to_string(*group.speaker_id)) : std::string();
@@ -778,8 +706,7 @@ RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token
                                 continue;
                             }
                             // 2) 官方 >200000 预聚类：MiniBatchKMeans(10000, init=random, batch=256*n_cpu)。
-                            torch::Tensor index_vectors = group_vectors;
-                            const int64_t source_rows = index_vectors.size(0);
+                            const int64_t source_rows = group.rows();
                             if (options.index_precluster_threshold > 0 &&
                                 source_rows > static_cast<int64_t>(options.index_precluster_threshold)) {
                                 rvc::index::PreclusterOptions precluster;
@@ -792,19 +719,18 @@ RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token
                                               std::to_string(precluster.clusters) + " 个中心（MiniBatchKMeans）",
                                           2);
                                 const double precluster_started = seconds_since(started);
-                                auto clustered = rvc::index::precluster_features(group_vectors, precluster, log_index);
+                                auto clustered = group.precluster(precluster, log_index);
                                 if (token.stop_requested()) break;
                                 if (!clustered) {
                                     push_line("index 预聚类失败（将使用原始特征继续）：" + clustered.error(), 3);
-                                } else if (clustered->clustered) {
-                                    index_vectors = clustered->features;
+                                } else if (*clustered) {
                                     push_line("预聚类完成：" + std::to_string(source_rows) + " → " +
-                                                  std::to_string(clustered->cluster_count) + " 个中心 · " +
+                                                  std::to_string(group.rows()) + " 个中心 · " +
                                                   std::to_string(seconds_since(started) - precluster_started) + "s",
                                               2);
                                 }
                             }
-                            const int64_t index_rows = index_vectors.size(0);
+                            const int64_t index_rows = group.rows();
                             // 3) 官方 n_ivf = max(1, min(16*sqrt(N), N/39))；N 取预聚类后的行数。
                             int nlist = options.index_nlist;
                             if (nlist <= 0) {
@@ -821,40 +747,36 @@ RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token
                             ivf.nprobe = 1;
                             ivf.stop = token;
                             // 4) trained：已有则复用其 centroids（官方 existing_trained_path 分支），否则训练并落盘。
-                            torch::Tensor centroids;
                             const std::string existing_trained =
                                 find_matching_index(index_dir, experiment, version, true, group.speaker_id, feature_time);
                             if (!existing_trained.empty() && options.index_reuse_trained) {
-                                auto loaded_centroids = rvc::index::load_trained_centroids(existing_trained);
+                                auto loaded_centroids = group.restore(to_path(existing_trained));
                                 if (loaded_centroids) {
-                                    centroids = *loaded_centroids;
-                                    ivf.nlist = static_cast<int>(centroids.size(0));
+                                    ivf.nlist = static_cast<int>(group.centers());
                                     push_line("[索引训练][跳过] trained索引已存在：" + path_filename(existing_trained), 3);
                                 } else {
                                     push_line("index：trained 索引复用失败，重新训练：" + loaded_centroids.error(), 3);
                                 }
                             }
-                            if (!centroids.defined()) {
+                            if (!group.centers()) {
                                 const std::string trained_name = rvc::index::make_ivf_index_name(rvc::index::IvfIndexNameParts{
                                     true, nlist, 1, experiment, version, group.speaker_id});
                                 const std::string trained_path = path_join(index_dir, trained_name);
                                 push_line("正在训练索引：" + trained_name, 2);
-                                auto trained = rvc::index::train_ivf(index_vectors, ivf, to_path(trained_path), log_index);
+                                auto trained = group.train(ivf, to_path(trained_path), log_index);
                                 if (token.stop_requested()) break;
                                 if (!trained) {
                                     push_line("index 构建失败（不影响模型）：" + trained.error(), 3);
                                     continue;
                                 }
-                                centroids = *trained;
                                 push_line("trained 索引完成：" + path_filename(trained_path), 2);
                             }
                             // 5) added：把特征写进倒排表（官方 8192 条一批 add 的等价文件，ID 稠密 0..N-1）。
-                            const int final_nlist = static_cast<int>(centroids.size(0));
+                            const int final_nlist = static_cast<int>(group.centers());
                             const std::string added_name = rvc::index::make_ivf_index_name(rvc::index::IvfIndexNameParts{
                                 false, final_nlist, 1, experiment, version, group.speaker_id});
                             const std::string added_path = path_join(index_dir, added_name);
-                            auto built = rvc::index::build_ivf_index_from_centroids(
-                                index_vectors, centroids, to_path(added_path), ivf, log_index);
+                            auto built = group.build(to_path(added_path), ivf, log_index);
                             if (token.stop_requested()) break;
                             if (!built) {
                                 push_line("index 构建失败（不影响模型）：" + built.error(), 3);

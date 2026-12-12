@@ -7,7 +7,7 @@
 // 相同时先扫描到的候选优先；输出按距离升序，候选不足 k 个时尾部填
 // (-1, FLT_MAX)。
 
-#include <torch/torch.h>
+#include <torch/utils.h>
 
 #include <cstdint>
 #include <cstring>

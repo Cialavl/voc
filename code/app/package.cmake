@@ -15,12 +15,9 @@ install(FILES "${PROJECT_SOURCE_DIR}/backend/inference/backends/llama_cpp/LICENS
 install(FILES "${PROJECT_SOURCE_DIR}/backend/models/onnxruntime/ct_transformer/LICENSE.sherpa-onnx.txt"
     DESTINATION . ${voc_runtime})
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/README.txt" DESTINATION . ${voc_runtime})
-foreach (engine IN LISTS voc_release_engines)
-    install(FILES "${VOC_BIN_DIR}/${engine}${CMAKE_SHARED_LIBRARY_SUFFIX}" DESTINATION . ${voc_runtime})
-endforeach ()
-if (voc_ggml_gpu IN_LIST voc_release_engines OR voc_ct2_gpu IN_LIST voc_release_engines
-    OR voc_torch_gpu IN_LIST voc_release_engines)
-    foreach (dll IN ITEMS ctranslate2.dll cublas64_13.dll cublasLt64_13.dll cudart64_13.dll
+if (voc_gpu_targets)
+    install(TARGETS ${voc_gpu_targets} RUNTIME DESTINATION . ${voc_runtime})
+    foreach (dll IN ITEMS cublas64_13.dll cublasLt64_13.dll cudart64_13.dll
             nvrtc64_130_0.dll nvrtc-builtins64_133.dll)
         install(FILES "${VOC_BIN_DIR}/${dll}" DESTINATION . OPTIONAL ${voc_runtime})
     endforeach ()
@@ -28,11 +25,7 @@ endif ()
 install(FILES "${VOC_OPENMP_RUNTIME}" DESTINATION . ${voc_runtime})
 install(FILES "${VOC_BIN_DIR}/COPYING.libsndfile"
     DESTINATION . OPTIONAL ${voc_runtime})
-install(DIRECTORY "${VOC_BIN_DIR}/media" DESTINATION . OPTIONAL ${voc_runtime}
-    PATTERN "gsv_hubert_audio.dll" EXCLUDE)
-if (TARGET rvc_m4a)
-    install(FILES "${RVC_FFMPEG_ROOT}/LICENSE.txt" DESTINATION media RENAME LICENSE.FFmpeg.txt ${voc_runtime})
-endif ()
+install(FILES "${RVC_FFMPEG_ROOT}/LICENSE.txt" DESTINATION . RENAME LICENSE.FFmpeg.txt ${voc_runtime})
 if (TARGET rvc AND EXISTS "${RVC_YAML_ROOT}/lib/yaml-cpp.lib" AND EXISTS "${RVC_YAML_ROOT}/include/yaml-cpp/yaml.h")
     install(FILES "${PROJECT_SOURCE_DIR}/resources/rvc/LICENSE.yaml-cpp.txt" DESTINATION . ${voc_runtime})
 endif ()
@@ -57,14 +50,9 @@ endif ()
 configure_file(package_extras.cmake.in package_extras.cmake @ONLY)
 install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/package_extras.cmake" ${voc_runtime})
 
-if (TARGET voc_bundle)
-    set(package_dependency voc_bundle)
-else ()
-    set(package_dependency voc)
-endif ()
 add_custom_target(voc_package
     COMMAND "${CMAKE_COMMAND}" --install "${PROJECT_BINARY_DIR}" --config "$<CONFIG>"
         --component VocRuntime --prefix "${dist_dir}"
-    DEPENDS ${package_dependency}
+    DEPENDS voc_bundle
     COMMENT "Packaging voc in ${dist_dir}"
     VERBATIM)

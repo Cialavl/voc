@@ -17,3 +17,10 @@ include("${CMAKE_CURRENT_LIST_DIR}/torch/uvr/interfaces.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/torch/vr_separator/interfaces.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/torch/wav2vec2/interfaces.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/detail/whisper/interfaces.cmake")
+
+# Only native model interfaces need the LibTorch include directories.
+foreach (target IN ITEMS voc_apollo_modules voc_bandit_modules voc_demucs_modules
+        voc_gsv_modules voc_hubert_modules voc_rmvpe_modules voc_roformer_modules
+        rvc_modules voc_scnet_modules voc_uvr_modules voc_vr_separator_modules)
+    target_link_libraries(${target} PRIVATE voc_torch_headers)
+endforeach ()

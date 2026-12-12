@@ -1,6 +1,5 @@
 module;
-#include <torch/torch.h>
-#include <torch/types.h>
+#include <torch/utils.h>
 
 #include <c10/core/ScalarType.h>
 

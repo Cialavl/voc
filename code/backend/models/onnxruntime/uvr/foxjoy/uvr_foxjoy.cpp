@@ -2,7 +2,6 @@ module;
 #include <torch/types.h>
 
 #include <ATen/Functions.h>
-#include <onnxruntime_c_api.h>
 
 
 module voc.models.uvr.foxjoy.uvr_foxjoy;
@@ -59,7 +58,7 @@ struct FoxJoy::Model {
         const auto type = session.input_info(0);
         const auto& dims = type.shape;
         if (dims.size() != 4 || (dims[0] != 1 && dims[0] != -1) || dims[1] != 4 || dims[2] != kBins ||
-            dims[3] != kFrames || type.type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+            dims[3] != kFrames || type.type != voc::onnxruntime::ElementType::Float32) {
             throw std::invalid_argument("权重与 FoxJoy 频谱形状不匹配");
         }
         window = torch::hann_window(kFft, torch::kFloat32);
@@ -68,12 +67,12 @@ struct FoxJoy::Model {
     Tensor predict(Tensor spectrum) {
         constexpr std::array<std::int64_t, 4> dims{1, 4, kBins, kFrames};
         const voc::onnxruntime::TensorInput tensor{spectrum.data_ptr<float>(), spectrum.nbytes(), dims,
-                                                   ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT};
+                                                   voc::onnxruntime::ElementType::Float32};
         const char* inputs[] = {in_name.c_str()};
         const char* outputs[] = {out_name.c_str()};
         auto result = session.run(inputs, std::span(&tensor, 1), outputs);
         const auto info = result.front().info();
-        if (!std::ranges::equal(info.shape, dims) || info.type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
+        if (!std::ranges::equal(info.shape, dims) || info.type != voc::onnxruntime::ElementType::Float32)
             throw std::runtime_error("FoxJoy 输出频谱形状或精度不正确");
         return torch::from_blob(result.front().data(), dims, torch::kFloat32).clone();
     }

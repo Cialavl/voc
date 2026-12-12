@@ -45,7 +45,7 @@ Session::Session(const std::filesystem::path &weights, int context_size, ggml::E
     stop.check();
     auto loading = llama_model_default_params();
     // Use the same device for the encoder and Qwen, including on multi-GPU machines.
-    ggml_backend_dev_t devices[]{stop.gpu ? ggml_backend_get_device(stop.gpu) : nullptr, nullptr};
+    ggml_backend_dev_t devices[]{stop.gpu ? ggml_backend_get_device(ggml::native_device(*stop.gpu)) : nullptr, nullptr};
     loading.devices = devices;
     loading.split_mode = LLAMA_SPLIT_MODE_NONE;
     loading.n_gpu_layers = stop.gpu ? std::numeric_limits<int>::max() : 0;

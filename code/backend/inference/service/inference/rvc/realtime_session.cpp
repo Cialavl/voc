@@ -1,6 +1,5 @@
-#include <torch/types.h>
-
-#include <torch/torch.h>
+#include <torch/cuda.h>
+#include <torch/utils.h>
 
 #include <windows.h>
 

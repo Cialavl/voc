@@ -8,7 +8,7 @@ export import voc.training.conversion.rvc;
 export extern "C++" {
 
 // RVC C++ 训练后台运行器（voc 训练页用）：
-//   素材解码（vocsp/Media Foundation）→ build_dataset（HuBERT/RMVPE/mel 特征）
+//   素材解码（vocsp/FFmpeg）→ build_dataset（HuBERT/RMVPE/mel 特征）
 //   → rvc::train::train（微调 net_g）→ 导出 savee .pth（变声页可直接加载）。
 //
 // 线程模型与 RvcRunner/FactoryRunner 一致：后台线程 + 事件队列回 UI。

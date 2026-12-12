@@ -3,7 +3,7 @@ import std;
 
 export extern "C++" {
 
-namespace torch::jit { struct Module; }
+namespace gsv::model { class ScriptModule; }
 
 namespace gsv::model {
 
@@ -12,8 +12,8 @@ public:
     explicit GptCheckpoint(const std::filesystem::path& path);
 
     // Apply the same weight snapshot to serial and lazily loaded batch graphs.
-    void apply(torch::jit::Module& graph) const;
-    void apply_training_weights(torch::jit::Module& graph) const;
+    void apply(ScriptModule& graph) const;
+    void apply_training_weights(ScriptModule& graph) const;
 
 private:
     struct Impl;

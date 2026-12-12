@@ -9,7 +9,8 @@
 | 模型类型、推理、音频与工具 | [模块接口](rvc.ixx)、[内部接口](include/)、[实现](src/) |
 | 文件变声、实时会话、分离和模型工具 | [推理服务](../../../../inference/service/inference/rvc/) |
 | DirectML 图、检查点合成、图签名与资产查找 | [ONNX Runtime 模型](../../../onnxruntime/rvc/) |
-| 训练准备、特征、训练循环和导出 | [Torch 训练](../../../../training/torch/rvc/) |
+| 训练计划、说话人、断点与索引 | [训练业务](../../../../training/torch/rvc/) |
+| 训练会话、网络、特征与权重序列化 | [项目契约](../../../../compute/) · [Torch 后端](../../../../inference/backends/torch/training/rvc/) |
 | 请求、取消、进度和设备分派 | [训练服务](../../../../inference/service/training/) |
 | 文件与实时业务流程 | [变声业务](../../../../workflows/conversion/) |
 | 组件对照、音频与模型测试 | [测试代码](test/)、[Python 参考工具](tools/ref/README.md) |
@@ -31,6 +32,6 @@
 
 按[工作台开发指南](../../../../../README.md)构建。`voc.exe models` 可检查权重查找结果。需要验证训练或实时音频时，参考 `voc.exe --help` 中的 `selftest --rvc-train` 与 `selftest --rvc-duplex`，为测试指定独立输出位置。音频设备、模型、底模和输入素材应与测试参数匹配。
 
-需要数值对照时，在独立构建目录启用 `-DRVC_BUILD_DEV_TESTS=ON`，按 [CMake 中实际注册的目标](CMakeLists.txt)选择 `rvc_test_audio`、`rvc_test_index`、`rvc_test_hubert` 等。部分目标还需要外部参考工程、训练数据或 CUDA。工作台的常规 CTest 不包含这些对照任务。
+需要数值对照时，在已有的工作台构建树中启用 `-DRVC_BUILD_DEV_TESTS=ON`，按 [CMake 中实际注册的目标](CMakeLists.txt)选择 `rvc_test_audio`、`rvc_test_index`、`rvc_test_hubert` 等。部分目标还需要外部参考工程、训练数据或 CUDA。工作台的常规 CTest 不包含这些对照任务。
 
 算法对照、训练参数和早期专项测试见 [RVC 原工程技术记录](../../../../../../docs/archive/RVC原工程技术记录.md)。设备覆盖与当前验证范围见[模型推理与训练设备架构](../../../../../../docs/模型推理与训练设备架构.md)。

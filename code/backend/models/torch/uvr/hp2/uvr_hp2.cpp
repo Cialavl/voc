@@ -1,5 +1,3 @@
-#include <torch/types.h>
-
 #include <torch/torch.h>
 
 #ifdef GSV_WITH_CUDA

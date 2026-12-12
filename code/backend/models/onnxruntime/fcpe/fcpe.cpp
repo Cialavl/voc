@@ -1,6 +1,5 @@
 module;
-#include <torch/torch.h>
-#include <onnxruntime_c_api.h>
+#include <torch/types.h>
 
 module voc.models.onnxruntime.features;
 import std;

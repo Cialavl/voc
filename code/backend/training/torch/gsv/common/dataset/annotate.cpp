@@ -1,7 +1,4 @@
 module;
-#include <torch/torch.h>
-
-#include <boost/json.hpp>
 #include <windows.h>
 
 #include <cmath>
@@ -11,9 +8,9 @@ module gsv.training.dataset;
 import std;
 import gsv;
 import gsv.core;
-import gsv.pipeline.api;
+import voc.compute.gsv.audio;
 import gsv.training.api;
-import rvc.io;
+import voc.data.annotation;
 import gsv.utf8.paths;
 
 extern "C++" {
@@ -21,7 +18,6 @@ namespace gsv::train {
 namespace {
 
 namespace fs = std::filesystem;
-namespace json = boost::json;
 
 struct FileVersion {
     fs::file_time_type modified;
@@ -56,7 +52,7 @@ struct Row {
     std::string text;
     std::string speaker;
     std::string language;
-    json::object fields;
+    std::string original_json;
     fs::path draft_audio;
     std::optional<FileVersion> audio_version;
 };
@@ -106,12 +102,10 @@ bool json_lines(const fs::path& path) {
 Row parse_row(const std::string& line, const Options& options) {
     Row row;
     if (json_lines(options.input)) {
-        auto parsed = json::parse(line);
-        row.fields = std::move(parsed.as_object());
-        const auto& audio = row.fields.at(options.path_key).as_string();
-        const auto& text = row.fields.at(options.text_key).as_string();
-        row.audio.assign(audio.data(), audio.size());
-        row.text.assign(text.data(), text.size());
+        auto [audio, text] = voc::data::read_annotation(line, options.path_key, options.text_key);
+        row.audio = std::move(audio);
+        row.text = std::move(text);
+        row.original_json = line;
     } else {
         const auto first = line.find('|');
         const auto second = first == line.npos ? line.npos : line.find('|', first + 1);
@@ -153,10 +147,7 @@ std::string serialize_row(const Row& row, const Options& options) {
         }
         return std::format("{}|{}|{}|{}", row.audio, row.speaker, row.language, row.text);
     }
-    auto fields = row.fields;
-    fields[options.path_key] = row.audio;
-    fields[options.text_key] = row.text;
-    return json::serialize(fields);
+    return voc::data::write_annotation(row.original_json, options.path_key, row.audio, options.text_key, row.text);
 }
 
 fs::path resolve_audio(const std::string& value, const Options& options) {
@@ -185,11 +176,7 @@ std::vector<float> to_rate(core::DecodedAudio sound, int rate) {
         throw std::runtime_error(gsv::i18n::gsv_caption("音频包含非有限采样值"));
     }
     if (sound.sample_rate == rate) return std::move(sound.samples);
-    const auto input = torch::from_blob(sound.samples.data(), {1, static_cast<std::int64_t>(sound.samples.size())},
-                                       torch::kFloat32);
-    const auto resampled = pipeline::resample_torchaudio(input, sound.sample_rate, rate).contiguous();
-    const auto* data = resampled.data_ptr<float>();
-    return {data, data + resampled.numel()};
+    return voc::compute::resample_mono(sound.samples, sound.sample_rate, rate);
 }
 
 void write_rows(const std::vector<Row>& rows, const Options& options) {
@@ -341,13 +328,7 @@ void write_in_place(const std::vector<Row>& rows, const Options& options) {
         } else {
             auto extension = utf8::to_utf8(target.extension());
             if (!extension.empty()) extension.erase(0, 1);
-            const auto format = rvc::io::parse_audio_format(extension);
-            if (!format) throw std::invalid_argument(gsv::i18n::gsv_caption("原路径写回支持 WAV、FLAC、MP3 和 M4A"));
-            auto audio = core::decode_audio(row.draft_audio);
-            const auto samples = torch::from_blob(audio.samples.data(),
-                {static_cast<std::int64_t>(audio.samples.size())}, torch::kFloat32);
-            const auto result = rvc::io::write_audio_file(draft, samples, audio.sample_rate, {.format = *format});
-            if (!result) throw std::runtime_error(result.error());
+            voc::compute::encode_annotation(row.draft_audio, draft, extension);
         }
     }
     auto draft = options;

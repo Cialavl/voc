@@ -1,6 +1,7 @@
 #include <windows.h>
 import std;
 import voc.audio.codec;
+import voc.audio.wav;
 import voc.audio.playback.preview;
 
 import voc.foundation.paths;
@@ -52,7 +53,10 @@ Preview read_preview(const std::string &path, std::stop_token stop) {
     result.source = path;
     if (path.empty() || stop.stop_requested())
         return result;
-    if (!result.clip.load(path) && path_extension(path) != ".wav") {
+    if (is_wav_path(to_path(path))) {
+        if (!result.clip.load(path))
+            throw std::runtime_error("WAV 解码失败：" + path);
+    } else {
         auto decoded = vocsp::decode_audio(path, 24000);
         if (decoded.empty() || stop.stop_requested())
             return result;

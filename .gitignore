@@ -1,4 +1,5 @@
 # Local build outputs and deployment files at the project root
+/build/
 /out/
 /dist/
 /backends/
@@ -9,6 +10,7 @@
 /imgui.ini
 
 # Local configuration, model weights, recordings and generated work
+/.vscode/settings.json
 /config/
 /models/
 /downloaded_models/

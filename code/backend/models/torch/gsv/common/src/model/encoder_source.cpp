@@ -1,5 +1,4 @@
 #include <torch/script.h>
-#include <torch/torch.h>
 
 import std;
 import gsv.model.api;

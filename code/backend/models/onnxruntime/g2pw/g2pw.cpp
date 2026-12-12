@@ -1,26 +1,20 @@
 module;
-#if defined(GSV_WITH_G2PW)
 #include <windows.h>
 #include <cstdio>
 
-#include <onnxruntime_c_api.h>
-#endif
 
 module voc.models.g2pw;
 import std;
 import gsv.frontend.data;
 import gsv.frontend.utf8;
-#if defined(GSV_WITH_G2PW)
 import voc.inference.backends.onnxruntime;
-#endif
 
 extern "C++" {
 namespace gsv::frontend::zh {
 
-#if defined(GSV_WITH_G2PW)
 namespace {
 
-constexpr int64_t kNumLabels = 1305;
+constexpr std::int64_t kNumLabels = 1305;
 
 std::vector<std::uint32_t> copy_u32(const data::GsvfFile& file, std::string_view name) {
     const std::span<const std::uint32_t> span = file.u32_span(file.section(name));
@@ -28,11 +22,9 @@ std::vector<std::uint32_t> copy_u32(const data::GsvfFile& file, std::string_view
 }
 
 }  // namespace
-#endif
 
 struct G2PWOnnx::Impl {
     bool ready = false;
-#if defined(GSV_WITH_G2PW)
     std::unique_ptr<voc::onnxruntime::Session> session;
     std::filesystem::path model_path;
     bool accelerated = false;
@@ -119,7 +111,6 @@ struct G2PWOnnx::Impl {
         return unk_id;
     }
 
-#endif
 };
 
 G2PWOnnx::G2PWOnnx() : impl_(std::make_unique<Impl>()) {}
@@ -129,11 +120,6 @@ G2PWOnnx& G2PWOnnx::operator=(G2PWOnnx&&) noexcept = default;
 bool G2PWOnnx::ready() const noexcept { return impl_->ready; }
 
 std::optional<Error> G2PWOnnx::load(const std::filesystem::path& data_dir, std::unique_ptr<G2PWOnnx>* out) {
-#if !defined(GSV_WITH_G2PW)
-    (void)data_dir;
-    (void)out;
-    return Error{"g2pw_onnx", "本构建未启用 G2PW ONNX（GSV_WITH_G2PW=0）", {}};
-#else
     std::unique_ptr<G2PWOnnx> instance(new G2PWOnnx());
     Impl& impl = *instance->impl_;
     const std::filesystem::path g2pw = data_dir / "g2pw";
@@ -232,7 +218,6 @@ std::optional<Error> G2PWOnnx::load(const std::filesystem::path& data_dir, std::
     impl.ready = true;
     *out = std::move(instance);
     return std::nullopt;
-#endif
 }
 
 std::optional<Error> G2PWOnnx::predict(std::string_view window_text,
@@ -240,10 +225,6 @@ std::optional<Error> G2PWOnnx::predict(std::string_view window_text,
                                        std::vector<std::string>* out) const {
     out->clear();
     out->resize(query_positions.size());
-#if !defined(GSV_WITH_G2PW)
-    (void)window_text;
-    return std::nullopt;
-#else
     if (!impl_->ready) {
         return Error{"g2pw_onnx", "G2PWOnnx 未就绪", {}};
     }
@@ -302,7 +283,7 @@ std::optional<Error> G2PWOnnx::predict(std::string_view window_text,
         position_ids.push_back(static_cast<std::int64_t>(position) + 1);
     }
 
-    const int64_t real_batch = static_cast<int64_t>(input_ids_rows.size());
+    const std::int64_t real_batch = static_cast<std::int64_t>(input_ids_rows.size());
     if (real_batch == 0) {
         return std::nullopt;
     }
@@ -310,7 +291,7 @@ std::optional<Error> G2PWOnnx::predict(std::string_view window_text,
     for (const auto& row : input_ids_rows) {
         max_len = std::max(max_len, row.size());
     }
-    std::vector<std::int64_t> input_ids(static_cast<std::size_t>(real_batch * static_cast<int64_t>(max_len)), 0);
+    std::vector<std::int64_t> input_ids(static_cast<std::size_t>(real_batch * static_cast<std::int64_t>(max_len)), 0);
     std::vector<std::int64_t> token_types(input_ids.size(), 0);
     std::vector<std::int64_t> attention(input_ids.size(), 0);
     for (std::size_t r = 0; r < input_ids_rows.size(); ++r) {
@@ -330,12 +311,12 @@ std::optional<Error> G2PWOnnx::predict(std::string_view window_text,
     const std::int64_t shape_mask[2] = {real_batch, kNumLabels};
 
     const voc::onnxruntime::TensorInput inputs[] = {
-        {input_ids.data(), input_ids.size() * sizeof(std::int64_t), shape_ids, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64},
-        {token_types.data(), token_types.size() * sizeof(std::int64_t), shape_ids, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64},
-        {attention.data(), attention.size() * sizeof(std::int64_t), shape_ids, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64},
-        {phoneme_mask.data(), phoneme_mask.size() * sizeof(float), shape_mask, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT},
-        {char_ids.data(), char_ids.size() * sizeof(std::int64_t), shape_batch, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64},
-        {position_ids.data(), position_ids.size() * sizeof(std::int64_t), shape_batch, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64},
+        {input_ids.data(), input_ids.size() * sizeof(std::int64_t), shape_ids, voc::onnxruntime::ElementType::Int64},
+        {token_types.data(), token_types.size() * sizeof(std::int64_t), shape_ids, voc::onnxruntime::ElementType::Int64},
+        {attention.data(), attention.size() * sizeof(std::int64_t), shape_ids, voc::onnxruntime::ElementType::Int64},
+        {phoneme_mask.data(), phoneme_mask.size() * sizeof(float), shape_mask, voc::onnxruntime::ElementType::Float32},
+        {char_ids.data(), char_ids.size() * sizeof(std::int64_t), shape_batch, voc::onnxruntime::ElementType::Int64},
+        {position_ids.data(), position_ids.size() * sizeof(std::int64_t), shape_batch, voc::onnxruntime::ElementType::Int64},
     };
     try {
         std::lock_guard lock(impl.run_mutex);
@@ -350,7 +331,7 @@ std::optional<Error> G2PWOnnx::predict(std::string_view window_text,
             }
         }();
         const auto info = result.front().info();
-        if (info.type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+        if (info.type != voc::onnxruntime::ElementType::Float32 ||
             info.elements != static_cast<std::size_t>(real_batch * kNumLabels))
             return Error{"g2pw_onnx", "ONNX 输出维度或类型不符", {}};
         const auto* probs = static_cast<const float*>(result.front().data());
@@ -383,7 +364,6 @@ std::optional<Error> G2PWOnnx::predict(std::string_view window_text,
         return Error{"g2pw_onnx", error.what(), {}};
     }
     return std::nullopt;
-#endif
 }
 
 }  // namespace gsv::frontend::zh

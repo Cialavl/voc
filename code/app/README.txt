@@ -12,6 +12,7 @@
 models\asr 存放识别权重，models\gsv、models\rvc 和 models\longcat 分别存放合成、变声和克隆模型。
 运行 .\voc.exe gsv-models --group asr 可获取识别资源，可能需要联网并写入模型目录。
 处理结果默认写入 output，训练工程和权重写入 training，界面设置及布局写入 config。
+WAV 由程序直接读取，其他音频和视频中的音轨由内置 FFmpeg 解码。解码失败会显示源文件和原因，不会切换到系统解码器。
 
 音色工坊
 
@@ -23,7 +24,7 @@ models\asr 存放识别权重，models\gsv、models\rvc 和 models\longcat 分�
 
 设备选择
 
-主程序提供静态 CPU 入口。请保留程序旁的 libiomp5md.dll 和 media 目录。
+主程序提供静态 CPU 入口。请保留程序旁的 libiomp5md.dll 和第三方许可证文件。
 LongCat 使用 CPU 上的 AVX2 或 AVX512 内核。GGML 识别的自动模式优先使用 CUDA。
 静态 CPU 版 CTranslate2 的自动模式使用 CPU，需要 GPU 时显式选择 CUDA。
 中文标点自动模式优先使用 DirectML，无法使用时回到 CPU。

@@ -1,6 +1,6 @@
 export module voc.inference.backends.llama_cpp.session;
 import std;
-import voc.inference.backends.ggml.cpu_graph;
+import voc.inference.backends.ggml.execution;
 
 export namespace voc::llama_cpp {
 using Token = std::int32_t;

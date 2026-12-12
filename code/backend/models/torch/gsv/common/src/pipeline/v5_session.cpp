@@ -1,8 +1,6 @@
 module;
 #include <torch/script.h>
 
-#include <torch/types.h>
-
 #include <ATen/core/Tensor.h>
 #include <c10/core/Stream.h>
 
@@ -328,7 +326,7 @@ struct V5Session::Impl {
                 // 理论上不会发生（buffered 图 dtype 动态）；防御性回退 CPU fp32 原图。
                 gsv::log::warn("FP16: t2s 转 half 失败，回退 CPU fp32 图");
                 t2s = gsv::model::ScriptModule::load(files.t2s);
-                if (gpt_checkpoint) gpt_checkpoint->apply(t2s.module());
+                if (gpt_checkpoint) gpt_checkpoint->apply(t2s);
                 t2s_gpu_graph = false;
                 t2s_batch_graph = false;
             }
@@ -387,7 +385,7 @@ struct V5Session::Impl {
     // 加载一张 CFM 图到缓存（会记录文件名/大小/spec/加载耗时；on_gpu 时搬到 CUDA device）
     gsv::model::ScriptModule load_sovits_graph(const std::filesystem::path& path) {
         auto graph = gsv::model::ScriptModule::load(path);
-        if (sovits_checkpoint) sovits_checkpoint->apply(graph.module());
+        if (sovits_checkpoint) sovits_checkpoint->apply(graph);
         return graph;
     }
 
@@ -575,7 +573,7 @@ struct V5Session::Impl {
         t2s = gsv::model::ScriptModule::load(t2s_gpu_graph ? buffered_t2s : files.t2s);
         if (t2s_gpu_graph) gsv::log::info("[dev] t2s 使用 CUDA 可迁移图：{}", gsv::utf8::to_utf8(buffered_t2s.filename()));
         else if (request_gpu_t2s) gsv::log::warn("缺少 t2s_gpu_half.pt，t2s 使用 CPU fp32");
-        if (gpt_checkpoint) gpt_checkpoint->apply(t2s.module());
+        if (gpt_checkpoint) gpt_checkpoint->apply(t2s);
         if (t2s_gpu_graph) move_to_device(t2s, device);
         vocoder = gsv::model::ScriptModule::load(files.vocoder);
 
@@ -1008,7 +1006,7 @@ Tensor V5Session::predict_semantic(const ReferenceCache& reference, const Pipeli
     if (!semantic.defined() && impl_->t2s_batch_graph) {
         if (!impl_->exported_serial_t2s.loaded()) {
             impl_->exported_serial_t2s = gsv::model::ScriptModule::load(impl_->files.t2s);
-            if (impl_->gpt_checkpoint) impl_->gpt_checkpoint->apply(impl_->exported_serial_t2s.module());
+            if (impl_->gpt_checkpoint) impl_->gpt_checkpoint->apply(impl_->exported_serial_t2s);
         }
         semantic = impl_->exported_serial_t2s.forward_ivalues({prompt_semantic, phones0.cpu(), phones1.cpu(),
             bert0.cpu(), bert1.cpu(), top_k_value, inputs.top_p, inputs.temperature, inputs.repetition_penalty});

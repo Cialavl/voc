@@ -5,6 +5,8 @@ import voc.inference.service.runtime;
 import std;
 import voc.audio.buffer.audio_clip;
 import voc.audio.wav;
+import voc.audio.codec;
+import voc.audio.ffmpeg;
 import gsv;
 import gsv.cache;
 import voc.inference.service.rvc.cache;
@@ -43,6 +45,67 @@ void check_audio_resampling() {
     auto short_buffer = std::span(low_rate).first(low_rate.size() - 1);
     require(!voc::audio::resample_mono_soxr(mono, 32000, 16000, short_buffer),
             "resampler accepted truncated output");
+}
+
+void check_media_codecs() {
+    namespace fs = std::filesystem;
+    const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("voc-media-" + std::to_string(tick));
+    require(fs::create_directory(root), "media fixture already exists");
+    struct Fixture {
+        fs::path root;
+        ~Fixture() {
+            std::error_code ignored;
+            for (const auto* name : {L"双声道.m4a", L"副本.mp3", L"损坏.mp4", L"unsupported.m4a"})
+                fs::remove(root / name, ignored);
+            fs::remove(root, ignored);
+        }
+    } fixture{root};
+    const auto file = root / L"双声道.m4a";
+    constexpr int rate = 48000;
+    std::vector<float> stereo(rate * 2);
+    for (int i = 0; i < rate; ++i) {
+        stereo[2 * i] = 0.35f * std::sin(2 * std::numbers::pi * 550 * i / rate);
+        stereo[2 * i + 1] = 0.35f * std::sin(2 * std::numbers::pi * 400 * i / rate);
+    }
+    voc::audio::encode_m4a(file, stereo, 2, rate, 192);
+    const auto decoded = voc::audio::decode_media(file, 0, true);
+    require(decoded.sample_rate == rate && decoded.channels == 2 && decoded.source_channels == 2,
+            "lost native M4A layout");
+    require(decoded.samples.size() >= stereo.size() && decoded.samples.size() < stereo.size() + 2 * 1024,
+            "unexpected AAC delay or truncated audio");
+    double error = 0;
+    for (int i = 0; i < 960; ++i)
+        error += std::abs(decoded.samples[i] - stereo[i]);
+    require(error / 960 < 0.05, "AAC priming shifted the start of the recording");
+
+    const auto copy = root / L"副本.mp3";
+    fs::copy_file(file, copy);
+    const auto mono = voc::vocsp::decode_audio(voc::wide_to_utf8(copy.wstring()), 24000);
+    require(mono.sample_rate == 24000 && mono.mono.size() == (decoded.samples.size() / 2 + 1) / 2,
+            "workshop resampling lost the tail");
+    require(mono.mono == voc::audio::decode_media(file, 24000).samples,
+            "container detection changed with the extension");
+
+    const auto broken = root / L"损坏.mp4";
+    std::ofstream(broken, std::ios::binary) << "not a media file";
+    const auto path = voc::wide_to_utf8(broken.wstring());
+    bool rejected = false;
+    try {
+        (void)voc::vocsp::decode_audio(path);
+    } catch (const std::runtime_error& e) {
+        const std::string_view message(e.what());
+        rejected = message.contains("FFmpeg") && message.contains(path);
+    }
+    require(rejected, "broken audio did not preserve the FFmpeg error and source path");
+    const auto unsupported = root / "unsupported.m4a";
+    rejected = false;
+    try {
+        voc::audio::encode_m4a(unsupported, stereo, 2, rate, 192, "unavailable_encoder");
+    } catch (const std::runtime_error& e) {
+        rejected = std::string_view(e.what()).contains("unavailable_encoder");
+    }
+    require(rejected && !fs::exists(unsupported), "unavailable encoder was silently replaced");
 }
 
 void check_whisper_cache_keys() {
@@ -293,6 +356,8 @@ int main(int argc, char** argv) {
         check_audio_resampling();
         std::cout << "Static soxr downmix and resampling checks passed.\n";
     }
+    check_media_codecs();
+    std::cout << "Static FFmpeg decode, resampling, AAC timing and error checks passed.\n";
     check_whisper_cache_keys();
     std::cout << "Whisper model, backend and decode cache identity checks passed.\n";
     check_session_keys();

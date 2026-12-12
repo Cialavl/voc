@@ -21,7 +21,7 @@ module;
 // trace 是调试设施（允许 host 中转），不要在生产推理路径中开启。
 
 #include <ATen/ops/scaled_dot_product_attention.h>
-#include <torch/torch.h>
+#include <torch/utils.h>
 
 #include <cstdint>
 #include <cstdlib>

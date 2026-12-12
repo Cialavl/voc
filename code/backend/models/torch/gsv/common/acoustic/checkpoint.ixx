@@ -3,7 +3,7 @@ import std;
 
 export extern "C++" {
 
-namespace torch::jit { struct Module; }
+namespace gsv::model { class ScriptModule; }
 
 namespace rvc::io { class Value; }
 
@@ -13,7 +13,7 @@ class SovitsCheckpoint {
 public:
     explicit SovitsCheckpoint(const std::filesystem::path& path,
                               const std::filesystem::path& base = {}, std::string_view version = {});
-    void apply(torch::jit::Module& graph) const;
+    void apply(ScriptModule& graph) const;
     const rvc::io::Value& config() const;
 
 private:

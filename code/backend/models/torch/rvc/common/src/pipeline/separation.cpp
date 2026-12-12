@@ -1,8 +1,6 @@
 module;
 #include <torch/torch.h>
 
-#include <torch/types.h>
-
 module rvc.pipeline;
 import std;
 import rvc.core;
@@ -61,7 +59,7 @@ void write(const fs::path& path, const torch::Tensor& stereo, int rate, io::Audi
     if (!torch::isfinite(stereo).all().item<bool>()) throw std::runtime_error("PyMSS 音轨含非有限值");
     const auto channels = static_cast<int>(stereo.size(0));
     const auto interleaved = stereo.transpose(0, 1).contiguous();
-    if (format == io::AudioFormat::M4a && io::write_pymss_m4a(path, interleaved, rate, bitrate)) return;
+    if (format == io::AudioFormat::M4a) return io::write_pymss_m4a(path, interleaved, rate, bitrate);
     if (format == io::AudioFormat::Wav) {
         const auto written = wav_bits == 32 ? io::write_float_wave_file(path, interleaved, rate, channels)
                                             : io::write_pcm_wave_file(path, interleaved, rate, channels, wav_bits);

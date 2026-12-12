@@ -1,6 +1,6 @@
 module voc.inference.service.funasr.native_api;
 import std;
-import voc.inference.backends.ggml.cpu_graph;
+import voc.inference.backends.ggml.execution;
 import voc.models.fsmn_vad;
 import voc.models.funasr.fun_asr_nano;
 import voc.models.funasr.paraformer;
@@ -15,8 +15,7 @@ extern "C" int voc_funasr_transcribe(const wchar_t *model_dir, int nano, const f
             throw std::invalid_argument("无效的 FunASR 输入");
         stop.check();
 #ifdef VOC_GPU_HAS_FUNASR
-        auto backend = voc::ggml::cuda_backend();
-        stop.gpu = backend.get();
+        stop.gpu = voc::ggml::cuda_backend();
 #endif
         const std::filesystem::path root(model_dir);
         const std::span audio(pcm, samples);

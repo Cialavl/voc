@@ -1,6 +1,5 @@
 module;
 #include <torch/torch.h>
-#include <torch/types.h>
 
 #include <cmath>
 #include <cstdlib>

@@ -1,7 +1,7 @@
-#include <torch/torch.h>
+#include <torch/cuda.h>
+#include <torch/utils.h>
 
 #include <windows.h>
-#include <torch/types.h>
 
 #include <ATen/DeviceAccelerator.h>
 
@@ -418,8 +418,7 @@ RvcOutcome RvcConversionSession::run(RvcOptions options, const RvcConversionEven
 		// 返回输出音频时长（秒）；失败抛异常（批量模式下由调用方收集，不中断整批）。
 		auto process_one = [&](const std::string& input_path, const std::string& output_path, float base,
 							   float span) -> float {
-			// 多格式输入：WAV 走原 load_wav（行为/数值不变）；flac/mp3/m4a/aac/wma 等走
-			// Media Foundation 解码（backend/models/torch/rvc/common core/audio_decode.cpp，零新增链接依赖）。
+			// WAV 走原 load_wav，其余格式由 FFmpeg 解码。
 			push_progress(base + span * 0.02F, "读取音频");
 			auto audio = unwrap(rvc::core::load_audio(to_path(input_path)), "读取输入音频");
 			{

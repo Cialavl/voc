@@ -15,12 +15,6 @@ namespace ggml = whisper::ggml;
 namespace ct2 = whisper::ct2;
 namespace client = whisper::client;
 
-#ifdef VOC_HAS_CT2_CPU
-constexpr bool has_static_ct2 = true;
-#else
-constexpr bool has_static_ct2 = false;
-#endif
-
 } // namespace
 
 struct WhisperSession::Impl {
@@ -38,16 +32,11 @@ std::unique_ptr<WhisperSession> WhisperSession::open(const WhisperRequest& reque
         const auto file = to_path(request.model_path);
         if (request.engine == WhisperEngine::CTranslate2) {
             ct2::validate_model_directory(file);
-            if constexpr (has_static_ct2) {
-                if (request.device != WhisperDevice::Cuda) {
-                    backend.emplace<ct2::WhisperModel>(ct2::open_native(file, "cpu", request.precision));
-                    return session;
-                }
+            if (request.device == WhisperDevice::Cuda) {
+                backend.emplace<ct2::WhisperModel>(client::open_ct2(file, "cuda", request.precision));
+            } else {
+                backend.emplace<ct2::WhisperModel>(ct2::open_native(file, "cpu", request.precision));
             }
-            const char* device = "auto";
-            if (request.device == WhisperDevice::Cpu) device = "cpu";
-            if (request.device == WhisperDevice::Cuda) device = "cuda";
-            backend.emplace<ct2::WhisperModel>(client::open_ct2(file, device, request.precision));
             return session;
         }
 
@@ -127,6 +116,6 @@ std::string WhisperSession::backend_name() const {
 std::vector<std::string> whisper_languages() { return ggml::languages(); }
 bool whisper_language_supported(std::string_view language) { return ggml::supports_language(language); }
 bool whisper_backend_available() { return true; }
-bool ct2_backend_available() { return has_static_ct2 || client::ct2_module_available(); }
+bool ct2_backend_available() { return true; }
 
 } // namespace voc::vocsp

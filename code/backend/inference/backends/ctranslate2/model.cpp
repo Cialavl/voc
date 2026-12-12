@@ -1,5 +1,5 @@
 module;
-#include <ctranslate2/models/model.h>
+#include "loaded_model.h"
 #include <ctranslate2/models/model_reader.h>
 #ifdef VOC_CT2_LEGACY_MKL_COMPAT
 #include <windows.h>
@@ -8,6 +8,7 @@ module;
 module voc.inference.backends.ctranslate2;
 import std;
 
+extern "C++" {
 namespace voc::ct2_backend {
 namespace {
 struct ModelReader final : ctranslate2::models::ModelReader {
@@ -30,7 +31,7 @@ struct ModelReader final : ctranslate2::models::ModelReader {
 
 }
 
-Models load_model(const std::filesystem::path& folder, const std::string& device, const std::string& precision,
+std::shared_ptr<const LoadedModel> load_model(const std::filesystem::path& folder, const std::string& device, const std::string& precision,
                   int device_index) {
 #ifdef VOC_CT2_LEGACY_MKL_COMPAT
     // Preserve the prebuilt GPU SDK's default GEMM preference.
@@ -45,6 +46,7 @@ Models load_model(const std::filesystem::path& folder, const std::string& device
     loader.device = ctranslate2::str_to_device(device);
     loader.device_indices = {device_index};
     loader.compute_type = ctranslate2::str_to_compute_type(precision);
-    return loader.load();
+    return std::make_shared<LoadedModel>(loader.load());
+}
 }
 }

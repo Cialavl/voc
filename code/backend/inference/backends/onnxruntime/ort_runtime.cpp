@@ -1,6 +1,5 @@
 module;
-#include <onnxruntime_c_api.h>
-#include <cpu_provider_factory.h>
+#include "bindings.h"
 
 module voc.inference.backends.onnxruntime.native;
 import std;
@@ -8,6 +7,11 @@ import voc.inference.backends.onnxruntime;
 
 namespace voc::onnxruntime::native {
 namespace {
+static_assert(static_cast<int>(ElementType::Float32) == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT);
+static_assert(static_cast<int>(ElementType::Float16) == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16);
+static_assert(static_cast<int>(ElementType::Int32) == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32);
+static_assert(static_cast<int>(ElementType::Int64) == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64);
+
 void check(const OrtApi& api, OrtStatus* status) {
     if (status) {
         const std::unique_ptr<OrtStatus, decltype(api.ReleaseStatus)> error(status, api.ReleaseStatus);
@@ -19,7 +23,9 @@ TensorInfo describe(const OrtApi& api, const OrtTensorTypeAndShapeInfo* info, bo
     if (!info) throw std::runtime_error("ONNX 端口需要张量类型");
     TensorInfo result{};
     std::size_t rank = 0;
-    check(api, api.GetTensorElementType(info, &result.type));
+    ONNXTensorElementDataType type{};
+    check(api, api.GetTensorElementType(info, &type));
+    result.type = static_cast<ElementType>(type);
     check(api, api.GetDimensionsCount(info, &rank));
     result.shape.resize(rank);
     check(api, api.GetDimensions(info, result.shape.data(), rank));
@@ -200,7 +206,7 @@ std::vector<Value> Session::run(std::span<const char* const> inputs, std::span<c
     for (const auto& tensor : tensors) {
         OrtValue* raw = nullptr;
         const auto status = api.CreateTensorWithDataAsOrtValue(state_->memory.get(), tensor.data, tensor.bytes,
-            tensor.shape.data(), tensor.shape.size(), tensor.type, &raw);
+            tensor.shape.data(), tensor.shape.size(), static_cast<ONNXTensorElementDataType>(tensor.type), &raw);
         owned_inputs.emplace_back(raw, api.ReleaseValue);
         check(api, status);
         raw_inputs.push_back(raw);

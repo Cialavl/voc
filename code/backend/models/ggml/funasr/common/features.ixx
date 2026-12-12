@@ -1,6 +1,6 @@
 export module voc.models.funasr.common.features;
 import std;
-import voc.inference.backends.ggml.cpu_graph;
+import voc.inference.backends.ggml.execution;
 
 export namespace voc::funasr {
 void add_position_encoding(std::vector<float> &features, int frames, int depth);

@@ -8,7 +8,6 @@
 // 所有随机性只来自两处：t2s 的采样（manual_seed(seed) 之后）与 cfm 的初始噪声 x0
 // （紧随 t2s 之后从同一 RNG 流取，与 Python 参考实现的调用顺序一致）。
 // ============================================================================
-#include <torch/torch.h>
 
 import std;
 import gsv.core;

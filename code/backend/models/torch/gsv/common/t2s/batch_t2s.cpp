@@ -87,7 +87,7 @@ struct BatchT2S::Impl {
         }
         const core::Stopwatch timer;
         module = gsv::model::ScriptModule::load(path);
-        if (options.gpt_checkpoint) options.gpt_checkpoint->apply(module.module());
+        if (options.gpt_checkpoint) options.gpt_checkpoint->apply(module);
         if (options.use_cuda) {
             if (!cuda_runtime_ok()) {
                 gsv::log::warn("[batch] 请求 CUDA 但当前构建/环境 CUDA 不可用 → batch T2S 回退 CPU fp32");
@@ -103,7 +103,7 @@ struct BatchT2S::Impl {
                 } catch (const std::exception& exc) {
                     gsv::log::warn("[batch] t2s_batch 搬 CUDA 失败（回退 CPU fp32）：{}", exc.what());
                     module = gsv::model::ScriptModule::load(options.models_dir / "t2s_batch.pt");
-                    if (options.gpt_checkpoint) options.gpt_checkpoint->apply(module.module());
+                    if (options.gpt_checkpoint) options.gpt_checkpoint->apply(module);
                     path = options.models_dir / "t2s_batch.pt";
                     device = torch::Device(torch::kCPU);
                     effective_cuda = false;

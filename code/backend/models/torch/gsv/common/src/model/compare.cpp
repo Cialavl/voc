@@ -2,7 +2,7 @@ module;
 // ============================================================================
 // gsv_cpp —— src/model/compare.cpp
 // ============================================================================
-#include <torch/torch.h>
+#include <torch/types.h>
 
 #include <cmath>
 #include <cstdio>

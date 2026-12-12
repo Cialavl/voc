@@ -1,12 +1,11 @@
 module;
 #include <torch/script.h>
 
-#include <torch/torch.h>
-
 #include <cstdint>
 
 module gsv.t2s.checkpoint;
 import std;
+import gsv.model.api;
 import gsv.core;
 import rvc.io;
 import gsv.utf8.paths;
@@ -69,7 +68,8 @@ GptCheckpoint::GptCheckpoint(const std::filesystem::path& path) {
     impl_ = std::make_shared<const Impl>(Impl{std::move(*loaded), path});
 }
 
-void GptCheckpoint::apply_training_weights(torch::jit::Module& graph) const {
+void GptCheckpoint::apply_training_weights(ScriptModule& script) const {
+    auto& graph = script.module();
     const auto& weights = required(impl_->record, "weight");
     const auto depth = graph.attr("model").toModule().attr("num_layers").toInt();
     if (weights.find("model.h.layers." + std::to_string(depth) + ".self_attn.in_proj_weight"))
@@ -84,7 +84,8 @@ void GptCheckpoint::apply_training_weights(torch::jit::Module& graph) const {
     gsv::log::info("已加载 S1 预训练权重：{}",gsv::utf8::to_utf8(impl_->path));
 }
 
-void GptCheckpoint::apply(torch::jit::Module& graph) const {
+void GptCheckpoint::apply(ScriptModule& script) const {
+    auto& graph = script.module();
     const auto& config = required(impl_->record, "config");
     const auto& model = required(config, "model");
     const auto& weights = required(impl_->record, "weight");

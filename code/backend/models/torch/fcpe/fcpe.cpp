@@ -8,7 +8,6 @@ module;
 
 #include <torch/script.h>
 #include <torch/csrc/jit/passes/subgraph_rewrite.h>
-#include <torch/types.h>
 
 #include <cstdint>
 

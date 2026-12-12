@@ -1,6 +1,6 @@
 module;
 #include <torch/script.h>
-#include <torch/types.h>
+#include <sentencepiece_processor.h>
 
 module tvlib.longcat.text_encoder;
 import std;
@@ -8,22 +8,29 @@ import voc.inference.backends.torch.script;
 
 extern "C++" {
 namespace tvlib::detail {
+struct TextEncoder::State {
+    sentencepiece::SentencePieceProcessor tokenizer;
+    std::shared_ptr<torch::jit::Module> model;
+};
+
+TextEncoder::TextEncoder() : state_(std::make_shared<State>()) {}
+
 void TextEncoder::load_tokenizer(const std::filesystem::path& models, std::string_view models_dir) {
-    if (!tokenizer_.Load((models / "umt5_spiece.model").string()).ok())
-        throw std::runtime_error("sentencepiece 模型加载失败：" + std::string(models_dir) + "\umt5_spiece.model");
+    if (!state_->tokenizer.Load((models / "umt5_spiece.model").string()).ok())
+        throw std::runtime_error("sentencepiece 模型加载失败：" + std::string(models_dir) + "\\umt5_spiece.model");
 }
 
 void TextEncoder::load_model(const std::filesystem::path& models) {
-    model_ = std::make_shared<torch::jit::Module>(
+    state_->model = std::make_shared<torch::jit::Module>(
         voc::torch_backend::load_script(models / "text_encoder.pt", torch::kCPU));
 }
 
 std::int64_t TextEncoder::count_tokens(const std::string& text) const {
-    return static_cast<std::int64_t>(tokenizer_.EncodeAsIds(text).size());
+    return static_cast<std::int64_t>(state_->tokenizer.EncodeAsIds(text).size());
 }
 
 TextTokens TextEncoder::tokenize(const std::string& text, std::int64_t limit) const {
-    auto ids = tokenizer_.EncodeAsIds(text);
+    auto ids = state_->tokenizer.EncodeAsIds(text);
     ids.push_back(1);  // EOS
     const auto total = static_cast<std::int64_t>(ids.size());
     const auto used = std::min(total, limit);
@@ -40,7 +47,7 @@ TextTokens TextEncoder::tokenize(const std::string& text, std::int64_t limit) co
 }
 
 at::Tensor TextEncoder::encode(const TextTokens& tokens) const {
-    return voc::torch_backend::run_script(*model_, "forward", {tokens.ids, tokens.mask})
+    return voc::torch_backend::run_script(*state_->model, "forward", {tokens.ids, tokens.mask})
         .toTensor().contiguous();
 }
 }

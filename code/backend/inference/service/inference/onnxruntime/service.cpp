@@ -1,6 +1,5 @@
 #include "local.h"
-#include <onnxruntime_c_api.h>
-#include <cpu_provider_factory.h>
+#include "backend/inference/backends/onnxruntime/bindings.h"
 #include <cstdio>
 #ifdef VOC_GPU_HAS_ONNXRUNTIME
 extern "C" OrtStatus* ORT_API_CALL OrtSessionOptionsAppendExecutionProvider_DML(OrtSessionOptions*, int);
@@ -92,7 +91,7 @@ void* run(void* handle, const char* const* names, const VocOrtInput* inputs, std
         tensors.reserve(count);
         for (std::size_t i = 0; i < count; ++i) {
             const auto& t = inputs[i];
-            tensors.push_back({t.data, t.bytes, {t.shape, t.rank}, static_cast<ONNXTensorElementDataType>(t.type)});
+            tensors.push_back({t.data, t.bytes, {t.shape, t.rank}, static_cast<ort::ElementType>(t.type)});
         }
         auto result = std::make_unique<Outputs>();
         result->values = static_cast<engine::Session*>(handle)->run({names, count}, tensors, {outputs, n});

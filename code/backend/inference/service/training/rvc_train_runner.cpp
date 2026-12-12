@@ -241,7 +241,6 @@ void RvcTrainRunner::run(RvcTrainOptions options, std::stop_token token) {
         return;
     }
 
-#ifdef VOC_HAS_RVC_CPU_TRAINING
     outcome = run_rvc_training(options, token, {
         .log = [this](const std::string& line, int level) { push_line(line, level); },
         .progress = [this](const RvcTrainProgress& progress) { push_progress(progress); },
@@ -253,9 +252,6 @@ void RvcTrainRunner::run(RvcTrainOptions options, std::stop_token token) {
     const bool ok = outcome.ok;
     auto error = std::move(outcome.error);
     finish(ok, std::move(error));
-#else
-    finish(false, "当前宿主未启用 RVC CPU 训练");
-#endif
 }
 
 std::vector<RvcTrainLogLine> RvcTrainRunner::drain_lines() {

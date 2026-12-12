@@ -1,5 +1,5 @@
 module;
-#include <torch/torch.h>
+#include <torch/types.h>
 
 #include <ATen/ops/_weight_norm.h>
 

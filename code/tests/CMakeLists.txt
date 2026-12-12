@@ -12,6 +12,11 @@ target_link_libraries(voc_workshop_checks PUBLIC voc_workshop PRIVATE
     voc_audio voc_wav voc_inference voc_foundation voc_workshop_emotion voc_longcat_profile voc_torch)
 
 if (BUILD_TESTING)
+    add_executable(voc_training_policy_checks EXCLUDE_FROM_ALL training/policy.cpp)
+    voc_configure_msvc(voc_training_policy_checks)
+    target_link_libraries(voc_training_policy_checks PRIVATE voc_training_policy voc_rvc_manifest)
+    add_test(NAME training.policy COMMAND voc_training_policy_checks)
+
     set(test_assets "${PROJECT_SOURCE_DIR}/..")
     set(VOC_TEST_AUDIO "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sample.wav" CACHE FILEPATH "ASR sample WAV")
     set(VOC_TEST_FUNASR "${test_assets}/models/asr/funasr" CACHE PATH "Local FunASR GGUF directory")

@@ -1,5 +1,6 @@
 module;
 #include <ctranslate2/models/whisper.h>
+#include "backend/inference/backends/ctranslate2/loaded_model.h"
 
 module voc.models.whisper.ctranslate2.native;
 import std;
@@ -46,7 +47,8 @@ Decoded decode(Session& session, std::span<const float> mel, const std::string& 
 } // namespace
 
 Decoder open_native(const std::filesystem::path& folder, const std::string& device, const std::string& precision) {
-    auto models = voc::ct2_backend::load_model(folder, device, precision);
+    const auto loaded = voc::ct2_backend::load_model(folder, device, precision);
+    const auto& models = loaded->replicas;
     auto session = std::make_shared<Session>(models);
     return {
         .mel_bins = static_cast<int>(session->whisper.n_mels()),

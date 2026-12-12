@@ -1,7 +1,11 @@
 add_library(voc_torch_cuda OBJECT link_stubs.cpp)
 voc_configure_msvc(voc_torch_cuda)
-target_link_libraries(voc_torch_cuda PUBLIC voc_torch_script cudart_static.lib)
-target_include_directories(voc_torch_cuda INTERFACE "${CUDA_INCLUDE_DIR}")
+target_link_libraries(voc_torch_cuda PUBLIC voc_torch_script voc_torch
+    torch_cuda.lib c10_cuda.lib
+    CUDA::cudart_static CUDA::cublas CUDA::cublasLt CUDA::curand CUDA::cufft
+    CUDA::cusparse CUDA::cusolver CUDA::nvrtc CUDA::cuda_driver
+    "${CUDAToolkit_LIBRARY_DIR}/cudnn.lib")
+
 target_link_options(voc_torch_cuda INTERFACE
     /STACK:16777216
     /WHOLEARCHIVE:torch.lib /WHOLEARCHIVE:torch_cpu.lib /WHOLEARCHIVE:c10.lib

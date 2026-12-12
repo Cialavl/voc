@@ -1,7 +1,6 @@
 module;
-#include <torch/types.h>
 
-#include <torch/torch.h>
+#include <torch/types.h>
 
 #include <ATen/autocast_mode.h>
 #include <c10/util/ScopeExit.h>

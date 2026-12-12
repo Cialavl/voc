@@ -15,7 +15,7 @@ module;
 // MP3/M4A 有损（默认 192 kbps，可用 bitrate_kbps 调整）。
 // 方案与 core/audio_decode.cpp（task-24 的 MF 解码）相同。
 // ============================================================================
-#include <torch/torch.h>
+#include <torch/types.h>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX

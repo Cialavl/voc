@@ -1,7 +1,8 @@
+voc_model_modules(voc_rvc_index_contracts common/include/rvc/index/index_api.ixx)
+voc_model_modules(voc_rvc_paths common/include/rvc/core/core_api.ixx)
+target_sources(voc_rvc_paths PRIVATE "${CMAKE_CURRENT_LIST_DIR}/common/src/core/utf8_path.cpp")
 voc_model_modules(rvc_modules
     common/rvc.ixx
-    common/include/rvc/core/core_api.ixx
-    common/include/rvc/index/index_api.ixx
     common/include/rvc/models/models_api.ixx
     ../../onnxruntime/rvc/dml_assets.ixx
     common/src/index/detail/l2_kernel.ixx
@@ -27,3 +28,4 @@ voc_model_modules(rvc_modules
     common/src/models/detail/detail_api.ixx
     common/src/models/detail/netg/netg_api.ixx
     ../../onnxruntime/torchgate/torchgate_graph.ixx)
+target_link_libraries(rvc_modules PUBLIC voc_rvc_index_contracts voc_rvc_paths)

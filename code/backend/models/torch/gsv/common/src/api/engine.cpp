@@ -1,5 +1,3 @@
-#include <torch/torch.h>
-
 #include <cmath>
 #include <cstdint>
 
@@ -278,12 +276,12 @@ Status Engine::prepare_reference(const Request& params, const Events& events, st
             // WAV 路径行为完全不变
             raw = gsv::pipeline::load_wav_1n(ref_path, &raw_sr, "参考音频");
         } else {
-            // mp3/flac/m4a 等：Windows Media Foundation 动态解码（core::audio_decode）
+            // mp3/flac/m4a 等：FFmpeg 动态解码（core::audio_decode）
             std::vector<float> mono = gsv::core::decode_audio_mono(ref_path, &raw_sr);
             raw = torch::from_blob(mono.data(), {1, static_cast<std::int64_t>(mono.size())},
                                    torch::TensorOptions().dtype(torch::kFloat32))
                       .clone();
-            emit(events, Level::Info, "参考音频已用 Media Foundation 解码: " + params.ref_wav);
+            emit(events, Level::Info, "参考音频已用 FFmpeg 解码: " + params.ref_wav);
         }
         // 16k 走官方 match_librosa=True 口径（resampy kaiser_best）；32k 走 torchaudio 口径（官方 _get_ref_spec）
         torch::Tensor ref16k = gsv::pipeline::resample_reference_16k(raw, raw_sr);

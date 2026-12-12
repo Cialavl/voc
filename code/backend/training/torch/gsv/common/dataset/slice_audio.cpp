@@ -1,6 +1,4 @@
 module;
-#include <torch/types.h>
-
 #include <cmath>
 #include <cstdint>
 
@@ -8,7 +6,7 @@ module gsv.training.dataset;
 import std;
 import gsv;
 import gsv.core;
-import gsv.pipeline.api;
+import voc.compute.gsv.audio;
 import gsv.training.api;
 import gsv.utf8.paths;
 
@@ -123,10 +121,7 @@ std::vector<Range> find_slices(std::span<const float> samples, const SliceOption
 }
 
 std::vector<float> read_slice_input(const fs::path& path) {
-    const auto resampled = pipeline::load_decoder_mono(path,kSampleRate);
-    if (!resampled.numel()) return {};
-    const auto* data = resampled.data_ptr<float>();
-    return {data, data + resampled.numel()};
+    return voc::compute::decode_mono(path, kSampleRate);
 }
 
 bool slice_file(const fs::path& path, const SliceOptions& options,

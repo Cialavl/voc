@@ -13,12 +13,10 @@ module;
 //   （与 torch CPU 路径同 seed 同序 → 逐样本可对拍）。
 
 #include <torch/types.h>
-#include <torch/torch.h>
 
 #include <boost/hash2/sha2.hpp>
 
 #include <windows.h>
-#include <onnxruntime_c_api.h>
 
 module rvc.models.dml;
 import std;
@@ -92,7 +90,7 @@ struct CreatedSessions {
 /// 一个输入张量（同时持有 torch 张量，保证 Run 期间内存有效）。
 struct InputTensor {
     torch::Tensor tensor;
-    ONNXTensorElementDataType type;
+    voc::onnxruntime::ElementType type;
 
     TensorInput view() const {
         const auto shape = tensor.sizes();
@@ -117,17 +115,17 @@ void require_cpu_int64(const torch::Tensor& tensor, std::string_view what) {
 /// CPU float32 张量 → ORT 输入（保持连续内存；输入必须是 CPU float32）。
 InputTensor make_float_input(const torch::Tensor& source, std::string_view what) {
     require_cpu_float(source, what);
-    return {source.contiguous(), ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT};
+    return {source.contiguous(), voc::onnxruntime::ElementType::Float32};
 }
 
 InputTensor make_half_input(const torch::Tensor& source) {
     if (!source.device().is_cpu()) throw std::invalid_argument("DirectML FP16 输入须位于 CPU 内存");
-    return {source.contiguous(), ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16};
+    return {source.contiguous(), voc::onnxruntime::ElementType::Float16};
 }
 
 InputTensor make_int64_input(const torch::Tensor& source, std::string_view what) {
     require_cpu_int64(source, what);
-    return {source.contiguous(), ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64};
+    return {source.contiguous(), voc::onnxruntime::ElementType::Int64};
 }
 
 using voc::models::onnx_features::copy_float_output;
@@ -158,7 +156,7 @@ void require_names(const std::vector<std::string>& present,
 }
 
 void require_input_dtype(const Session& session, const std::string& name,
-                         ONNXTensorElementDataType expected, std::string_view what) {
+                         voc::onnxruntime::ElementType expected, std::string_view what) {
     const auto names = session.input_names();
     const auto match = std::ranges::find(names, name);
     if (match == names.end())
@@ -174,13 +172,13 @@ void validate_sessions(CreatedSessions& created, bool if_f0) {
         auto& hubert = *created.set.hubert.session;
         require_names(hubert.input_names(), {kHubertInput}, "hubert.onnx", "输入");
         require_names(hubert.output_names(), {kHubertV1OutputName, kHubertV2OutputName}, "hubert.onnx", "输出");
-        require_input_dtype(hubert, kHubertInput, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, "hubert.onnx");
+        require_input_dtype(hubert, kHubertInput, voc::onnxruntime::ElementType::Float32, "hubert.onnx");
     }
     if (created.set.rmvpe.session) {
         auto& rmvpe = *created.set.rmvpe.session;
         require_names(rmvpe.input_names(), {kRmvpeIn}, "rmvpe.onnx", "输入");
         require_names(rmvpe.output_names(), {kRmvpeOutputName}, "rmvpe.onnx", "输出");
-        require_input_dtype(rmvpe, kRmvpeIn, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, "rmvpe.onnx");
+        require_input_dtype(rmvpe, kRmvpeIn, voc::onnxruntime::ElementType::Float32, "rmvpe.onnx");
     }
 
     if (!created.set.net_g.session) return;
@@ -195,14 +193,14 @@ void validate_sessions(CreatedSessions& created, bool if_f0) {
     expected_inputs.push_back(kNetGSrcNoise);
     require_names(net_g.input_names(), expected_inputs, "net_g.onnx", "输入");
     require_names(net_g.output_names(), {kNetGOutputName}, "net_g.onnx", "输出");
-    require_input_dtype(net_g, kNetGPhone, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, "net_g.onnx");
-    require_input_dtype(net_g, kNetGPhoneLengths, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, "net_g.onnx");
-    require_input_dtype(net_g, kNetGSid, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, "net_g.onnx");
-    require_input_dtype(net_g, kNetGZNoise, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, "net_g.onnx");
-    require_input_dtype(net_g, kNetGSrcNoise, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, "net_g.onnx");
+    require_input_dtype(net_g, kNetGPhone, voc::onnxruntime::ElementType::Float32, "net_g.onnx");
+    require_input_dtype(net_g, kNetGPhoneLengths, voc::onnxruntime::ElementType::Int64, "net_g.onnx");
+    require_input_dtype(net_g, kNetGSid, voc::onnxruntime::ElementType::Int64, "net_g.onnx");
+    require_input_dtype(net_g, kNetGZNoise, voc::onnxruntime::ElementType::Float32, "net_g.onnx");
+    require_input_dtype(net_g, kNetGSrcNoise, voc::onnxruntime::ElementType::Float32, "net_g.onnx");
     if (if_f0) {
-        require_input_dtype(net_g, kNetGPitch, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, "net_g.onnx");
-        require_input_dtype(net_g, kNetGPitchf, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, "net_g.onnx");
+        require_input_dtype(net_g, kNetGPitch, voc::onnxruntime::ElementType::Int64, "net_g.onnx");
+        require_input_dtype(net_g, kNetGPitchf, voc::onnxruntime::ElementType::Float32, "net_g.onnx");
     }
 }
 
@@ -366,7 +364,7 @@ std::function<torch::Tensor(const torch::Tensor&)> DmlBackend::open_fcpe(const f
     auto& session = *state;
     require_names(session.input_names(), {"audio"}, "fcpe.onnx", "输入");
     require_names(session.output_names(), {"f0_hz"}, "fcpe.onnx", "输出");
-    require_input_dtype(session, "audio", ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, "fcpe.onnx");
+    require_input_dtype(session, "audio", voc::onnxruntime::ElementType::Float32, "fcpe.onnx");
     return [state](const torch::Tensor& audio) {
         return voc::models::onnx_features::fcpe(*state, audio);
     };
@@ -405,7 +403,7 @@ Network DmlBackend::open_network(const std::string& graph, const std::string& la
         auto result = run_graph(state->graph, names, storage, outputs, label);
         auto& output = result.front();
         const auto type = output.info();
-        if (type.type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16) {
+        if (type.type == voc::onnxruntime::ElementType::Float16) {
             auto view = torch::from_blob(output.data(), type.shape, torch::kHalf);
             return view.to(torch::kFloat32);
         }

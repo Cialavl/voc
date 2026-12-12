@@ -16,7 +16,6 @@ struct WavSamples {
 };
 
 bool is_wav_path(const std::filesystem::path& path);
-bool has_wav_header(const std::filesystem::path& path);
 WavHeader read_wav_header(const std::filesystem::path& path);
 WavSamples read_wav_interleaved(const std::filesystem::path& path);
 WavSamples read_wav_mono(const std::filesystem::path& path);

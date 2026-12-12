@@ -44,19 +44,10 @@ endif ()
 if (NOT DEFINED LIBTORCH_ROOT)
     set(LIBTORCH_ROOT "${CPP_LIBS_ROOT}/libtorch" CACHE PATH "LibTorch（/MT 静态）")
 endif ()
-if (NOT DEFINED CUDA_LIB_DIR)
-    set(CUDA_LIB_DIR "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.3/lib/x64" CACHE PATH "CUDA 静态库目录")
-endif ()
 if (NOT DEFINED ONEMPI_LIB_DIR)
     set(ONEMPI_LIB_DIR "C:/Program Files (x86)/Intel/oneAPI/compiler/latest/lib" CACHE PATH "Intel OpenMP 目录")
 endif ()
-if (NOT DEFINED OPENBLAS_ROOT)
-    if (EXISTS "${CPP_LIBS_ROOT}/OpenBLAS-dynarch/lib")
-        set(OPENBLAS_ROOT "${CPP_LIBS_ROOT}/OpenBLAS-dynarch" CACHE PATH "OpenBLAS 根目录（优先 DYNAMIC_ARCH 多架构包）")
-    else ()
-        set(OPENBLAS_ROOT "${CPP_LIBS_ROOT}/OpenBLAS" CACHE PATH "OpenBLAS 根目录")
-    endif ()
-endif ()
+set(OPENBLAS_ROOT "${CPP_LIBS_ROOT}/OpenBLAS-dynarch" CACHE PATH "OpenBLAS 根目录")
 
 foreach (required IN ITEMS
         "${LIBTORCH_ROOT}/include/torch/csrc/api/include/torch/torch.h"
@@ -73,7 +64,6 @@ add_library(tvlib_deps INTERFACE)
 target_include_directories(tvlib_deps SYSTEM INTERFACE
     "${LIBTORCH_ROOT}/include"
     "${LIBTORCH_ROOT}/include/torch/csrc/api/include"
-    "${CPP_LIBS_ROOT}/Boost/include/boost-1_91"
     "${CPP_LIBS_ROOT}/sentencepiece/include")
 target_link_directories(tvlib_deps INTERFACE
     "${LIBTORCH_ROOT}/lib"
@@ -84,9 +74,14 @@ target_link_directories(tvlib_deps INTERFACE
     "${ONEMPI_LIB_DIR}")
 # CPU 推理不需要链接 libtorch 的 CUDA 部分：关掉后 exe 启动不再依赖
 # cudnn64_9 / cublas64_13 / cufft64_12 / cusparse64_12 / cusolver64_12 / nvrtc64_130_0 等 DLL。
-option(TVLIB_WITH_CUDA "链接 libtorch CUDA 部分（voc CPU 推理不需要）" OFF)
+if (TVLIB_STANDALONE)
+    option(TVLIB_WITH_CUDA "独立构建 tvlib 时链接 LibTorch CUDA" OFF)
+else ()
+    set(TVLIB_WITH_CUDA OFF)
+endif ()
 if (TVLIB_WITH_CUDA)
-    target_link_directories(tvlib_deps INTERFACE "${CUDA_LIB_DIR}")
+    find_package(CUDAToolkit 13.3 REQUIRED)
+    target_link_directories(tvlib_deps INTERFACE "${CUDAToolkit_LIBRARY_DIR}")
     message(STATUS "tvlib: 链接 CUDA 部分（exe 启动需要 CUDA DLL）")
 else ()
     message(STATUS "tvlib: CPU-only（kineto 使用内置 cudart 桩）")
@@ -143,7 +138,7 @@ if (TVLIB_STANDALONE)
 else ()
     voc_add_torch_script(voc_torch)
 endif ()
-target_link_libraries(voc_torch_script PUBLIC $<INSTALL_INTERFACE:tvlib_deps>)
+target_link_libraries(voc_torch_script PRIVATE $<INSTALL_INTERFACE:tvlib_deps>)
 target_link_libraries(tvlib PRIVATE voc_wav voc_torch_script)
 target_link_libraries(tvlib PUBLIC $<BUILD_INTERFACE:tvlib_modules> PRIVATE $<BUILD_LOCAL_INTERFACE:tvlib_detail_modules>)
 target_sources(tvlib PRIVATE FILE_SET CXX_MODULES BASE_DIRS src FILES
@@ -154,7 +149,7 @@ foreach (component IN ITEMS text_encoder vae)
         FILES ${component}/${component}.ixx)
 endforeach ()
 
-target_link_libraries(tvlib PUBLIC tvlib_deps)
+target_link_libraries(tvlib PRIVATE tvlib_deps)
 if (TVLIB_STUB_CUDART)
     target_compile_definitions(tvlib PRIVATE VOC_STUB_CUDART=1)
 endif ()

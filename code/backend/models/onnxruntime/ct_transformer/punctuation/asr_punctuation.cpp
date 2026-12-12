@@ -1,5 +1,4 @@
 module;
-#include <onnxruntime_c_api.h>
 #include <sherpa-onnx/punctuation.h>
 #include <cstdlib>
 
@@ -44,14 +43,14 @@ struct AsrPunctuation::Impl {
         const std::array<std::int64_t, 2> shape{1, length};
         const std::array<std::int64_t, 1> scalar{1};
         const std::array<onnxruntime::TensorInput, 2> tensors{{
-            {ids, sizeof(*ids) * static_cast<std::size_t>(length), shape, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32},
-            {&length, sizeof(length), scalar, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32}
+            {ids, sizeof(*ids) * static_cast<std::size_t>(length), shape, voc::onnxruntime::ElementType::Int32},
+            {&length, sizeof(length), scalar, voc::onnxruntime::ElementType::Int32}
         }};
         const std::array names{self.inputs[0].c_str(), self.inputs[1].c_str()};
         const std::array result{self.outputs[0].c_str()};
         auto values = self.session->run(names, tensors, result);
         const auto info = values.front().info();
-        if (info.type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || info.shape.size() != 3 ||
+        if (info.type != voc::onnxruntime::ElementType::Float32 || info.shape.size() != 3 ||
             info.shape[0] != 1 || info.shape[1] != length || info.shape[2] < 1)
             throw std::runtime_error("CT-Transformer 输出维度或数据类型错误");
         const auto* logits = static_cast<const float*>(values.front().data());

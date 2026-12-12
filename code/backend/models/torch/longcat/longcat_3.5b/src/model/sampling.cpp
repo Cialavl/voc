@@ -1,5 +1,5 @@
 module;
-#include <torch/torch.h>
+#include <torch/utils.h>
 #include <ATen/Tensor.h>
 
 #include <cstdint>

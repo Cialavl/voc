@@ -1,4 +1,4 @@
-// test_audio_decode.cpp —— 多格式输入解码验证（WAV 原路径 + Media Foundation）。
+// test_audio_decode.cpp —— 多格式输入解码验证（WAV 原路径 + FFmpeg）。
 //
 // A. WAV 原路径回归：对参考目录里的 .wav，load_audio() 必须与 load_wav() **逐位一致**。
 // B. 解码器级对拍：非 WAV（flac/mp3/m4a…）解出 float32 与独立解码器（PyAV/ffmpeg，通过
@@ -6,7 +6,7 @@
 //      - 无损（flac/wav）：帧数一致 + 逐位一致（max_abs == 0）；
 //      - 有损（mp3/m4a）：报告 0 延迟 SNR 与最佳对齐 SNR（编码器 delay/decoder priming 不同，
 //        对齐后 SNR 才是有意义的解码保真度指标），断言最佳对齐 SNR ≥ 20 dB。
-// C. 错误路径：不存在的文件 / 损坏文件 / MF 不支持的容器 → 可读错误（含路径与建议）。
+// C. 错误路径：不存在的文件 / 损坏文件 / FFmpeg 不支持的容器 → 可读错误（含路径与建议）。
 //
 // 参考目录：环境变量 RVC_DECODE_REF_DIR，默认 out/tmp/rvc_decode_refs（不存在则只跑 A/C 的自造用例）。
 // 诊断：rvc_test_audio_decode --dump-f32 <in> <out.f32> / --dump-wav <in> <out.wav>
@@ -58,7 +58,7 @@ void write_f32_file(const std::filesystem::path& path, const torch::Tensor& tens
 }
 
 /// 最小 WAV 写出（PCM16 单声道）——仅测试用；量化 = round(x*32768) 裁剪到 [-32768,32767]，
-/// 不做任何峰值归一化（与 MF PCM16 解码值可逆，便于"解码 → 写 WAV → 原路径"等价性对拍）。
+/// 不做任何峰值归一化（便于"解码 → 写 WAV → 原路径"等价性对拍）。
 bool write_wav_plain_pcm16(const std::filesystem::path& path, const torch::Tensor& tensor, int sample_rate) {
     const auto cpu = tensor.detach().to(torch::kCPU).to(torch::kFloat32).contiguous();
     const int64_t count = cpu.numel();
@@ -192,8 +192,7 @@ void run_reference_checks(const std::filesystem::path& dir, rvc::test::Report& r
     }
     const auto root = boost::json::parse(read_text_file(index_path.string())).as_object();
     const auto& cases = root.at("cases").as_array();
-    std::printf("[decode] 参考对拍：%s（%zu 个用例，MF=%s）\n", dir.string().c_str(), cases.size(),
-                rvc::core::media_foundation_available() ? "可用" : "不可用");
+    std::printf("[decode] 参考对拍：%s（%zu 个用例，FFmpeg）\n", dir.string().c_str(), cases.size());
     for (const auto& item : cases) {
         const auto& entry = item.as_object();
         const std::string name(entry.at("name").as_string());
@@ -257,7 +256,7 @@ void run_error_checks(rvc::test::Report& report) {
                                                     missing_result.error().find("__not_exists__.mp3") !=
                                                         std::string::npos);
 
-    // 损坏的 mp3：写 64 字节垃圾（非 RIFF），MF 应报"无法打开/不支持/损坏"。
+    // 损坏的 mp3：写入无效数据，检查 FFmpeg 的错误信息。
     const auto broken = std::filesystem::path("out/tmp/rvc_decode_refs/__broken__.mp3");
     std::filesystem::create_directories(broken.parent_path());
     {
@@ -296,7 +295,7 @@ int main(int argc, char** argv) {
         return run_dump(argc, argv);
     }
     rvc::test::Report report;
-    std::printf("[decode] 多格式输入解码验证（MF=%s）\n", rvc::core::media_foundation_available() ? "可用" : "不可用");
+    std::printf("[decode] 多格式输入解码验证（FFmpeg）\n");
     std::filesystem::path reference_dir = "out/tmp/rvc_decode_refs";
     if (const char* env = std::getenv("RVC_DECODE_REF_DIR"); env != nullptr && *env != '\0') {
         reference_dir = env;

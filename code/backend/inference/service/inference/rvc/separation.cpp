@@ -1,7 +1,3 @@
-module;
-
-#include <torch/torch.h>
-
 module voc.inference.separation;
 import voc.foundation.paths;
 import std;

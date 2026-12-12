@@ -1,18 +1,10 @@
-module;
-#include <onnxruntime_c_api.h>
-#include <cpu_provider_factory.h>
-
 export module voc.inference.backends.onnxruntime.native;
 import std;
 import voc.inference.backends.onnxruntime;
 
-export namespace voc::onnxruntime::native {
-struct Bindings {
-    decltype(&OrtGetApiBase) base{};
-    decltype(&OrtSessionOptionsAppendExecutionProvider_CPU) cpu{};
-    OrtStatus* (ORT_API_CALL* dml)(OrtSessionOptions*, int){};
-};
+export extern "C++" { namespace voc::onnxruntime::native { struct Bindings; } }
 
+export namespace voc::onnxruntime::native {
 class Session;
 class Runtime {
 public:

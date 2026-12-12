@@ -1,4 +1,5 @@
 module;
+#include <c10/core/Device.h>
 #include <torch/types.h>
 
 export module rvc.pipeline;
@@ -292,6 +293,8 @@ class RealtimeEngine {
 }  // namespace rvc::pipeline
 
 namespace rvc::pipeline {
+
+using DeviceIndex = c10::DeviceIndex;
 
 struct SeparationPreset {
     std::string_view id, weights, config, primary_suffix, residual_suffix;

@@ -1,4 +1,4 @@
-#include <torch/torch.h>
+#include <torch/types.h>
 
 import std;
 import gsv.core;
@@ -10,7 +10,7 @@ namespace gsv::pipeline {
 
 int run_resample_dump(const std::filesystem::path& in_wav, std::int64_t target_sr,
                       const std::filesystem::path& out_wav) {
-    // WAV 走原 read_wav（行为不变）；mp3/flac/m4a 等走 Media Foundation 解码
+    // WAV 走原 read_wav（行为不变）；mp3/flac/m4a 等走 FFmpeg 解码
     std::int64_t input_sr = 0;
     std::vector<float> mono;
     if (core::is_wav_path(in_wav)) {

@@ -9,7 +9,7 @@
 // 缺某键时跳过该项并打印说明（不当作失败）；基准里出现未知 ref_/chunk 键时告警。
 // ============================================================================
 
-#include <torch/torch.h>
+#include <torch/types.h>
 
 #include <cstdint>
 import std;

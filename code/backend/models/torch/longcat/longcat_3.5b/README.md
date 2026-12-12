@@ -78,10 +78,10 @@ engine.unload();
 
 ~~~powershell
 $src = 'code/backend/models/torch/longcat/longcat_3.5b'
-$dest = Join-Path $PWD 'out/tvlib'
-cmake -S $src -B out/build/tvlib -G Ninja -DCMAKE_BUILD_TYPE=Release "-DTVLIB_OUTPUT_DIR=$dest" -DTVLIB_BUILD_TOOLS=ON
-cmake --build out/build/tvlib --target tv_demo --parallel 16
-.\out\tvlib\bin\tv_demo.exe --selftest
+$dest = Join-Path $PWD 'build/tvlib/artifacts'
+cmake -S $src -B build/tvlib -G Ninja -DCMAKE_BUILD_TYPE=Release "-DTVLIB_OUTPUT_DIR=$dest" -DTVLIB_BUILD_TOOLS=ON
+cmake --build build/tvlib --target tv_demo --parallel 16
+.\build\tvlib\artifacts\bin\tv_demo.exe --selftest
 ~~~
 
 [tv_demo](tools/tv_demo.cpp) 的 `--selftest` 检查文本与 WAV 处理，真实合成需要 `--models`、`--voice`、`--text` 和输出路径。运行时应能找到 Intel OpenMP 运行库 `libiomp5md.dll`。

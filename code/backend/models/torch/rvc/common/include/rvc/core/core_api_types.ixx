@@ -19,9 +19,7 @@ std::expected<Audio, std::string> load_wav(const std::filesystem::path& path);
 
 /// 读任意受支持的音频输入（单声道 float32、保持源采样率）：
 ///   - `.wav` / `.wave`（大小写不敏感）：**完全走 load_wav**，行为/数值与以前逐位一致；
-///   - 其它扩展名（mp3/flac/m4a/aac/wma 等）：Windows Media Foundation 解码
-///     （动态加载 mfplat/mfreadwrite，不新增链接依赖；见 src/core/audio_decode.cpp）。
-/// 失败返回可读错误（路径 + 原因 + 处理建议）。WAV 路径不依赖 Media Foundation。
+///   - 其它格式交给内置 FFmpeg，失败返回路径和解码错误。
 std::expected<Audio, std::string> load_audio(const std::filesystem::path& path);
 
 /// 保留声道的音频输入，samples 为 [channels, frames]。
@@ -30,9 +28,6 @@ std::expected<Audio, std::string> load_audio_channels(const std::filesystem::pat
 
 /// 该路径是否按 WAV 解码（扩展名 .wav / .wave，大小写不敏感）。
 bool is_wav_input(const std::filesystem::path& path);
-
-/// Media Foundation 运行库是否可用（WAV 解码不需要；用于日志/诊断/测试）。
-bool media_foundation_available();
 
 /// 写 16-bit PCM WAV（单声道）。样本量化口径与官方 Python 推理一致
 /// （见 pcm16_quantize_like_python），不再做 clamp+lround。

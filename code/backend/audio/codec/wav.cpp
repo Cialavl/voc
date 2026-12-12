@@ -190,13 +190,6 @@ bool is_wav_path(const std::filesystem::path& path) {
     return extension == u8".wav" || extension == u8".wave";
 }
 
-bool has_wav_header(const std::filesystem::path& path) {
-    std::ifstream file(path, std::ios::binary);
-    std::array<unsigned char, 12> riff{};
-    file.read(reinterpret_cast<char*>(riff.data()), riff.size());
-    return file && tag(riff.data(), "RIFF") && tag(riff.data() + 8, "WAVE");
-}
-
 WavHeader read_wav_header(const std::filesystem::path& path) {
     auto file = open(path);
     return parse(file).header;

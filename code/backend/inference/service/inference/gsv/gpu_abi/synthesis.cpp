@@ -1,9 +1,8 @@
-#include <torch/torch.h>
-#include <torch/script.h>
 
 #include <cstdio>
 
 import std;
+import voc.compute.runtime;
 import gsv;
 import gsv.model;
 import gsv.torch_environment;
@@ -44,7 +43,7 @@ extern "C" int gsv_gpu_api_version() { return 6; }
 extern "C" int gsv_gpu_available() {
     try {
         gsv::model::initialize();
-        return torch::cuda::is_available() ? 1 : 0;
+        return voc::compute::cuda_available() ? 1 : 0;
     } catch (...) {
         return 0;
     }

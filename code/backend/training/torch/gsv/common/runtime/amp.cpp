@@ -1,9 +1,6 @@
-module;
-
 module gsv.training.control;
 import std;
 import gsv.training.job;
-import gsv.training.api;
 
 extern "C++" {
 namespace gsv::train {

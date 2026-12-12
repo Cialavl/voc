@@ -28,7 +28,7 @@
 //   build_ivf_index_from_centroids —— 用已有 centroids 写 added_IVF*.index；
 //   load_trained_centroids / save_features_npy —— 读 trained 索引 / 写 total_fea.npy。
 
-#include <torch/torch.h>
+#include <torch/utils.h>
 
 #include <cmath>
 #include <cstdint>

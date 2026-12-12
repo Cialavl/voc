@@ -1,6 +1,5 @@
 module;
 #include <torch/types.h>
-#include <torch/torch.h>
 #include "net_graph.pb.h"
 
 #include <cctype>

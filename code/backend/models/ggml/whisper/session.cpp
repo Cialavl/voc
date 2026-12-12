@@ -30,14 +30,21 @@ whisper_context* load_model_file(const std::filesystem::path& path, whisper_cont
 extern "C++" {
 namespace voc::whisper::ggml {
 
-void FreeContext::operator()(whisper_context* context) const noexcept {
-    whisper_free(context);
+struct Context {
+    std::unique_ptr<whisper_context, decltype(&whisper_free)> model{nullptr, whisper_free};
+};
+
+void FreeContext::operator()(Context* context) const noexcept {
+    delete context;
 }
 
 Session open(const std::filesystem::path& file, bool cuda) {
     auto params = whisper_context_default_params();
     params.use_gpu = cuda;
-    return Session(load_model_file(file, params));
+    Session session(std::make_unique<Context>().release());
+    session->model.reset(load_model_file(file, params));
+    if (!session->model) return {};
+    return session;
 }
 
 bool transcribe(const Session& session, std::span<const float> samples, const char* language,
@@ -61,7 +68,7 @@ bool transcribe(const Session& session, std::span<const float> samples, const ch
         params.abort_callback_user_data = &control;
     }
 
-    auto* ctx = session.get();
+    auto* ctx = session->model.get();
     const int status = whisper_full(ctx, params, samples.data(), static_cast<int>(samples.size()));
     const bool cancelled = control.stop && control.stop(control.stop_context);
     if (status != 0 || cancelled) {

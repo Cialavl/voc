@@ -276,7 +276,7 @@ private:
 //
 // 线程模型：
 //   start()  → 起线程，run() 内做（模型缓存命中则跳过加载）→ 读输入音频
-//            （WAV 内置读取；flac/mp3/m4a/aac/wma 等走 Media Foundation）→ 重采样到 16k
+//            （WAV 内置读取；flac/mp3/m4a/aac/wma 等走 FFmpeg）→ 重采样到 16k
 //            → OfflinePipeline::process() → 写 WAV；
 //   cancel() → std::stop_token，在阶段之间生效（推理过程中不可中断，属 rvc 库限制）；
 //   UI 线程每帧 drain_lines() / take_progress() / take_outcome()。

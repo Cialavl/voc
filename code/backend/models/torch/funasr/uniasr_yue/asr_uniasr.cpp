@@ -2,7 +2,8 @@ module;
 #ifdef VOCSP_WITH_UNIASR
 
 #include <boost/json.hpp>
-#include <torch/torch.h>
+#include <torch/types.h>
+#include <torch/csrc/autograd/InferenceMode.h>
 
 #endif
 

@@ -1,19 +1,9 @@
-#include <torch/types.h>
-
-#include <torch/torch.h>
-
 #include <ATen/autocast_mode.h>
 #include <c10/util/ScopeExit.h>
 
 #include <ATen/Functions.h>
 
-#if defined(RVC_WITH_CUDA) || defined(GSV_WITH_CUDA)
-#include <ATen/native/transformers/cuda/sdp_utils.h>
-#include <ATen/ops/_scaled_dot_product_cudnn_attention.h>
-#include <ATen/ops/_scaled_dot_product_attention_math.h>
-#include <ATen/ops/_scaled_dot_product_flash_attention.h>
-#include <ATen/ops/_scaled_dot_product_efficient_attention.h>
-#endif
+#include "attention.h"
 #include <c10/core/DeviceGuard.h>
 #include <c10/core/InferenceMode.h>
 
@@ -170,7 +160,6 @@ std::string key_at(const std::string& prefix, std::int64_t index) {
     return prefix + "." + std::to_string(index);
 }
 
-enum class CudaAttention { Default, Auto, Cudnn, Flash, Efficient, Math };
 
 std::optional<bool> directml_half(const Fields& fields, const RoformerOptions& options) {
     auto dtype = trim(options.model_dtype.value_or(scalar(fields, "inference.model_dtype", "")));
@@ -196,34 +185,6 @@ CudaAttention cuda_attention_mode(std::string name) {
     if (name == "default" || name == "sdpa" || name == "torch" || name == "xformers") return CudaAttention::Default;
     throw std::invalid_argument("Invalid cuda_attention_backend: " + name);
 }
-
-#if defined(RVC_WITH_CUDA) || defined(GSV_WITH_CUDA)
-Tensor try_cuda_attention(CudaAttention mode, const Tensor& q, const Tensor& k, const Tensor& v,
-                          const std::optional<double>& scale) {
-    const sdp::sdp_params params{q,k,v,{},0.,false,false};
-    try {
-        switch (mode) {
-        case CudaAttention::Cudnn:
-            if (sdp::can_use_cudnn_attention(params,false))
-                return std::get<0>(at::_scaled_dot_product_cudnn_attention(q,k,v,{},false,0.,false,false,scale));
-            break;
-        case CudaAttention::Flash:
-            if (q.size(-1) % 8 == 0 && sdp::can_use_flash_attention(params,false))
-                return std::get<0>(at::_scaled_dot_product_flash_attention(q,k,v,0.,false,false,scale));
-            break;
-        case CudaAttention::Efficient:
-            if (sdp::can_use_mem_efficient_attention(params,false))
-                return std::get<0>(at::_scaled_dot_product_efficient_attention(q,k,v,{},false,0.,false,scale));
-            break;
-        case CudaAttention::Math:
-            return std::get<0>(at::_scaled_dot_product_attention_math(q,k,v,{},0.,false,{},scale));
-        default: break;
-        }
-    } catch (const c10::OutOfMemoryError&) { throw; }
-      catch (const c10::Error&) { /* Retry with the source's next available SDPA backend. */ }
-    return {};
-}
-#endif
 
 Tensor normalize(const Tensor& x) {
     return x / torch::linalg_vector_norm(x, 2, {-1}, true).clamp_min(1e-12);
@@ -682,14 +643,12 @@ struct Roformer::Model {
         if (kernels) {
             output = kernels->attention(q, k, v, scale.value_or(1.0 / std::sqrt(static_cast<double>(q.size(-1)))));
         } else if (flash) {
-#if defined(RVC_WITH_CUDA) || defined(GSV_WITH_CUDA)
             if (q.is_cuda() && cuda_attention != CudaAttention::Default) {
                 if (cuda_attention == CudaAttention::Auto) {
                     output = try_cuda_attention(CudaAttention::Cudnn,q,k,v,scale);
                     if (!output.defined()) output = try_cuda_attention(CudaAttention::Efficient,q,k,v,scale);
                 } else output = try_cuda_attention(cuda_attention,q,k,v,scale);
             }
-#endif
             if (!output.defined()) output = torch::scaled_dot_product_attention(q, k, v, {}, 0, false, scale);
         } else {
             const auto temperature = scale.value_or(1.0 / std::sqrt(static_cast<double>(q.size(-1))));

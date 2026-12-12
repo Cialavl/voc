@@ -1,6 +1,7 @@
 module;
 #include <torch/script.h>
-#include <torch/torch.h>
+#include <torch/version.h>
+#include <torch/utils.h>
 #include <ATen/Tensor.h>
 
 #include <cmath>

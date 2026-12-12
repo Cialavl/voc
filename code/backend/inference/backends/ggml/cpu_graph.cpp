@@ -1,4 +1,5 @@
 module;
+#include "device.h"
 #include <ggml-alloc.h>
 #include <ggml-cpu.h>
 #include <gguf.h>
@@ -16,11 +17,8 @@ void initialize() {
     });
 }
 
-Backend cuda_backend() {
-    initialize();
-    Backend gpu(ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_GPU, nullptr), ggml_backend_free);
-    if (!gpu) throw std::runtime_error("无法初始化 FunASR CUDA 后端");
-    return gpu;
+ggml_backend_t native_device(const Device& device) {
+    return device.handle.get();
 }
 
 Weights::Weights(const std::filesystem::path &file, Execution run) {
@@ -38,7 +36,7 @@ Weights::Weights(const std::filesystem::path &file, Execution run) {
 
     // Read straight into a device-backed GGUF context. Keep only a bounded upload buffer on the host.
     run.check();
-    buffer.reset(ggml_backend_alloc_ctx_tensors(context, run.gpu));
+    buffer.reset(ggml_backend_alloc_ctx_tensors(context, native_device(*run.gpu)));
     if (!buffer) throw std::runtime_error("CUDA 显存不足，无法分配 GGUF 权重");
     ggml_backend_buffer_set_usage(buffer.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
     std::vector<std::byte> staging(4 * 1024 * 1024);
@@ -123,7 +121,7 @@ std::vector<float> run_graph(ggml_context *ctx, ggml_tensor *output, std::initia
     std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)> alloc(nullptr, ggml_gallocr_free);
     std::unique_ptr<ggml_backend_sched, decltype(&ggml_backend_sched_free)> scheduler(nullptr, ggml_backend_sched_free);
     if (stop.gpu) {
-        ggml_backend_t backends[]{stop.gpu, cpu.get()};
+        ggml_backend_t backends[]{native_device(*stop.gpu), cpu.get()};
         scheduler.reset(ggml_backend_sched_new(backends, nullptr, 2, 32768, false, true));
         if (!scheduler || !ggml_backend_sched_alloc_graph(scheduler.get(), graph))
             throw std::runtime_error("无法分配 FunASR CUDA 计算图");
@@ -131,7 +129,7 @@ std::vector<float> run_graph(ggml_context *ctx, ggml_tensor *output, std::initia
         bool accelerated = false;
         for (int i = 0; i < ggml_graph_n_nodes(graph); ++i) {
             auto *node = ggml_graph_node(graph, i);
-            if (node->op == GGML_OP_MUL_MAT && ggml_backend_sched_get_tensor_backend(scheduler.get(), node) == stop.gpu) {
+            if (node->op == GGML_OP_MUL_MAT && ggml_backend_sched_get_tensor_backend(scheduler.get(), node) == native_device(*stop.gpu)) {
                 accelerated = true;
                 break;
             }

@@ -9,4 +9,4 @@ target_sources(voc_conversion PUBLIC FILE_SET CXX_MODULES FILES speaker_manifest
 
 target_link_libraries(voc_conversion
     PUBLIC voc_tasks
-    PRIVATE rvc_modules voc_rvc_service_modules)
+    PRIVATE voc_rvc_service_modules)

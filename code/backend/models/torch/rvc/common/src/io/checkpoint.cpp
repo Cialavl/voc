@@ -1,5 +1,5 @@
 module;
-#include <torch/torch.h>
+#include <torch/types.h>
 
 #include <caffe2/serialize/inline_container.h>
 #include <caffe2/serialize/istream_adapter.h>

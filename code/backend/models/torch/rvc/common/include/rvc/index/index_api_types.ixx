@@ -3,6 +3,7 @@ module;
 
 export module rvc.index.api;
 import std;
+export import rvc.index;
 
 export extern "C++" {
 
@@ -70,32 +71,14 @@ class FaissIndex {
 namespace rvc::index {
 
 /// IndexIVFFlat,Flat（METRIC_L2）构建参数。
-struct IvfBuildOptions {
-    /// 倒排表数量（quantizer centroid 数）。要求 1 <= nlist <= vectors.size(0)。
-    int nlist = 64;
-    /// Lloyd 迭代次数；0 表示只做初始化 + 最终一次分配。
-    int kmeans_iters = 10;
-    /// kmeans 随机初始化种子；相同输入 + 相同 seed 产生逐字节相同的 .index。
-    std::int64_t seed = 1234;
-    /// 0 = 用全部向量训练 kmeans；>0 时只用等步长抽样出的至多 max_vectors 条训练
-    ///（写入的仍是全部向量，id 保持 0..N-1 稠密，RVC 的 reconstruct_n 语义不变）。
-    int max_vectors = 0;
-    /// 写进文件的 nprobe（RVC 惯例 1）。
-    int nprobe = 1;
-    /// 是否多写 DirectMap Array（faiss reconstruct(id) 用）。RVC 的 added_*.index
-    /// 是 NoMap；默认 false 与 RVC 一致。
-    bool direct_map_array = false;
-    /// true 时向 stdout 打印 kmeans / 写入进度（BuildLog 仍然照常回调）。
-    bool verbose = false;
-    std::stop_token stop;
-};
+
 
 /// 构建进度回调。
 /// stage: "init"（初始化 centroid）/ "kmeans"（每轮 Lloyd 分配）/
 ///        "assign"（最终全量分配）/ "write"（写文件）/
 ///        "precluster"（MiniBatchKMeans 每轮更新，见 precluster_features）。
 /// done/total: 阶段内进度；loss 仅 "kmeans"/"assign"/"precluster" 有意义。
-using BuildLog = std::function<void(int done, int total, float loss, const std::string& stage)>;
+
 
 /// 用给定特征向量构建 faiss 1.16 兼容的 IndexIVFFlat（Flat code、METRIC_L2）
 /// 并写到 out，成功返回空 expected，失败返回错误字符串（不抛异常）。
@@ -123,21 +106,7 @@ std::expected<void, std::string> build_ivf_index(const torch::Tensor& vectors,
 
 /// MiniBatchKMeans 预聚类参数，默认值对齐官方 train_index.py：
 ///   n_clusters=10000、batch_size=256*n_cpu、init="random"、阈值 200000。
-struct PreclusterOptions {
-    /// 只有向量数 N > threshold 时才聚类（官方 big_npy.shape[0] > 200000）。
-    std::int64_t threshold = 200000;
-    /// 聚类中心数。要求 1 <= clusters <= N。
-    std::int64_t clusters = 10000;
-    /// 每轮采样的 batch 大小；<=0 表示 256 * max(1, hardware_concurrency())。
-    std::int64_t batch_size = 0;
-    /// 最多迭代轮数（sklearn 默认 max_iter=100）。
-    std::int64_t max_iter = 100;
-    /// 一轮内中心的最大元素位移 <= tolerance 时提前停止（sklearn 默认 tol=1e-4）。
-    double tolerance = 1e-4;
-    /// 采样随机种子；相同输入 + 参数 + seed 结果完全确定。
-    std::int64_t seed = 1234;
-    std::stop_token stop;
-};
+
 
 struct PreclusterResult {
     /// clustered=true：聚类中心 [clusters, d]（CPU float32 连续）；
@@ -209,9 +178,7 @@ std::expected<torch::Tensor, std::string> prepare_experiment_features(
     const torch::Tensor& vectors, const std::filesystem::path& directory,
     std::optional<std::int64_t> speaker, std::stop_token stop = {});
 
-std::expected<std::filesystem::path, std::string> link_external_index(
-    const std::filesystem::path& added, const std::filesystem::path& outside,
-    const std::filesystem::path& experiment);
+
 
 }  // namespace rvc::index
 

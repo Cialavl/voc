@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """生成多格式输入解码的参考数据（PyAV/ffmpeg 独立解码器），供 rvc_test_audio_decode 对拍。
 
-背景：RVC 推理输入多格式（审计 P1-2）——WAV 走内置读取器（数值不变），flac/mp3/m4a/aac 等
-走 Windows Media Foundation（MF）动态加载解码。本脚本用 PyAV（ffmpeg）生成测试素材并解码出
-权威 float32 参考，验证 MF 解码器：
-  - 无损（wav/flac）：必须与 PyAV 解码逐位一致（MF 请求 PCM16 输出，与 WAV 路径同口径）；
+WAV 走内置读取器，其他格式走静态 FFmpeg。本脚本用 PyAV 生成测试素材和解码参考：
+  - 无损（wav/flac）：使用 16 位测试素材，比较解码样本；
   - 有损（mp3/m4a/aac）：比较 0 延迟 SNR 与最佳对齐 SNR（编码器 delay / decoder priming）。
 
 用法（在 voc 工作区根目录；PyAV 在 gsv_cpp/out/pyenv/venv）：
@@ -130,7 +128,7 @@ def main() -> int:
     peak = float(np.max(np.abs(samples16))) / 32768.0
     print(f"[decode-ref] 母带：{master}（{raw_sr} Hz → 16 kHz，{samples16.size} 采样，峰值 {peak:.3f}）")
 
-    # 44.1 kHz 版本（MP3/AAC 的标准采样率；MF 对 MPEG-2.5 的 16 kHz MP3 支持不可靠）
+    # 44.1 kHz 版本，覆盖常用的 MP3/AAC 采样率。
     sr44 = 44100
     samples44 = scipy.signal.resample_poly(samples16.astype(np.float64), 441, 160)
     samples44 = np.clip(np.rint(samples44), -32768, 32767).astype(np.int16)
