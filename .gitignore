@@ -4,13 +4,48 @@
 /dist/
 /backends/
 /media/
-/*.dll
-/*.exe
 /README.txt
 /imgui.ini
+/*.log
+/logs/
+
+# CMake and Ninja build trees, local presets and in-source build outputs
+/code/build/
+cmake-build-*/
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+install_manifest*.txt
+compile_commands.json
+build.ninja
+build-*.ninja
+.ninja_deps
+.ninja_log
+/code/.cmake/api/
+/code/Testing/
+
+# MSVC binaries and precompiled modules
+*.exe
+*.dll
+*.lib
+*.exp
+*.ifc
+*.bmi
+
+# Local editor settings and tooling caches
+/.vs/
+**/.vscode/settings.json
+**/.vscode/ipch/
+.cache/clangd/
+.venv/
+.pixi/
+.pytest_cache/
+Thumbs.db
+Desktop.ini
 
 # Local configuration, model weights, recordings and generated work
-/.vscode/settings.json
 /config/
 /models/
 /downloaded_models/
