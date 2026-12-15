@@ -27,7 +27,7 @@
 | DirectML | `voc_onnxruntime_gpu.dll` 和[匹配的 ONNX 资产](tools/dml/README.md)。特征提取与合成可分别使用不同设备 |
 | FCPE | Torch 读取 `assets/fcpe/fcpe.pt`，DirectML 使用 `assets/onnx/fcpe.onnx` 或显式指定的图 |
 
-训练默认读取 `training/rvc/dataset/`，模型默认写入 `training/rvc/models/`。选择与版本、采样率、音高条件匹配的底模。恢复训练要保留原数据与断点。推理权重、训练断点和检索索引用途不同，变声页面应选择推理权重和相应索引。
+训练默认读取 `training/rvc/dataset/`，导出的推理模型默认写入模型根下优先加载的 `models/rvc/models/`（相对 RVC 根为 `models/`）；模型工具的融合、提取与说明产物也默认导出到这里，可在界面改写路径。训练工程、日志和断点仍在 `training/rvc/`。选择与版本、采样率、音高条件匹配的底模。恢复训练要保留原数据与断点。推理权重、训练断点和检索索引用途不同，变声页面应选择推理权重和相应索引。
 
 ## 构建与验证
 

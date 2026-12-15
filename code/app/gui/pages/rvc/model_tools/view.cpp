@@ -69,6 +69,7 @@ std::optional<ExtractLogOptions> extract_options_from_log(const std::string& che
 	return std::nullopt;
 }
 
+// 模型工具的产物是推理权重，默认与 RVC 默认加载目录一致（<rvc_root>/models）。
 std::string default_tool_output(const std::string& output_dir, const std::string& model_path,
 	const std::string& suffix) {
 	std::string stem = path_stem(model_path);
@@ -116,7 +117,7 @@ void RvcPage::setup_model_tools() {
 	const auto select_extract_source = [this, &a](const std::string& path) {
 		tool_extract_model_ = path;
 		if (tool_extract_out_.empty())
-			tool_extract_out_ = default_tool_output(a.cfg.output_dir, path, "_small");
+			tool_extract_out_ = default_tool_output(a.cfg.rvc_model_output_dir(), path, "_small");
 		const auto hints = extract_options_from_log(path);
 		if (hints) {
 			tool_sr_index_ = hints->sample_rate_index;
@@ -144,11 +145,11 @@ void RvcPage::setup_model_tools() {
 				tool_model_a_ = path;
 				const bool filled = tool_extract_model_.empty() && select_extract_source(path);
 				if (tool_merge_out_.empty())
-					tool_merge_out_ = default_tool_output(a.cfg.output_dir, path, "_merged");
+					tool_merge_out_ = default_tool_output(a.cfg.rvc_model_output_dir(), path, "_merged");
 				if (tool_extract_out_.empty())
-					tool_extract_out_ = default_tool_output(a.cfg.output_dir, path, "_small");
+					tool_extract_out_ = default_tool_output(a.cfg.rvc_model_output_dir(), path, "_small");
 				if (tool_info_out_.empty())
-					tool_info_out_ = default_tool_output(a.cfg.output_dir, path, "_info");
+					tool_info_out_ = default_tool_output(a.cfg.rvc_model_output_dir(), path, "_info");
 				if (!filled) a.toast("模型 A 已选择");
 			},
 			"选择模型 A（.pth）", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
@@ -170,7 +171,7 @@ void RvcPage::setup_model_tools() {
 				}
 				tool_model_b_ = path;
 				if (tool_merge_out_.empty())
-					tool_merge_out_ = default_tool_output(a.cfg.output_dir, path, "_merged");
+					tool_merge_out_ = default_tool_output(a.cfg.rvc_model_output_dir(), path, "_merged");
 				a.toast("模型 B 已选择");
 			},
 			"选择模型 B（.pth）", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
@@ -307,6 +308,7 @@ void RvcPage::setup_model_tools() {
 	auto& tool_hint = tools["rvcToolHint"_id];
 	tool_hint.text = "融合：weight = alpha × A + (1-alpha) × B（half 存储，config 取 A）。"
 		"提取：默认 half、info 用官方中文文案。两者都在后台线程执行，进度/日志见右侧；"
+		"默认输出到 RVC 模型目录（models，优先加载），可直接改写输出路径；"
 		"输出已存在时默认拒绝（勾选「覆盖已存在文件」才覆盖）。";
 	tool_hint.textColor = mk::ColorSlot::TextDisabled;
 

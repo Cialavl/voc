@@ -22,7 +22,8 @@ GSV 标注校对
 在设置页选择模型和音色目录。声音克隆页提示缺少模型文件时，点「模型设置」可直接进入「模型与设备」。手动指定的有效路径优先。自动查找使用工作区中的 models、voices 和 input 等目录。
 models\asr 存放识别权重，models\gsv、models\rvc 和 models\longcat 分别存放合成、变声和克隆模型。
 运行 .\voc.exe gsv-models --group asr 可获取识别资源，可能需要联网并写入模型目录。
-处理结果默认写入 output，训练工程和权重写入 training，界面设置及布局写入 config。
+处理结果默认写入 output，训练工程和日志写入 training，界面设置及布局写入 config。
+GSV 微调导出的权重写入 training\gsv 对应的权重目录；RVC 训练和模型工具导出的推理模型默认写入 RVC 模型根下的 models（默认加载优先查找的位置），可在界面修改路径。
 WAV 由程序直接读取，其他音频和视频中的音轨由内置 FFmpeg 解码。解码失败会显示源文件和原因，不会切换到系统解码器。
 
 龙猫工具

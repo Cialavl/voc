@@ -200,7 +200,7 @@ if (scenario STREQUAL "gui")
         string(REPLACE "\\\\" "/" paths "${settings}")
         foreach (pair IN ITEMS "models_dir=models/longcat/longcat_3.5b" "gsv_models=models/gsv/v5turbo"
                 "raw_dir=input" "rvc_root=models/rvc" "whisper_model=models/asr/whisper/ggml-large-v3.bin"
-                "rvc_train_output=training/rvc/models" "output_dir=output")
+                "rvc_train_output=models/rvc/models" "output_dir=output")
             string(REPLACE "=" "=${root}/" expected "${pair}")
             string(FIND "${paths}" "${expected}" pos)
             if (pos EQUAL -1)
@@ -234,7 +234,7 @@ elseif (scenario STREQUAL "workspace")
     run(0 models)
     string(REPLACE "\\" "/" paths "${log}")
     foreach (item IN ITEMS models/longcat/longcat_3.5b models/gsv/v5turbo models/rvc
-            models/asr/whisper/ggml-large-v3.bin voices input output training/rvc/models)
+            models/asr/whisper/ggml-large-v3.bin voices input output models/rvc/models)
         string(FIND "${paths}" "${root}/${item}" pos)
         if (pos EQUAL -1)
             message(FATAL_ERROR "Missing standard path ${item}")

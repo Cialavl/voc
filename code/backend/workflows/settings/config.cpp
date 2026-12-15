@@ -236,14 +236,23 @@ std::string AppConfig::auto_denoise_model(const std::string& gsv_root) {
 
 std::string AppConfig::auto_rvc_root() { return resource("models/rvc"); }
 
+std::vector<std::string> AppConfig::rvc_model_scan_dirs(const std::string& root) {
+	if (root.empty()) return {};
+	return {path_join(root, "models"), path_join(path_join(root, "assets"), "weights")};
+}
+
+std::string AppConfig::rvc_model_output_dir() const {
+	const std::string root = rvc_root.empty() ? auto_rvc_root() : rvc_root;
+	return rvc_model_scan_dirs(root).front();
+}
+
 namespace {
 std::string rvc_model_at(const std::string& root) {
 	if (root.empty()) return {};
-	std::string found = first_file_with_ext(path_join(root, "models"), ".pth", nullptr);
-	if (found.empty())
-		found = first_file_with_ext(path_join(path_join(root, "assets"), "weights"), ".pth", "infer");
-	if (found.empty())
-		found = first_file_with_ext(path_join(path_join(root, "assets"), "weights"), ".pth", nullptr);
+	const auto dirs = AppConfig::rvc_model_scan_dirs(root);
+	std::string found = first_file_with_ext(dirs[0], ".pth", nullptr);
+	if (found.empty()) found = first_file_with_ext(dirs[1], ".pth", "infer");
+	if (found.empty()) found = first_file_with_ext(dirs[1], ".pth", nullptr);
 	return found;
 }
 
@@ -302,7 +311,6 @@ AppConfig AppConfig::defaults() {
 	c.ctc_vocab = auto_ctc_vocab();
 	const std::string rvc_train_root = path_join(c.root, "training/rvc");
 	c.rvc_train_dataset = path_join(rvc_train_root, "dataset");
-	c.rvc_train_output = path_join(rvc_train_root, "models");
 	c.gsv_root = auto_gsv_root();
 	c.gsv_models = auto_gsv_models(0);
 	c.gsv_frontend = auto_gsv_frontend();
@@ -312,6 +320,8 @@ AppConfig AppConfig::defaults() {
 	c.rvc_root = auto_rvc_root();
 	c.rvc_model = auto_rvc_model();
 	c.rvc_index = auto_rvc_index();
+	// RVC 推理模型导出到默认加载位置（<rvc_root>/models），不再放进 training 目录。
+	c.rvc_train_output = c.rvc_model_output_dir();
 	c.gsv_text = "你好，世界。今天我们来测试一下 GPT-SoVITS 的语音合成效果。";
 	return c;
 }
@@ -696,6 +706,8 @@ AppConfig AppConfig::load() {
 		c.ctc_vocab = path_exists(adjacent) ? adjacent : fallback.ctc_vocab;
 	}
 	fix_dir(c.rvc_root, fallback.rvc_root);
+	if (!kv.contains("rvc_train_output") || kv.at("rvc_train_output").empty())
+		c.rvc_train_output = c.rvc_model_output_dir();
 	if (!kv.contains("rvc_model") || !path_exists(c.rvc_model) || is_directory(c.rvc_model))
 		c.rvc_model = rvc_model_at(c.rvc_root);
 	if (!kv.contains("rvc_index") || !path_exists(c.rvc_index) || is_directory(c.rvc_index))

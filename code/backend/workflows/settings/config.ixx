@@ -186,6 +186,11 @@ struct AppConfig {
 	static std::string auto_rvc_root();
 	static std::string auto_rvc_model();
 	static std::string auto_rvc_index();
+	// RVC 推理权重默认查找目录（按优先级）：<rvc_root>/models、<rvc_root>/assets/weights。
+	// root 为空或未配置时返回空列表。
+	static std::vector<std::string> rvc_model_scan_dirs(const std::string& rvc_root);
+	// RVC 推理权重的默认导出目录：当前 RVC 根下优先加载的 models 目录。
+	std::string rvc_model_output_dir() const;
 	static std::string auto_whisper_model();
 	static std::string auto_vad_model();
 	static std::string auto_ctc_model();

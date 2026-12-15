@@ -408,17 +408,19 @@ void RvcPage::refresh_inference_models() {
     catalog_scan_.submit([root = catalog_root_](std::stop_token stop) {
         namespace fs = std::filesystem;
         std::vector<std::string> paths{std::string{}};
-        if (root.empty()) return paths;
-        std::error_code error;
-        const auto folder = to_path(root) / "assets" / "weights";
-        for (fs::directory_iterator it(folder, error), end;
-             !error && it != end && !stop.stop_requested(); it.increment(error)) {
-            std::error_code entry_error;
-            if (!it->is_regular_file(entry_error)) continue;
-            auto path = wide_to_utf8(it->path().wstring());
-            if (path_extension(path) == ".pth") paths.push_back(std::move(path));
+        // 与 AppConfig::auto_rvc_model 的默认加载顺序一致：先 models，再 assets/weights。
+        for (const auto& dir : AppConfig::rvc_model_scan_dirs(root)) {
+            std::error_code error;
+            for (fs::directory_iterator it(to_path(dir), error), end;
+                 !error && it != end && !stop.stop_requested(); it.increment(error)) {
+                std::error_code entry_error;
+                if (!it->is_regular_file(entry_error)) continue;
+                auto path = wide_to_utf8(it->path().wstring());
+                if (path_extension(path) == ".pth") paths.push_back(std::move(path));
+            }
         }
         std::sort(paths.begin() + 1, paths.end());
+        paths.erase(std::unique(paths.begin() + 1, paths.end()), paths.end());
         return paths;
     });
 }
