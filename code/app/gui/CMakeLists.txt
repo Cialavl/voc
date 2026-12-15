@@ -1,8 +1,7 @@
 set(gui_sources
     application.cpp
-    components/pages.cpp
     components/widgets.cpp
-    pages/gsv/data_tools/annotation/annotate_window.cpp
+    windows/annotation_window.cpp
     pages/gsv/data_tools/annotation/pages_gsv_annotation.cpp
     pages/gsv/data_tools/dataset/pages_gsv_prepare.cpp
     pages/gsv/data_tools/enhancement/pages_gsv_enhance.cpp
@@ -30,8 +29,12 @@ set(gui_sources
     platform/locale_font.cpp
     platform/open_path.cpp
     platform/window.cpp
-    shell/navigation.cpp
-    shell/shell.cpp
+    windows/navigation.cpp
+    windows/main_window.cpp
+    windows/status.cpp
+    windows/commands.cpp
+    testing/gui_checks.cpp
+    testing/window_capture.cpp
     testing/slice_editor_checks.cpp
     testing/startup_hooks.cpp
     theme/theme.cpp)
@@ -47,7 +50,10 @@ set(gui_interfaces
     desktop_state.ixx
     components/components_api.ixx
     pages/gsv/gsv_i18n.ixx
-    pages/gsv/data_tools/annotation/annotate_window.ixx
+    windows/annotation_window.ixx
+    windows/annotation_layout.ixx
+    windows/annotation_session.ixx
+    platform/annotation_playback.ixx
     pages/gsv/data_tools/annotation/page_gsv_annotation.ixx
     pages/gsv/data_tools/dataset/page_gsv_prepare.ixx
     pages/gsv/data_tools/enhancement/page_gsv_enhance.ixx
@@ -67,12 +73,16 @@ set(gui_interfaces
     pages/system/settings/page.ixx
     platform/platform_api.ixx
     shared_page_layout_templates/form_with_results.ixx
-    shell/shell_api.ixx
-    shell/page_registry.ixx
+    windows/main_window.ixx
+    windows/main_layout.ixx
+    windows/page_catalog.ixx
+    windows/destinations.ixx
     tasks/ui_dispatcher.ixx
+    testing/gui_checks.ixx
+    testing/window_capture.ixx
     theme/glyphs.ixx
     theme/theme_api.ixx)
 
 target_sources(voc PRIVATE ${gui_sources}
     PRIVATE FILE_SET gui_interfaces TYPE CXX_MODULES BASE_DIRS . FILES ${gui_interfaces})
-voc_use_installed_mkui(voc ${gui_sources} ${gui_interfaces})
+target_link_libraries(voc PRIVATE Mk::mkui)

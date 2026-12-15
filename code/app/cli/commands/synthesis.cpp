@@ -4,6 +4,7 @@ module;
 module voc.cli;
 import std;
 import voc.synthesis.longcat;
+import voc.inference.longcat;
 import voc.foundation.paths;
 import voc.foundation.text;
 import voc.audio.codec;
@@ -38,25 +39,25 @@ int synth_command(const std::vector<std::string>& args) {
         return 1;
     }
 
-    voc::synthesis::longcat::Request request;
+    using namespace voc::inference::longcat;
+    SynthesisRequest request;
     request.models_dir = models_dir;
     request.voice_dir = voice_dir;
     request.text = text;
-    request.out_wav = out_wav;
+    request.output_path = out_wav;
     request.steps = steps;
     request.guidance = guidance;
 
-    voc::synthesis::longcat::Events events;
-    events.log = [](voc::synthesis::longcat::Level level, std::string_view line) {
-        using voc::synthesis::longcat::Level;
-        if (level == Level::Info || level == Level::Step) return;
-        std::println("  {}", line);
+    const voc::synthesis::longcat::ProgressCallback on_update = [](const Update& update) {
+        const auto* log = std::get_if<LogEntry>(&update);
+        if (!log || log->level == LogLevel::Info || log->level == LogLevel::Step) return;
+        std::println("  {}", log->text);
     };
-    const auto result = voc::synthesis::longcat::synthesize_file(request, events);
-    if (!result.ok) {
-        std::println(stderr, "生成失败：{}", result.error);
+    const auto result = voc::synthesis::longcat::synthesize_file(request, on_update);
+    if (result.outcome != Outcome::Succeeded) {
+        std::println(stderr, "生成失败：{}", result.error.message);
         return 1;
     }
-    std::println("已生成 {}（{:.2f}s）", result.out_wav, result.seconds);
+    std::println("已生成 {}（{:.2f}s）", result.output_path, result.audio_seconds);
     return 0;
 }

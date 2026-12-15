@@ -4,31 +4,13 @@
 import std;
 import voc.audio.codec;
 import voc.workflows;
+import voc.workflows.assets.history.result_catalog;
 
+import voc.foundation.file_identity;
 import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc {
-
-namespace {
-bool is_audio_extension(const std::string &ext) {
-    static constexpr const char *kExtensions[] = {".wav", ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".wma"};
-    for (const char *item : kExtensions)
-        if (ext == item)
-            return true;
-    return false;
-}
-
-std::string audio_format_label(const std::string &path) {
-    std::string ext = path_extension(path);
-    if (!ext.empty() && ext.front() == '.')
-        ext.erase(0, 1);
-    std::transform(ext.begin(), ext.end(), ext.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-    return ext;
-}
-
-} // namespace
 
 const VoiceProfile *App::voice() const { return library.find(selected_voice); }
 
@@ -62,53 +44,50 @@ void App::rescan_library() {
     });
 }
 
-namespace {
-std::vector<ResultItem> scan_results(const std::string &directory, std::stop_token stop) {
-    std::vector<ResultItem> results;
-    const auto scan = [&](const std::string &dir, const char *module) {
-        if (!is_directory(dir))
-            return;
-        for (const auto &e : list_directory(dir)) {
-            if (stop.stop_requested())
-                return;
-            if (e.directory)
-                continue;
-            const std::string ext = path_extension(e.name);
-            if (!is_audio_extension(ext))
-                continue;
-            ResultItem r;
-            r.path = e.path;
-            r.name = e.name;
-            r.module = module;
-            r.format = audio_format_label(e.path);
-            r.bytes = e.size;
-            r.write_time = e.write_time;
-            if (ext == ".wav") {
-                WavInfo info;
-                if (wav_info(e.path, info)) {
-                    r.seconds = info.seconds;
-                    r.sample_rate = info.sample_rate;
-                    r.channels = info.channels;
-                }
-            }
-            results.push_back(std::move(r));
-        }
-    };
-    // 模块子目录（新布局）：output\longcat、output\gsv、output\rvc
-    scan(path_join(directory, "longcat"), "longcat");
-    scan(path_join(directory, "gsv"), "gsv");
-    scan(path_join(directory, "rvc"), "rvc");
-    // 旧布局：输出根目录的历史文件按龙猫克隆归档
-    scan(directory, "longcat");
-    std::sort(results.begin(), results.end(),
-              [](const ResultItem &a, const ResultItem &b) { return a.write_time > b.write_time; });
-    return results;
-}
-} // namespace
-
 void App::rescan_results() {
-    result_job_.submit(
-        [directory = cfg.output_dir](std::stop_token stop) { return scan_results(directory, stop); });
+    result_job_.submit([directory = cfg.output_dir](std::stop_token stop) {
+        // 目录筛选/模块归属/排序在纯模块中；这里只注入生产侧 WAV 头探测。
+        return workflows::assets::scan_results(
+            directory, stop, [](const std::string &path, workflows::assets::AudioProbeInfo &out) {
+                WavInfo info;
+                if (!wav_info(path, info)) return false;
+                out.sample_rate = info.sample_rate;
+                out.channels = info.channels;
+                out.seconds = info.seconds;
+                return true;
+            });
+    });
+}
+
+void App::register_results(const std::vector<std::string>& paths, std::string_view module,
+                           std::string_view origin) {
+    // R17：成功产物按「绝对路径 + 模块 + 任务来源」登记；元数据用一次文件句柄快照（不枚举目录），
+    // 之后重扫只做合并，自定义输出目录/递归子目录的产物不会从结果页消失。
+    std::vector<ResultItem> fresh;
+    fresh.reserve(paths.size());
+    for (const auto& raw : paths) {
+        if (raw.empty()) continue;
+        const auto identity = file_identity(raw);
+        if (identity.bytes == 0 && identity.modified == 0) continue;   // 已被删除/不可读：不登记
+        ResultItem item;
+        item.path = raw;
+        item.name = path_filename(raw);
+        item.module = std::string(module);
+        item.origin = std::string(origin);
+        item.format = workflows::assets::audio_format_label(raw);
+        item.bytes = identity.bytes;
+        // FILETIME（100ns，1601 起）→ Unix 秒，与 scan_results 的 write_time 口径一致。
+        constexpr std::uint64_t kEpochDiff = 116'444'736'000'000'000ULL;
+        if (identity.modified > kEpochDiff)
+            item.write_time = static_cast<std::int64_t>((identity.modified - kEpochDiff) / 10'000'000ULL);
+        fresh.push_back(std::move(item));
+    }
+    workflows::assets::merge_result_items(registered_results, fresh);
+    merge_registered_results();
+}
+
+void App::merge_registered_results() {
+    workflows::assets::merge_result_items(results, registered_results);
 }
 
 void App::load_clip(const std::string &path) {
@@ -159,6 +138,9 @@ void App::poll_assets() {
     if (auto update = result_job_.poll()) {
         if (update->first) {
             results = std::move(*update->first);
+            // R17：输出页结果 = 目录扫描 ∪ 登记表；重扫不会抹掉自定义目录/递归子目录的产物，
+            // 选中项若仍在登记表中就继续保留（只在两处都找不到时才清空选择）。
+            merge_registered_results();
             if (!selected_result.empty() && !result())
                 selected_result.clear();
             if (initial_result_scan_) {

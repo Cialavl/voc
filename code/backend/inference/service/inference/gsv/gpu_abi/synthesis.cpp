@@ -6,13 +6,24 @@ import voc.compute.runtime;
 import gsv;
 import gsv.model;
 import gsv.torch_environment;
+#include "../detail/device_policy.h"
 
 namespace {
+
+// R14 设备策略：宿主请求原样跨 ABI 到达插件。旧宿主不调用 set_device_policy 时
+// specified=false，保持历史“自动选择最优卡”的行为。
+struct GsvGpuDevicePolicy {
+    bool specified = false;
+    bool automatic_device = true;
+    int requested_index = 0;
+    int resolved_index = -1;
+};
 
 struct GsvGpuState {
     gsv::Engine engine;
     std::mutex run_mutex;
     std::string frontend;
+    GsvGpuDevicePolicy device;
 };
 
 struct CallbackContext {
@@ -23,6 +34,22 @@ struct CallbackContext {
 };
 
 int clamp_percent(int value) { return value < 0 ? 0 : (value > 100 ? 100 : value); }
+
+// 预加载与实际合成共用同一解析结果：自动模式解析一次最优卡后缓存；显式模式
+// 严格使用请求编号（不再把 automatic_device 重置为 true）。
+void apply_device_policy(GsvGpuState& state, gsv::Request& request) {
+    request.use_cuda = true;
+    if (!state.device.specified || state.device.automatic_device) {
+        if (state.device.resolved_index < 0)
+            state.device.resolved_index = gsv::model::resolve_fp16_auto(true, -1).index;
+        request.automatic_device = true;
+        request.device_index = state.device.resolved_index;
+        return;
+    }
+    request.automatic_device = false;
+    request.device_index = state.device.requested_index;
+    state.device.resolved_index = request.device_index;
+}
 
 void emit_log(const CallbackContext& context, int level, const std::string& message) {
     if (context.log_fn) {
@@ -53,6 +80,38 @@ extern "C" void* gsv_gpu_create() { return new (std::nothrow) GsvGpuState(); }
 
 extern "C" void gsv_gpu_destroy(void* handle) { delete static_cast<GsvGpuState*>(handle); }
 
+// 设备策略入口（R14）：新增导出，旧宿主不调用时行为不变。编号范围与宿主侧的
+// kGsvMaxCudaDeviceIndex 一致；策略变化会卸载已按旧策略加载的引擎。
+extern "C" int gsv_gpu_set_device_policy(void* handle, int device_index, int automatic_device) {
+    auto* state = static_cast<GsvGpuState*>(handle);
+    if (state == nullptr) return -2;
+    const bool automatic = automatic_device != 0;
+    if (!automatic && (device_index < 0 || device_index > voc::inference::detail::kGsvMaxCudaDeviceIndex)) return -2;
+    try {
+        std::lock_guard lock(state->run_mutex);
+        const bool same = state->device.specified && state->device.automatic_device == automatic &&
+                          (automatic || state->device.requested_index == device_index);
+        if (same) return 0;
+        if (state->engine.loaded()) state->engine.unload();
+        state->device = GsvGpuDevicePolicy{.specified = true,
+                                           .automatic_device = automatic,
+                                           .requested_index = device_index,
+                                           .resolved_index = -1};
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
+// 最近一次加载/合成实际使用的 CUDA 设备编号（R14）；-1 = CPU 或未知。
+extern "C" int gsv_gpu_actual_device(void* handle) {
+    auto* state = static_cast<GsvGpuState*>(handle);
+    if (state == nullptr) return -1;
+    std::lock_guard lock(state->run_mutex);
+    if (!state->engine.loaded() || !state->engine.cuda()) return -1;
+    return state->device.resolved_index >= 0 ? state->device.resolved_index : 0;
+}
+
 // Optional entry point keeps all published request layouts unchanged.
 extern "C" int gsv_gpu_set_frontend(void* handle, const char* directory) {
     auto* state = static_cast<GsvGpuState*>(handle);
@@ -75,9 +134,7 @@ extern "C" int gsv_gpu_load_weights(void* handle, const char* models_dir, GsvGpu
         gsv::Request request;
         request.models_dir = models_dir;
         request.data_dir = state->frontend;
-        request.use_cuda = true;
-        request.device_index = gsv::model::resolve_fp16_auto(true,-1).index;
-        request.automatic_device = true;
+        apply_device_policy(*state, request);
         switch (precision) {
         case GsvGpuPrecision::Auto: request.fp16 = gsv::Fp16Mode::Auto; break;
         case GsvGpuPrecision::On: request.fp16 = gsv::Fp16Mode::On; break;
@@ -94,6 +151,11 @@ extern "C" int gsv_gpu_load_weights(void* handle, const char* models_dir, GsvGpu
             return -1;
         }
         state->engine = std::move(candidate);
+        if (log_fn) {
+            const std::string text =
+                std::format("GPU 模型加载完成（实际设备 cuda:{}）", state->device.resolved_index);
+            log_fn(user, 0, text.c_str());
+        }
         return 0;
     } catch (const std::exception& error) {
         if (log_fn) log_fn(user, 4, error.what());
@@ -150,10 +212,8 @@ extern "C" int gsv_gpu_run_v5(void* handle, const GsvGpuRequest* request, const 
     req.speed = request->speed > 0.05 ? request->speed : 1.0;
     req.seed = request->seed;
     req.top_k = request->top_k > 0 ? request->top_k : 15;
-    req.use_cuda = true;
     req.cache_dit.static_conditioning = false;
-    req.device_index = gsv::model::resolve_fp16_auto(true,-1).index;
-    req.automatic_device = true;
+    apply_device_policy(*state, req);
     if (options) {
         req.top_p = options->top_p;
         req.temperature = options->temperature;

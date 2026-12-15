@@ -1,3 +1,6 @@
+module;
+#include "../detail/token_capacity.h"
+
 module voc.inference.service.whisper.gpu_abi;
 import std;
 import voc.models.whisper.ggml;
@@ -6,6 +9,7 @@ import voc.ggml.cuda_device;
 namespace {
 
 namespace ggml = voc::whisper::ggml;
+namespace capacity = voc::whisper::client::detail;
 
 thread_local std::string g_last_error;
 
@@ -31,11 +35,16 @@ std::string utf8_truncate(const std::string& text, std::size_t max_bytes) {
     return text.substr(0, cut);
 }
 
-bool copy_text(const std::string& text, char* out, std::size_t out_size, int* out_len) {
+bool copy_text(const std::string& text, char* out, std::size_t out_size, int* out_len,
+               const char* label) {
+    if (text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        set_error(std::string(label) + "过长，无法通过 ABI 返回");
+        return false;
+    }
     if (out_len != nullptr) *out_len = static_cast<int>(text.size());
     if (out == nullptr) return true;
     if (text.size() + 1 > out_size) {
-        set_error("输出文本缓冲太小（需要 " + std::to_string(text.size() + 1) + " 字节）");
+        set_error(std::string(label) + "缓冲太小（需要 " + std::to_string(text.size() + 1) + " 字节）");
         return false;
     }
     std::memcpy(out, text.data(), text.size());
@@ -136,12 +145,29 @@ int voc_gpu_whisper_transcribe_ex(void* handle, const float* mono_16k, int sampl
             write_error(err, err_size);
             return -3;
         }
-        if (!copy_text(result.text, out_text, out_text_size, out_text_len) ||
-            !copy_text(result.language, out_language, out_language_size, nullptr)) {
+        if (!copy_text(result.text, out_text, out_text_size, out_text_len, "输出文本") ||
+            !copy_text(result.language, out_language, out_language_size, nullptr, "输出语言")) {
             write_error(err, err_size);
             return -4;
         }
-        const int count = static_cast<int>(std::min(result.tokens.size(), static_cast<std::size_t>(std::max(0, max_tokens))));
+        // A caller that asks for tokens must never silently receive a truncated
+        // alignment result. -4 is reserved for text/language buffers; token
+        // shortage has its own code and reports the required total count so the
+        // host can grow and retry without guessing from the error string.
+        if (tokens && result.tokens.size() > static_cast<std::size_t>(std::max(0, max_tokens))) {
+            if (result.tokens.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+                set_error("token 数量超过 ABI 可表示范围");
+                write_error(err, err_size);
+                return -3;
+            }
+            if (out_token_count) *out_token_count = static_cast<int>(result.tokens.size());
+            set_error("token 输出缓冲太小（需要 " + std::to_string(result.tokens.size()) + "）");
+            write_error(err, err_size);
+            return capacity::kAbiTokenBufferTooSmall;
+        }
+        const auto limited = std::min(result.tokens.size(), static_cast<std::size_t>(std::max(0, max_tokens)));
+        const int count = limited > static_cast<std::size_t>(std::numeric_limits<int>::max())
+            ? std::numeric_limits<int>::max() : static_cast<int>(limited);
         if (out_token_count) *out_token_count = count;
         if (tokens) {
             for (int i = 0; i < count; ++i) {

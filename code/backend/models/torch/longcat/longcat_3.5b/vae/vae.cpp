@@ -1,9 +1,9 @@
 module;
 #include <torch/script.h>
+#include "../../../../../inference/backends/torch/script.h"
 
 module tvlib.longcat.vae;
 import std;
-import voc.inference.backends.torch.script;
 
 extern "C++" {
 namespace tvlib::detail {

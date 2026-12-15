@@ -1,5 +1,6 @@
 module;
 #include <torch/script.h>
+#include "../../../../../../inference/backends/torch/script.h"
 #include <torch/version.h>
 #include <torch/utils.h>
 #include <ATen/Tensor.h>
@@ -15,7 +16,6 @@ import tvlib.detail;
 import tvlib.longcat.dit;
 import tvlib.support;
 import voc.inference.backends.torch.runtime;
-import voc.inference.backends.torch.script;
 
 extern "C++" {
 namespace tvlib::detail {

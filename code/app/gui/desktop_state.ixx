@@ -5,9 +5,20 @@ export import voc.workflows;
 export extern "C++" {
 
 namespace voc {
+// 持久页号按原有顺序定义，目录可以独立分组和排序。
+namespace screen {
+enum PageId : int {
+    Studio, Library, Results, Log, Settings, Factory, Conversion, Training, Gsv, Realtime, Slices, Count,
+    ModuleResults  // 模块内视图，不占用 PageBook 目录项或持久页号
+};
+}
+
+namespace ui { struct DialogService; }
+
 struct DesktopApp : App {
-    int craft_tab_request = -1;   // 音色工坊页签请求：0 语音切片 / 1 音色工厂
-    int craft_tab_index = 0;      // 当前音色工坊页签
+    explicit DesktopApp(ui::DialogService& dialogs) : files(dialogs) {}
+    ui::DialogService& files;
+
     std::string slice_workbench_status;   // 页面 10 工作台自己的状态出口（底部状态栏读取）
     bool slice_workbench_busy = false;
     float slice_workbench_progress = -1.0f;
@@ -23,13 +34,22 @@ struct DesktopApp : App {
     char search_buf[128] = {};
     int char_filter = -1;
     float voice_scroll = 0.0f;    // 音色列表滚动位置
-    float result_scroll = 0.0f;   // 结果列表滚动位置
-    int page = 0;
+    int page = screen::Studio;
+    int output_source_page = screen::Studio;
+    int sidebar_page() const { return page == screen::ModuleResults ? output_source_page : page; }
     int gsv_view_request = -1;   // 0=语音合成 1=数据工具 2=微调训练
     int gsv_view_index = 0;
     int rvc_tab_request = -1;    // 0=转换 1=模型工具 2=音源分离 3=常见问题
     int rvc_tab_index = 0;
-    std::string results_filter;  // 输出页过滤：""=全部 / longcat / gsv / rvc
+    std::string results_filter;  // 工作区输出筛选，空字符串表示全部
+    std::string module_filter;
+    const std::string& output_filter() const {
+        return page == screen::ModuleResults ? module_filter : results_filter;
+    }
+    bool shows_result(const ResultItem& item) const {
+        const auto& filter = output_filter();
+        return filter.empty() || item.module == filter;
+    }
     bool auto_scroll_log = true;
     bool show_help = false;
     void apply_startup_test_options();

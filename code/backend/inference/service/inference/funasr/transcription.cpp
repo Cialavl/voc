@@ -7,26 +7,52 @@ import voc.foundation.paths;
 
 namespace voc::vocsp {
 namespace {
-auto cuda_entry() {
-    using Entry = decltype(&voc_funasr_transcribe);
-    if (gpu::disabled()) return Entry{};
-    static const auto runtime = [] {
-        auto library = gpu::RuntimeLibrary::open_engine(VOC_INFERENCE_FUNASR);
-        const auto entry = library.symbol<Entry>("voc_funasr_transcribe");
-        const auto available = library.symbol<int (*)()>("voc_gpu_cuda_available");
-        return std::tuple{std::move(library), entry, available};
-    }();
-    const auto& [library, entry, available] = runtime;
-    return entry && available && available() == 0 ? entry : Entry{};
+using Entry = decltype(&voc_funasr_transcribe);
+using CudaAvailable = int (*)();
+
+struct TranscribeEntryAbi {
+    using Function = Entry;
+    static constexpr auto backend = VOC_INFERENCE_FUNASR;
+    static constexpr auto name = "voc_funasr_transcribe";
+};
+
+struct CudaAvailableAbi {
+    using Function = CudaAvailable;
+    static constexpr auto backend = VOC_INFERENCE_FUNASR;
+    static constexpr auto name = "voc_gpu_cuda_available";
+};
+
+// The runtime opens the module once after a successful handshake and refreshes
+// last_load_diagnostic() for every failed lookup on the calling thread. Keep
+// the automatic CPU fallback unchanged, but carry the concrete reason (missing
+// DLL, missing export, disabled module or unavailable CUDA device) into it.
+Entry cuda_entry(std::string* failure = nullptr) {
+    const auto entry = gpu::entry<TranscribeEntryAbi>();
+    if (!entry) {
+        if (failure) *failure = "FunASR CUDA 不可用：" + voc::inference::describe(gpu::last_load_diagnostic());
+        return nullptr;
+    }
+    const auto available = gpu::entry<CudaAvailableAbi>();
+    if (!available) {
+        if (failure) *failure = "FunASR CUDA 不可用：" + voc::inference::describe(gpu::last_load_diagnostic());
+        return nullptr;
+    }
+    if (available() != 0) {
+        if (failure) *failure = "FunASR CUDA 不可用：显卡或 CUDA 运行库不可用（voc_gpu_cuda_available 返回非零）";
+        return nullptr;
+    }
+    return entry;
 }
 }
 
 FunAsrSession::FunAsrSession(std::string_view device) : automatic_(device == "auto") {
     if (!automatic_ && device != "cuda" && device != "cpu") throw std::invalid_argument("无效的 FunASR 设备");
     if (device != "cpu") {
-        cuda_ = cuda_entry() != nullptr;
+        std::string failure;
+        cuda_ = cuda_entry(&failure) != nullptr;
         if (!cuda_) {
-            reason_ = "FunASR CUDA 不可用，请检查 voc_ggml_gpu.dll、显卡及 CUDA 运行库";
+            if (failure.empty()) reason_ = "FunASR CUDA 不可用，请检查 voc_ggml_gpu.dll、显卡及 CUDA 运行库";
+            else reason_ = std::move(failure);
             if (!automatic_) throw std::runtime_error(reason_);
         }
     }
@@ -63,7 +89,13 @@ std::string FunAsrSession::transcribe(const std::string& models, const std::stri
     };
     if (cuda_) {
         try {
-            return invoke(cuda_entry());
+            std::string failure;
+            const auto entry = cuda_entry(&failure);
+            if (!entry) {
+                if (failure.empty()) failure = "FunASR CUDA 设备不可用";
+                throw std::runtime_error(failure);
+            }
+            return invoke(entry);
         } catch (const std::runtime_error& error) {
             if (stop.stop_requested()) return {};
             if (!automatic_) throw;

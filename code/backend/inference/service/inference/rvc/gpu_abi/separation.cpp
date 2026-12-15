@@ -1,6 +1,8 @@
 module voc.inference.service.rvc.gpu_abi;
 import std;
-import rvc.pipeline;
+import rvc.io.format;
+import rvc.pipeline.separation;
+import rvc.runtime;
 
 extern "C" __declspec(dllexport) int voc_rvc_gpu_separate(const VocRvcSeparationOptions* options,
     VocRvcSeparationResult* result, void* user, VocRvcSeparationProgressFn progress,
@@ -15,7 +17,7 @@ extern "C" __declspec(dllexport) int voc_rvc_gpu_separate(const VocRvcSeparation
             (options->input_count && !options->inputs))
             return fail("PyMSS 分离请求不完整");
         if (options->device_index < 0 ||
-            !std::in_range<rvc::pipeline::DeviceIndex>(options->device_index) ||
+            !std::in_range<rvc::DeviceIndex>(options->device_index) ||
             options->format < 0 ||
             options->format > static_cast<int>(rvc::io::AudioFormat::M4a))
             return fail("PyMSS 设备编号或输出格式无效");

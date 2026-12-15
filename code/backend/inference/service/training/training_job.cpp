@@ -3,16 +3,29 @@ import gsv;
 import voc.training.gsv.gpu_client;
 import voc.training.synthesis.gsv.gpu_abi;
 import voc.training.service;
+import voc.tasks.job;
 
 import voc.foundation.text;
 import voc.foundation.paths;
 
 namespace voc {
 using namespace gsv::train;
-using gsv::i18n::gsv_caption;
-using gsv::i18n::gsv_format;
+// 工作流只通过 voc.training.service 取文案；这里转发到 gsv::i18n 的翻译表。
+// gsv_format 由服务接口中的模板基于本函数实现，内部调用仍保持原有格式语义。
+const char* gsv_caption(const char* native_caption, const char* source_key) {
+    return gsv::i18n::gsv_caption(native_caption, source_key);
+}
 namespace {
 std::string display_path(const std::filesystem::path &path) { return wide_to_utf8(path.wstring()); }
+
+// Domain event/status adapter. tasks::Job owns the worker, single active slot,
+// stop token and terminal state; this state only keeps the rich TrainingStatus
+// and the event queue that the UI drains.
+struct TrainingJobState {
+    mutable std::mutex mutex;
+    TrainingStatus status;
+    std::deque<TrainingJob::Event> events;
+};
 
 // The v1 progress callback includes the save point but carries no file paths.
 std::filesystem::path gpu_checkpoint(const TrainingJobOptions& options, int epoch, std::int64_t step) {
@@ -38,211 +51,314 @@ std::string published_weights(const std::filesystem::path& output) {
 }
 } // namespace
 
+struct TrainingJob::Impl {
+    // Declared before job: job is destroyed first (cancels and joins the worker)
+    // while the event adapter is still alive.
+    std::shared_ptr<TrainingJobState> state = std::make_shared<TrainingJobState>();
+    tasks::Job<std::monostate> job;
+
+    Impl() {
+        auto shared = state;
+        // The completion notification runs after Job publishes its terminal state;
+        // clearing running/cancelling here keeps snapshot()/busy() aligned with the slot.
+        job.set_completion_signal([shared]() noexcept {
+            std::lock_guard lock(shared->mutex);
+            shared->status.running = false;
+            shared->status.cancelling = false;
+        });
+    }
+};
+
 TrainingDevices query_training_devices(TrainingModel model, const std::string& hint) {
     if (model == TrainingModel::Gsv) {
-        const bool available = training::gpu_training_available(hint);
-        return {.cpu = true, .cuda = available,
-                .cuda_error = available ? "" : "GPT-SoVITS CUDA 训练入口或设备不可用"};
+        // R13：分层设备查询。缺插件、版本/握手错误、缺导出、无可用 GPU 设备分别显示，
+        // 只有插件入口与设备都可用才报告 cuda（旧的 cuda/cuda_error 字段保持兼容）。
+        const auto status = training::query_gpu_training_devices(hint);
+        const bool available = status.state == TrainingGpuDeviceState::Available;
+        TrainingDevices devices{.cpu = true, .cuda = available,
+                                .cuda_error = available ? std::string{} : status.detail};
+        devices.plugin_present = status.plugin_present;
+        devices.api_version_ok = status.api_version_ok;
+        devices.exports_ok = status.exports_ok;
+        devices.gpu_available = status.cuda_available;
+        devices.device = available ? "cuda" : "";
+        devices.detail = status.detail;
+        return devices;
     }
     constexpr bool cpu = true;
     const bool cuda = rvc_train_cuda_available();
-    return {.cpu = cpu, .cuda = cuda, .cuda_error = cuda ? "" : "RVC CUDA 训练入口或设备不可用"};
+    // RVC 侧的结构化设备查询由 RVC 训练运行器负责（WS3/R13-RVC）；这里保持旧语义。
+    TrainingDevices devices{.cpu = cpu, .cuda = cuda,
+                            .cuda_error = cuda ? std::string{} : "RVC CUDA 训练入口或设备不可用"};
+    devices.gpu_available = cuda;
+    devices.device = cuda ? "cuda" : "";
+    devices.detail = devices.cuda_error;
+    return devices;
 }
+
+TrainingJob::TrainingJob() : impl_(std::make_unique<Impl>()) {}
+TrainingJob::~TrainingJob() = default;
 
 TrainingStatus TrainingJob::snapshot() const {
-    std::lock_guard lock(mutex_);
-    return status_;
+    auto& state = *impl_->state;
+    std::lock_guard lock(state.mutex);
+    return state.status;
 }
 bool TrainingJob::busy() const {
-    std::lock_guard lock(mutex_);
-    return status_.running;
+    auto& state = *impl_->state;
+    std::lock_guard lock(state.mutex);
+    return state.status.running || impl_->job.running();
 }
 std::deque<TrainingJob::Event> TrainingJob::drain() {
-    std::lock_guard lock(mutex_);
-    return std::exchange(events_, {});
+    auto& state = *impl_->state;
+    std::lock_guard lock(state.mutex);
+    return std::exchange(state.events, {});
 }
 void TrainingJob::start(TrainingJobOptions options, std::string label, bool use_gpu) {
-    {
-        std::scoped_lock lock(mutex_);
-        if (status_.running)
-            return;
-        status_ = {.running = true,
-                   .job = std::move(label),
-                   .message = gsv_caption("正在检查训练输入"),
-                   .output = display_path(options.output),
-                   .device = use_gpu ? "" : "cpu"};
-    }
+    auto state = impl_->state;
+    std::lock_guard lock(state->mutex);
+    if (state->status.running || impl_->job.running())
+        return;
+    const std::string output = display_path(options.output);
+    state->status = {.running = true,
+                     .job = std::move(label),
+                     .message = gsv_caption("正在检查训练输入"),
+                     .output = output,
+                     .device = use_gpu ? "" : "cpu"};
 
-    try {
-        lane_.submit([this, use_gpu, options = std::move(options)](std::stop_token stop) mutable {
-            try {
-                if (use_gpu) {
-                    const auto devices = query_training_devices(TrainingModel::Gsv);
-                    if (!devices.cuda) throw std::runtime_error(devices.cuda_error);
-                    struct GpuCallbackContext {
-                        TrainingJob *self = nullptr;
-                        std::stop_token stop;
-                        const TrainingJobOptions& options;
-                        bool published = false;
-                    } context{this, stop, options};
+    // A single work item handles both GPU and CPU branches. Domain failures are
+    // recorded in the adapter and rethrown so Job publishes Failed; cancellation
+    // is observed through JobContext::stop and reflected in the terminal status.
+    const bool started = impl_->job.start([state, use_gpu, options = std::move(options)](
+                                              tasks::JobContext context) mutable -> std::monostate {
+        const std::stop_token stop = context.stop;
+        try {
+            if (use_gpu) {
+                const auto devices = query_training_devices(TrainingModel::Gsv);
+                if (!devices.cuda) throw std::runtime_error(devices.cuda_error);
+                struct GpuCallbackContext {
+                    TrainingJobState *state = nullptr;
+                    std::stop_token stop;
+                    const TrainingJobOptions *options = nullptr;
+                    bool published = false;
+                    // v2 插件回传的发布路径（UTF-8）；旧插件为空，宿主按既有规则兜底。
+                    std::string checkpoint;
+                    std::string weights;
+                    // R07：后端的有效/跳过/待累积更新计数（v1 旧插件恒为 0）。
+                    std::int64_t effective_updates = 0;
+                    std::int64_t skipped_updates = 0;
+                    std::int64_t pending_gradients = 0;
+                } callback{state.get(), stop, &options};
 
-                    const std::string dataset = display_path(options.dataset);
-                    const std::string frontend = display_path(options.frontend);
-                    const std::string train_models = display_path(options.train_models);
-                    const std::string sovits_base = display_path(options.sovits_base);
-                    const std::string output = display_path(options.output);
-                    const std::string resume_from = display_path(options.resume_from);
-                    GsvTrainRequest request{};
-                    request.dataset = dataset.c_str();
-                    request.frontend = frontend.c_str();
-                    request.train_models = train_models.c_str();
-                    request.sovits_base = sovits_base.c_str();
-                    request.output = output.c_str();
-                    request.resume_from = resume_from.empty() ? nullptr : resume_from.c_str();
-                    request.devices = options.devices.empty() ? nullptr : options.devices.c_str();
-                    request.kind = static_cast<int>(options.kind);
-                    request.version = static_cast<int>(options.version);
-                    request.epochs = options.epochs;
-                    request.batch = options.batch;
-                    request.save_every = options.save_every;
-                    request.lora_rank = options.lora_rank;
-                    request.max_steps = options.max_steps;
-                    request.cuda = 1;
-                    request.amp = static_cast<int>(options.amp);
-                    request.resume = options.resume ? 1 : 0;
-                    request.keep_latest = options.keep_latest ? 1 : 0;
-                    request.save_weights = options.save_weights ? 1 : 0;
-                    request.grad_checkpointing = options.grad_checkpointing ? 1 : 0;
-                    request.dpo = options.dpo ? 1 : 0;
+                const std::string dataset = display_path(options.dataset);
+                const std::string frontend = display_path(options.frontend);
+                const std::string train_models = display_path(options.train_models);
+                const std::string sovits_base = display_path(options.sovits_base);
+                const std::string output = display_path(options.output);
+                const std::string resume_from = display_path(options.resume_from);
+                GsvTrainRequest request{};
+                request.dataset = dataset.c_str();
+                request.frontend = frontend.c_str();
+                request.train_models = train_models.c_str();
+                request.sovits_base = sovits_base.c_str();
+                request.output = output.c_str();
+                request.resume_from = resume_from.empty() ? nullptr : resume_from.c_str();
+                request.devices = options.devices.empty() ? nullptr : options.devices.c_str();
+                request.kind = static_cast<int>(options.kind);
+                request.version = static_cast<int>(options.version);
+                request.epochs = options.epochs;
+                request.batch = options.batch;
+                request.save_every = options.save_every;
+                request.lora_rank = options.lora_rank;
+                request.max_steps = options.max_steps;
+                request.cuda = 1;
+                request.amp = static_cast<int>(options.amp);
+                request.resume = options.resume ? 1 : 0;
+                request.keep_latest = options.keep_latest ? 1 : 0;
+                request.save_weights = options.save_weights ? 1 : 0;
+                request.grad_checkpointing = options.grad_checkpointing ? 1 : 0;
+                request.dpo = options.dpo ? 1 : 0;
 
-                    const auto log_fn = [](void *user, int level, const char *message) {
-                        auto *ctx = static_cast<GpuCallbackContext *>(user);
-                        if (message && *message) {
-                            std::lock_guard lock(ctx->self->mutex_);
-                            auto &events = ctx->self->events_;
-                            if (events.size() == 600)
-                                events.pop_front();
-                            events.push_back({message, level});
+                const auto log_fn = [](void *user, int level, const char *message) {
+                    auto *ctx = static_cast<GpuCallbackContext *>(user);
+                    if (message && *message) {
+                        std::lock_guard lock(ctx->state->mutex);
+                        auto &events = ctx->state->events;
+                        if (events.size() == 600)
+                            events.pop_front();
+                        events.push_back({message, level});
+                    }
+                };
+                const auto progress = [&callback](const training::GsvTrainingProgress &update) {
+                    auto *ctx = &callback;
+                    std::scoped_lock lock(ctx->state->mutex);
+                    auto& status = ctx->state->status;
+                    ctx->effective_updates = update.effective_updates;
+                    ctx->skipped_updates = update.skipped_updates;
+                    ctx->pending_gradients = update.pending_gradients;
+                    status.global_step = std::max(status.global_step, update.global_step);
+                    if (update.stage == 2 && update.epochs > 0 && update.batches > 0) {
+                        status.fraction = (update.epoch - 1 + static_cast<float>(update.batch) / update.batches) /
+                                          update.epochs;
+                        status.message = gsv_format("GPU 第 {} / {} 轮 · 批次 {} / {} · 累计 {} · loss {:.5f}",
+                                                    update.epoch, update.epochs, update.batch, update.batches,
+                                                    update.global_step, update.loss);
+                    } else if (update.stage == 4) {
+                        ctx->published = true;
+                        // v2 插件直接回传发布产物路径（UTF-8）；旧插件没有路径时按既有命名规则兜底。
+                        if (!update.checkpoint.empty()) {
+                            ctx->checkpoint = update.checkpoint;
+                            status.checkpoint = update.checkpoint;
                         }
-                    };
-                    const auto progress_fn = [](void *user, int stage, int epoch, int epochs,
-                                                std::int64_t global_step, int batch, int batches, double loss) {
-                        auto *ctx = static_cast<GpuCallbackContext *>(user);
-                        std::scoped_lock lock(ctx->self->mutex_);
-                        auto& status = ctx->self->status_;
-                        status.device = ctx->options.devices.empty() ? "cuda" : ctx->options.devices;
-                        status.global_step = std::max(status.global_step, global_step);
-                        if (stage == 2 && epochs > 0 && batches > 0) {
-                            status.fraction = (epoch - 1 + static_cast<float>(batch) / batches) / epochs;
-                            status.message = gsv_format("GPU 第 {} / {} 轮 · 批次 {} / {} · 累计 {} · loss {:.5f}",
-                                                        epoch, epochs, batch, batches, global_step, loss);
-                        } else if (stage == 4) {
-                            ctx->published = true;
+                        if (!update.weights.empty()) {
+                            ctx->weights = update.weights;
+                            status.weights = update.weights;
+                        }
+                        if (update.checkpoint.empty() && ctx->options != nullptr) {
                             std::error_code error;
-                            const auto path = gpu_checkpoint(ctx->options, epoch, global_step);
+                            const auto path = gpu_checkpoint(*ctx->options, update.epoch, update.global_step);
                             if (!path.empty() && std::filesystem::is_regular_file(path, error))
                                 status.checkpoint = display_path(path);
-                        } else if (stage == 3) {
-                            status.message = gsv_format("正在保存训练产物 · 累计批次 {}", global_step);
-                        } else {
-                            status.message = stage == 0 ? gsv_caption("GPU 构建训练特征")
-                                                        : gsv_caption("GPU 加载训练图/权重");
                         }
-                    };
-                    const auto cancelled_fn = [](void *user) -> int {
-                        auto *ctx = static_cast<GpuCallbackContext *>(user);
-                        return ctx->stop.stop_requested() ? 1 : 0;
-                    };
-                    char error[1024]{};
-                    const int rc =
-                        training::run_gpu_training(request, log_fn, progress_fn, cancelled_fn, &context, error,
-                                                    static_cast<int>(sizeof(error)));
-                    if (rc < 0) throw std::runtime_error(error[0] ? error : "GPU 训练失败");
-                    const auto weights = context.published && options.save_weights ? published_weights(options.output) : "";
-                    {
-                        std::scoped_lock lock(mutex_);
-                        status_.running = false;
-                        status_.cancelling = false;
-                        status_.weights = weights;
-                        if (rc == 1) {
-                            status_.cancelled = true;
-                            status_.message = gsv_caption("训练已取消");
-                        } else {
-                            status_.completed = true;
-                            status_.fraction = 1;
-                            status_.message = gsv_caption("GPU 训练完成");
-                        }
+                    } else if (update.stage == 3) {
+                        status.message = gsv_format("正在保存训练产物 · 累计批次 {}", update.global_step);
+                    } else {
+                        status.message = update.stage == 0 ? gsv_caption("GPU 构建训练特征")
+                                                           : gsv_caption("GPU 加载训练图/权重");
                     }
-
-                    return;
+                };
+                const auto cancelled_fn = [](void *user) -> int {
+                    auto *ctx = static_cast<GpuCallbackContext *>(user);
+                    return ctx->stop.stop_requested() ? 1 : 0;
+                };
+                const auto outcome = training::run_gpu_training(request, log_fn, progress, cancelled_fn, &callback);
+                if (outcome.rc < 0)
+                    throw std::runtime_error(outcome.error.empty() ? "GPU 训练失败" : outcome.error);
+                std::string weights = outcome.weights;
+                if (weights.empty() && callback.published && options.save_weights)
+                    weights = published_weights(options.output);   // 旧 v1 插件：读 report 的 shared_weights
+                const auto terminal = classify_training_run_terminal(false, outcome.completed,
+                                                                     outcome.cancel_requested, outcome.published);
+                {
+                    std::scoped_lock lock(state->mutex);
+                    auto& status = state->status;
+                    if (!outcome.device.empty())
+                        status.device = outcome.device;
+                    else if (status.device.empty())
+                        status.device = options.devices.empty() ? "cuda" : options.devices;
+                    status.weights = weights;
+                    if (status.checkpoint.empty() && !outcome.checkpoint.empty())
+                        status.checkpoint = outcome.checkpoint;
+                    switch (terminal) {
+                    case TrainingRunTerminal::Completed:
+                        status.completed = true;
+                        status.fraction = 1;
+                        status.message = gsv_caption("GPU 训练完成");
+                        break;
+                    case TrainingRunTerminal::CompletedAfterCancelRequest:
+                        status.completed = true;
+                        status.fraction = 1;
+                        status.message = gsv_caption("GPU 训练在取消请求后完成提交");
+                        state->events.push_back({"GPU 训练在取消请求后完成提交（已发布产物保留）", 3, false});
+                        break;
+                    case TrainingRunTerminal::Stopped:
+                        status.cancelled = true;
+                        status.message = gsv_caption("训练已取消");
+                        break;
+                    case TrainingRunTerminal::StoppedAfterPublish:
+                        status.cancelled = true;
+                        status.message = gsv_caption("训练已取消（已发布断点保留）");
+                        state->events.push_back({"GPU 训练已停止；已发布的检查点/权重保留", 3, false});
+                        break;
+                    case TrainingRunTerminal::Failed:
+                        throw std::runtime_error("GPU 训练失败");
+                    }
+                    if (callback.effective_updates != 0 || callback.skipped_updates != 0 ||
+                        callback.pending_gradients != 0)
+                        status.message += gsv_format("（有效更新 {} · 跳过 {} · 待累积 {}）",
+                                                     callback.effective_updates, callback.skipped_updates,
+                                                     callback.pending_gradients);
                 }
-                options.cuda = false;
-                options.devices.clear();
-                const auto result = run_training_job(options, stop, [this](const TrainingProgress &update) {
-                    std::scoped_lock lock(mutex_);
-                    status_.global_step = std::max(status_.global_step, update.global_step);
-                    switch (update.stage) {
-                    case TrainingStage::Features:
-                        status_.message = update.batches == 0 ? gsv_caption("正在构建训练特征")
-                                                              : gsv_format("构建训练特征 · {} / {}",
-                                                                           update.batch, update.batches);
-                        break;
-                    case TrainingStage::Loading:
-                        status_.message = gsv_caption("正在加载训练图、基础权重或续训断点");
-                        break;
-                    case TrainingStage::Batch:
-                        status_.fraction =
-                            (update.epoch - 1 + static_cast<float>(update.batch) / update.batches) /
-                            update.epochs;
-                        status_.message = gsv_format("第 {} / {} 轮 · 批次 {} / {} · 累计 {} · loss {:.5f}",
-                                                     update.epoch, update.epochs, update.batch, update.batches,
-                                                     update.global_step, update.loss);
-                        break;
-                    case TrainingStage::Saving:
-                    case TrainingStage::Published:
-                        status_.message = gsv_format("正在保存训练产物 · 累计批次 {}", update.global_step);
-                        break;
-                    }
-                    if (!update.checkpoint.empty())
-                        status_.checkpoint = display_path(update.checkpoint);
-                    if (!update.weights.empty())
-                        status_.weights = display_path(update.weights);
-                });
-                const auto weights = !result.weights.empty() ? published_weights(options.output) : "";
-                std::scoped_lock lock(mutex_);
-                if (!weights.empty()) status_.weights = weights;
-                status_.running = false;
-                status_.completed = !result.cancelled;
-                status_.cancelled = result.cancelled;
-                status_.cancelling = false;
-                status_.message = result.cancelled ? gsv_caption("训练已取消") : gsv_caption("训练完成");
-                if (!result.cancelled)
-                    status_.fraction = 1;
-            } catch (const std::exception &error) {
-                std::scoped_lock lock(mutex_);
-                status_.running = false;
-                status_.cancelling = false;
-                status_.error = error.what();
-                const std::string_view message = error.what();
-                status_.message =
-                    gsv_caption("训练失败 · ") + std::string(message.substr(0, message.find('\n')));
-                events_.push_back({"GSV 训练失败：" + std::string(message), 4, true});
+                return {};
             }
-        });
-    } catch (const std::exception &error) {
-        std::scoped_lock lock(mutex_);
-        status_.running = false;
-        status_.error = error.what();
-        status_.message = std::string(gsv_caption("无法启动训练 · ")) + error.what();
+            options.cuda = false;
+            options.devices.clear();
+            const auto result = run_training_job(options, stop, [state](const TrainingProgress &update) {
+                std::scoped_lock lock(state->mutex);
+                auto& status = state->status;
+                status.global_step = std::max(status.global_step, update.global_step);
+                switch (update.stage) {
+                case TrainingStage::Features:
+                    status.message = update.batches == 0 ? gsv_caption("正在构建训练特征")
+                                                          : gsv_format("构建训练特征 · {} / {}",
+                                                                       update.batch, update.batches);
+                    break;
+                case TrainingStage::Loading:
+                    status.message = gsv_caption("正在加载训练图、基础权重或续训断点");
+                    break;
+                case TrainingStage::Batch:
+                    status.fraction =
+                        (update.epoch - 1 + static_cast<float>(update.batch) / update.batches) /
+                        update.epochs;
+                    status.message = gsv_format("第 {} / {} 轮 · 批次 {} / {} · 累计 {} · loss {:.5f}",
+                                                 update.epoch, update.epochs, update.batch, update.batches,
+                                                 update.global_step, update.loss);
+                    break;
+                case TrainingStage::Saving:
+                case TrainingStage::Published:
+                    status.message = gsv_format("正在保存训练产物 · 累计批次 {}", update.global_step);
+                    break;
+                }
+                if (!update.checkpoint.empty())
+                    status.checkpoint = display_path(update.checkpoint);
+                if (!update.weights.empty())
+                    status.weights = display_path(update.weights);
+            });
+            const auto weights = !result.weights.empty() ? published_weights(options.output) : "";
+            std::scoped_lock lock(state->mutex);
+            auto& status = state->status;
+            if (!weights.empty()) status.weights = weights;
+            status.completed = !result.cancelled;
+            status.cancelled = result.cancelled;
+            status.message = result.cancelled ? gsv_caption("训练已取消") : gsv_caption("训练完成");
+            if (!result.cancelled)
+                status.fraction = 1;
+            return {};
+        } catch (const std::exception &error) {
+            std::scoped_lock lock(state->mutex);
+            auto& status = state->status;
+            status.error = error.what();
+            const std::string_view message = error.what();
+            status.message =
+                gsv_caption("训练失败 · ") + std::string(message.substr(0, message.find('\n')));
+            state->events.push_back({"GSV 训练失败：" + std::string(message), 4, true});
+            throw;
+        } catch (...) {
+            std::scoped_lock lock(state->mutex);
+            auto& status = state->status;
+            status.error = "未知异常";
+            status.message = gsv_caption("训练失败 · ") + status.error;
+            state->events.push_back({"GSV 训练失败：" + status.error, 4, true});
+            throw;
+        }
+    });
+    if (!started) {
+        const auto error = impl_->job.snapshot().error;
+        auto& status = state->status;
+        status.running = false;
+        status.cancelling = false;
+        status.error = error.empty() ? "无法启动训练" : error;
+        status.message = std::string(gsv_caption("无法启动训练 · ")) + status.error;
     }
 }
 
 void TrainingJob::cancel() {
-    std::scoped_lock lock(mutex_);
-    if (!status_.running)
+    auto& state = *impl_->state;
+    std::scoped_lock lock(state.mutex);
+    if (!state.status.running)
         return;
-    status_.cancelling = true;
-    lane_.cancel();
+    state.status.cancelling = true;
+    impl_->job.cancel();
 }
 
 } // namespace voc

@@ -35,9 +35,11 @@ void print_usage() {
     std::println("");
     std::println("  voc slice --raw <素材目录> --out <切片输出目录> [--preset quick|standard|high] [--whisper <模型>] [--asr-cache <目录>] [--diagnostics <诊断.tsv>] [--cpu]");
     std::println("      只做语音切片：按台词/静音切分，输出 <out>/<角色>/<切片>/source.wav + source.txt（不生成音色包）");
+    std::println("      --cpu 是全流程约束：能量分析、Whisper、Silero VAD、CTC 对齐都不尝试 GPU");
     std::println("");
     std::println("  voc ctc   --model-dir <wav2vec2 目录> [--dump] [--probe <媒体>] [--seconds 20]");
-    std::println("      方案 C：wav2vec2 前向 + CTC 贪心解码（自检/强制对齐用）");
+    std::println("      方案 C：wav2vec2 前向 + CTC 贪心解码（自检/强制对齐用；诊断命令直接加载模型，");
+    std::println("      刻意绕过推理服务层，不属于常规工作流，见 commands/transcription.cpp 注释）");
     std::println("");
     std::println("  voc clip  --audio <原始音频> --start 12.0 --end 15.0 --out probe.wav");
     std::println("      剪一小段出来试听（定位真实边界用）");
@@ -83,6 +85,7 @@ void print_usage() {
     std::println("                  [--no-segment-asr] [--no-recover-missed] [--no-island-asr]");
     std::println("                  [--no-normalize] [--dry-run] [--cpu] [--min-seconds 1.5]");
     std::println("      从 raw/{{角色}}/{{角色}}.mp4 + .txt 生成音色包（每个角色一个子目录）");
+    std::println("      --cpu 是全流程约束：能量分析、Whisper、Silero VAD、CTC 对齐都不尝试 GPU");
     std::println("");
     std::println("whisper 后端：{}", voc::vocsp::whisper_backend_available() ? "已启用" : "未启用");
 }

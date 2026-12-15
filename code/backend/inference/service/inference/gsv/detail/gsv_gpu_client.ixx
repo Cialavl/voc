@@ -20,6 +20,11 @@ struct GsvGpuClient {
 	bool supports_semantic_streaming() const { return run_v5_ != nullptr; }
 	bool supports_advanced_options() const { return run_v4_ != nullptr; }
 	bool supports_preload() const { return load_weights_ != nullptr; }
+	// R14 设备策略：新增导出，旧模块没有时 supports_device_policy() 为 false，
+	// 调用方据此让自动请求保持旧行为、显式设备请求给出明确错误。
+	bool supports_device_policy() const { return set_device_policy_ != nullptr; }
+	bool set_device_policy(void* handle, int device_index, int automatic_device) const;
+	int actual_device(void* handle) const;   // >=0 = cuda:N；-1 = CPU/未知
 	int load_weights(void* handle, const char* models, GsvGpuPrecision precision,
 	                 const GsvGpuWeights* weights, GsvGpuLogFn log, void* user) const;
 
@@ -46,6 +51,8 @@ private:
 	void* available_ = nullptr;
     int (*set_frontend_)(void*, const char*) = nullptr;
 	decltype(&gsv_gpu_load_weights) load_weights_ = nullptr;
+	int (*set_device_policy_)(void*, int, int) = nullptr;
+	int (*actual_device_)(void*) = nullptr;
 };
 
 } // namespace voc::gpu

@@ -1,8 +1,9 @@
 export module voc.workflows.workshop.data_job;
 import std;
+export import gsv.training.annotation;
 export import gsv.training.data;
-export import voc.models.audio_batch;
-export import voc.tasks.tasks;
+export import voc.audio.batch;
+export import voc.tasks.job;
 export import voc.workflows.transcription.gsv_asr;
 
 export extern "C++" {
@@ -19,6 +20,11 @@ struct DataProgress {
 
 // Each data tool owns one job. The window reads snapshots and never joins a worker.
 struct DataJob {
+    DataJob();
+    ~DataJob();
+    DataJob(const DataJob&) = delete;
+    DataJob& operator=(const DataJob&) = delete;
+
     DataProgress snapshot() const;
     void cancel();
     void fail(std::string message);
@@ -31,7 +37,7 @@ struct DataJob {
     void launch(std::function<void(std::stop_token)> work, bool uvr = false);
     mutable std::mutex mutex_;
     DataProgress status_;
-    tasks::Lane lane_;
+    tasks::Job<std::monostate> job_;
 };
 } // namespace voc
 

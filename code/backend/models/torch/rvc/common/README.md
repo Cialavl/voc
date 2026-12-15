@@ -7,10 +7,11 @@
 | 功能 | 源码 |
 | --- | --- |
 | 模型类型、推理、音频与工具 | [模块接口](rvc.ixx)、[内部接口](include/)、[实现](src/) |
-| 文件变声、实时会话、分离和模型工具 | [推理服务](../../../../inference/service/inference/rvc/) |
+| 文件变声、实时会话、分离和模型工具 | [Torch 推理实现](../inference/) · [推理服务](../../../../inference/service/inference/rvc/) |
 | DirectML 图、检查点合成、图签名与资产查找 | [ONNX Runtime 模型](../../../onnxruntime/rvc/) |
 | 训练计划、说话人、断点与索引 | [训练业务](../../../../training/torch/rvc/) |
-| 训练会话、网络、特征与权重序列化 | [项目契约](../../../../compute/) · [Torch 后端](../../../../inference/backends/torch/training/rvc/) |
+| 数据集清单 JSON 编解码（目标 `voc_rvc_manifest`，模块 `voc.data.rvc_manifest`） | [training_manifest.cpp](src/io/training_manifest.cpp) |
+| 训练会话、网络、特征与权重序列化 | [项目契约](../../../../compute/) · [RVC 训练实现](../training/) · [通用并行原语](../../../../inference/backends/torch/training/) |
 | 请求、取消、进度和设备分派 | [训练服务](../../../../inference/service/training/) |
 | 文件与实时业务流程 | [变声业务](../../../../workflows/conversion/) |
 | 组件对照、音频与模型测试 | [测试代码](test/)、[Python 参考工具](tools/ref/README.md) |

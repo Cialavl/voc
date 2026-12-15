@@ -1,45 +1,31 @@
 #include <cmath>
 import std;
 import voc.workflows;
+import voc.inference.longcat;
+import voc.workflows.synthesis.longcat.plan;
 
 import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc {
 
+namespace lc = inference::longcat;
+
 namespace {
-// —— 生成进度区间 ——
-// 切分完成（plan 事件）6%，采样结束 96%，保存前 98%，完成后 100%。
-// 采样占绝大部分耗时，且每段帧数固定（DiT 上下文恒定）→ 每段耗时基本相同，
-// 所以总进度 = (已完成段数 + 当前段步进) / 总段数，多段长文本也不会提前跑到 95%。
-constexpr float kProgressPlan = 0.06f;
-constexpr float kProgressSamplingEnd = 0.96f;
-
-float sampling_progress(const RunState &run, int step) {
-    if (run.chunks <= 0)
-        return 0.0f;
-    const int done_chunks = std::clamp(run.chunk > 0 ? run.chunk - 1 : 0, 0, run.chunks);
-    const float in_chunk =
-        run.steps > 0 ? std::clamp(static_cast<float>(step) / static_cast<float>(run.steps), 0.0f, 1.0f) : 0.0f;
-    const float overall =
-        std::clamp((static_cast<float>(done_chunks) + in_chunk) / static_cast<float>(run.chunks), 0.0f, 1.0f);
-    return kProgressPlan + (kProgressSamplingEnd - kProgressPlan) * overall;
-}
-
 // 日志级别与 LogLine::level 一一对应（0 普通 … 5 成功）
-int log_level(tvlib::Level level) {
+int log_level(lc::LogLevel level) {
     switch (level) {
-    case tvlib::Level::Info:
+    case lc::LogLevel::Info:
         return 0;
-    case tvlib::Level::Stage:
+    case lc::LogLevel::Stage:
         return 1;
-    case tvlib::Level::Step:
+    case lc::LogLevel::Step:
         return 2;
-    case tvlib::Level::Warning:
+    case lc::LogLevel::Warning:
         return 3;
-    case tvlib::Level::Error:
+    case lc::LogLevel::Error:
         return 4;
-    case tvlib::Level::Success:
+    case lc::LogLevel::Success:
         return 5;
     }
     return 0;
@@ -89,15 +75,15 @@ bool App::engine_loaded_current() const {
         return false;
     const VoiceProfile *v = voice();
     return engine.models_dir == cfg.models_dir && engine.encoder == AppConfig::encoder_file(cfg.encoder) &&
-           engine.voice_dir == (v ? v->dir : std::string());
+           engine.voice_dir == (v ? v->dir : std::string()) && !runner.snapshot().assets_changed;
 }
 
 bool App::can_load() const {
-    return !runner.busy() && !factory.active() && engine_ready() && voice() && voice()->usable();
+    return !runner.busy() && !factory.active() && engine_ready() && voice() && voice()->can_synthesize();
 }
 
 bool App::can_unload() const {
-    // 只卸载「已就绪 + 引擎空闲」的模型：加载中/生成中由 runner 线程持有引擎，join 会卡 UI
+    // 只卸载「已就绪 + 引擎空闲」的模型：加载中/生成中由服务会话持有引擎，join 会卡 UI
     return engine.ready() && !runner.busy() && !factory.active();
 }
 
@@ -112,7 +98,7 @@ bool App::unload_engine() {
             toast("音色工厂运行中，结束后再卸载模型");
         return false;
     }
-    if (!runner.release_async())
+    if (!runner.release())
         return false;
     engine = EngineState{};
     toast("正在释放模型内存");
@@ -133,8 +119,8 @@ bool App::load_engine(bool discard_previous) {
         return false;
     }
     const VoiceProfile *v = voice();
-    if (!v || !v->usable()) {
-        toast("请先选择一个可用的音色（加载时会编码参考音）");
+    if (!v || !v->can_synthesize()) {
+        toast(v ? "音色不可用：" + v->synthesize_hint() : std::string("请先选择一个可合成音色（需 profile.pt + 非空 source.txt）"));
         return false;
     }
     // 编码器文件缺失时回退默认
@@ -143,10 +129,12 @@ bool App::load_engine(bool discard_previous) {
         append_log("提示：未找到 vae_encoder_mean.pt，已改用默认编码器 vae_encoder.pt", 3);
     }
 
-    tvlib::Request req;
+    lc::LoadRequest req;
     req.models_dir = cfg.models_dir;
     req.voice_dir = v->dir;
     req.encoder = AppConfig::encoder_file(cfg.encoder);
+    req.device = lc::Device::Auto;
+    req.discard_previous = discard_previous;
 
     engine = EngineState{};
     engine.state = EngineState::State::Loading;
@@ -158,11 +146,11 @@ bool App::load_engine(bool discard_previous) {
     append_log("模型：" + model_summary(), 0);
     append_log("音色：" + v->name, 0);
 
-    if (!runner.load(req, discard_previous)) {
+    if (auto accepted = runner.load(std::move(req)); !accepted) {
         engine.state = EngineState::State::Failed;
-        engine.error = "加载线程启动失败";
+        engine.error = accepted.error().message.empty() ? "加载线程启动失败" : accepted.error().message;
         engine.stage_text = "加载失败";
-        toast("加载线程启动失败");
+        toast(engine.error);
         return false;
     }
     set_status("正在加载模型 · " + v->name);
@@ -192,7 +180,7 @@ void App::invalidate_engine(std::string reason) {
 }
 
 void App::flush_invalidate() {
-    if (!runner.release_async())
+    if (!runner.release())
         return;
     invalidate_pending_ = false;
     engine = EngineState{};
@@ -245,39 +233,18 @@ std::string App::text_trimmed() const {
 }
 
 float App::estimate_seconds(const std::string &text) const {
-    return static_cast<float>(tvlib::estimate_seconds(text));
+    return static_cast<float>(lc::estimate_seconds(text));
 }
 
 // 不加载模型时的粗略段数：按模型包尺寸 + 「参考音最多 88 帧（7.5s）」估算单段容量。
 // 实际段数以生成开始时的 plan 事件为准（那个用真实参考音帧数与分词器算）。
 int App::estimate_chunks(const std::string &text) const {
-    const int chars = static_cast<int>(utf8_count(text));
-    if (chars <= 0)
-        return 1;
-    const int lt = models.longcat.lt > 0 ? models.longcat.lt : 256;
-    const int prompt_frames = std::clamp(88, 0, std::max(0, lt - 24));
-    const double capacity = static_cast<double>(lt - prompt_frames) * (2048.0 / 24000.0) * 0.95;
-    const int per = std::max(1, static_cast<int>(capacity / 0.21));
-    return std::max(1, (chars + per - 1) / per);
+    // 纯规则保存在无推理依赖的 voc.workflows.synthesis.longcat.plan 中，可直接 CLI 测试。
+    return workflows::longcat::estimate_chunks(text, models.longcat.lt);
 }
 
 double App::eta_seconds() const {
-    if (!run.active())
-        return -1.0;
-    if (run.phase == Phase::Sampling && run.steps > 0 && run.step_seconds > 0.0f) {
-        const double step = run.step_seconds;
-        const double decode = 1.0; // 每段 VAE 解码约 0.8~1.2s
-        // step == 0 表示刚切到新一段（还没跑第一步）→ 本段按满步数算
-        const int steps_left = run.step > 0 ? std::max(0, run.steps - run.step) : run.steps;
-        const int chunks_left = std::max(0, run.chunks - run.chunk);
-        // 剩余 = 本段剩余步 + 本段解码 + 之后每段（全部步 + 解码）
-        return steps_left * step + decode + chunks_left * (run.steps * step + decode);
-    }
-    if (run.phase == Phase::LoadingDit)
-        return 12.0;
-    if (run.phase == Phase::Loading)
-        return 18.0;
-    return -1.0;
+    return workflows::longcat::eta_seconds({run.phase, run.step, run.steps, run.chunk, run.chunks, run.step_seconds});
 }
 
 std::string App::suggested_out_name() const {
@@ -289,7 +256,7 @@ std::string App::suggested_out_name() const {
 
 bool App::can_run() const {
     return !run.active() && !engine.loading() && engine.ready() && engine_loaded_current() &&
-           !text_trimmed().empty() && voice() && voice()->usable() && engine_ready();
+           !text_trimmed().empty() && voice() && voice()->can_synthesize() && engine_ready();
 }
 
 bool App::start_run() {
@@ -314,8 +281,9 @@ bool App::start_run() {
         return false;
     }
     const VoiceProfile *v = voice();
-    if (!v || !v->usable()) {
-        toast("请选择一个可用的音色（需 profile.pt 与 source.wav）");
+    if (!v || !v->can_synthesize()) {
+        toast(v ? "音色不可用：" + v->synthesize_hint()
+                : std::string("请选择一个可合成音色（需 profile.pt 与非空 source.txt）"));
         return false;
     }
     if (!engine_ready()) {
@@ -338,15 +306,16 @@ bool App::start_run() {
         toast("未找到 vae_encoder_mean.pt，已改用默认编码器");
     }
 
-    tvlib::Request req;
+    lc::SynthesisRequest req;
     req.models_dir = cfg.models_dir;
     req.voice_dir = v->dir;
     req.text = text;
-    req.out_wav = out_path;
+    req.output_path = out_path;
     req.encoder = AppConfig::encoder_file(cfg.encoder);
     req.steps = cfg.steps;
     req.guidance = cfg.guidance;
     req.use_apg = cfg.method == 0;
+    req.device = lc::Device::Auto;
 
     run = RunState{};
     run.phase = Phase::Starting;
@@ -361,10 +330,10 @@ bool App::start_run() {
                1);
     append_log("输出：" + out_path, 0);
 
-    if (!runner.start(req)) {
+    if (auto accepted = runner.synthesize(std::move(req)); !accepted) {
         run.phase = Phase::Failed;
-        run.error = "推理线程启动失败";
-        toast("推理线程启动失败");
+        run.error = accepted.error().message.empty() ? "推理线程启动失败" : accepted.error().message;
+        toast(run.error);
         return false;
     }
     cfg.save();
@@ -389,70 +358,68 @@ void App::cancel_run() {
     set_status("已取消");
 }
 
-void App::apply_event(const tvlib::Event &event) {
-    switch (event.kind) {
-    case tvlib::Event::Kind::Log:
-        append_log(event.text, log_level(event.level));
-        break;
-    case tvlib::Event::Kind::Stage:
-        apply_stage(event.stage);
-        break;
-    case tvlib::Event::Kind::Plan:
-        // 分段计划：段数 + 预计音频总时长（长文本进度条从此按段/步计算）
-        run.chunks = event.chunks;
-        run.total_seconds = event.seconds;
-        run.progress = std::max(run.progress, kProgressPlan);
-        break;
-    case tvlib::Event::Kind::Chunk:
-        run.chunk = event.chunk;
-        if (event.chunks > 0)
-            run.chunks = event.chunks;
-        run.chunk_seconds = static_cast<float>(event.seconds);
-        run.step = 0; // 段内步进归零：ETA 从「整段剩余」重新算，不沿用上一段的 31/31
-        run.phase = Phase::Sampling;
-        run.progress = std::max(run.progress, sampling_progress(run, 0));
-        break;
-    case tvlib::Event::Kind::Step:
-        run.phase = Phase::Sampling;
-        run.step = event.step;
-        if (event.total > 0)
-            run.steps = event.total;
-        if (event.seconds > 0.0) {
-            const auto sec = static_cast<float>(event.seconds);
-            run.step_seconds = run.step_seconds <= 0.0f ? sec : run.step_seconds * 0.7f + sec * 0.3f;
+void App::apply_update(const lc::Update &update) {
+    std::visit([this](const auto &item) {
+        using T = std::decay_t<decltype(item)>;
+        if constexpr (std::is_same_v<T, lc::LogEntry>) {
+            append_log(item.text, log_level(item.level));
+        } else if constexpr (std::is_same_v<T, lc::StageChanged>) {
+            apply_stage(item.stage);
+        } else if constexpr (std::is_same_v<T, lc::PlanReady>) {
+            // 分段计划：段数 + 预计音频总时长（长文本进度条从此按段/步计算）
+            run.chunks = item.chunks;
+            run.total_seconds = item.total_seconds;
+            run.progress = std::max(run.progress, workflows::longcat::kProgressPlan);
+        } else if constexpr (std::is_same_v<T, lc::ChunkStarted>) {
+            run.chunk = item.index;
+            if (item.total > 0)
+                run.chunks = item.total;
+            run.chunk_seconds = static_cast<float>(item.seconds);
+            run.step = 0; // 段内步进归零：ETA 从「整段剩余」重新算，不沿用上一段的 31/31
+            run.phase = Phase::Sampling;
+            run.progress = std::max(run.progress, workflows::longcat::sampling_progress(run.chunk, run.chunks, 0, run.steps));
+        } else if constexpr (std::is_same_v<T, lc::StepCompleted>) {
+            run.phase = Phase::Sampling;
+            run.step = item.step;
+            if (item.total > 0)
+                run.steps = item.total;
+            if (item.seconds > 0.0) {
+                const auto sec = static_cast<float>(item.seconds);
+                run.step_seconds = run.step_seconds <= 0.0f ? sec : run.step_seconds * 0.7f + sec * 0.3f;
+            }
+            run.progress = std::max(run.progress, workflows::longcat::sampling_progress(run.chunk, run.chunks, item.step, run.steps));
+        } else if constexpr (std::is_same_v<T, lc::SavedFile>) {
+            run.out_path = item.path;
+        } else if constexpr (std::is_same_v<T, lc::SynthesisFinished>) {
+            const bool ok = item.result.outcome == lc::Outcome::Succeeded;
+            const bool cancelled = item.result.outcome == lc::Outcome::Cancelled;
+            finish_run(ok, cancelled, item.result.error.message);
+        } else if constexpr (std::is_same_v<T, lc::LoadFinished>) {
+            const bool ok = item.result.outcome == lc::Outcome::Succeeded;
+            const bool cancelled = item.result.outcome == lc::Outcome::Cancelled;
+            apply_loaded(ok, cancelled, item.result.error.message);
         }
-        run.progress = std::max(run.progress, sampling_progress(run, event.step));
-        break;
-    case tvlib::Event::Kind::Saved:
-        run.out_path = event.text;
-        break;
-    case tvlib::Event::Kind::Finished:
-        finish_run(event.ok, event.cancelled, event.text);
-        break;
-    case tvlib::Event::Kind::Loaded:
-        apply_loaded(event.ok, event.cancelled, event.text);
-        break;
-    }
+    }, update);
 }
 
-void App::apply_stage(tvlib::Stage stage) {
+void App::apply_stage(lc::Stage stage) {
     // 预加载阶段：只更新 engine 的进度文案，不影响“生成”状态
     if (engine.loading()) {
         float floor = 0.0f;
         switch (stage) {
-        case tvlib::Stage::Loading:
+        case lc::Stage::Loading:
             engine.stage_text = "加载文本 / VAE 模型";
             floor = 0.15f;
             break;
-        case tvlib::Stage::Encoding:
+        case lc::Stage::Encoding:
             engine.stage_text = "编码参考音";
             floor = 0.60f;
             break;
-        case tvlib::Stage::LoadingDit:
+        case lc::Stage::LoadingDit:
             engine.stage_text = "载入 AOT DiT";
             floor = 0.78f;
             break;
-        case tvlib::Stage::Idle:
+        case lc::Stage::Idle:
             engine.stage_text = "收尾";
             floor = 0.95f;
             break;
@@ -470,21 +437,21 @@ void App::apply_stage(tvlib::Stage stage) {
 
     // 分段计划已知：进度由「段序号 + 段内步进」驱动（sampling_progress），
     // 阶段只切文案，不再用固定 floor 抢进度（否则第一段解码就把条推到 95%）。
-    if (run.chunks > 0 && stage != tvlib::Stage::Saving) {
+    if (run.chunks > 0 && stage != lc::Stage::Saving) {
         switch (stage) {
-        case tvlib::Stage::Loading:
+        case lc::Stage::Loading:
             run.phase = Phase::Loading;
             break;
-        case tvlib::Stage::Encoding:
+        case lc::Stage::Encoding:
             run.phase = Phase::Encoding;
             break;
-        case tvlib::Stage::LoadingDit:
+        case lc::Stage::LoadingDit:
             run.phase = Phase::LoadingDit;
             break;
-        case tvlib::Stage::Sampling:
+        case lc::Stage::Sampling:
             run.phase = Phase::Sampling;
             break;
-        case tvlib::Stage::Decoding:
+        case lc::Stage::Decoding:
             run.phase = Phase::Decoding;
             break;
         default:
@@ -496,34 +463,34 @@ void App::apply_stage(tvlib::Stage stage) {
     float floor = -1.0f;
     Phase phase = run.phase;
     switch (stage) {
-    case tvlib::Stage::Loading:
+    case lc::Stage::Loading:
         phase = Phase::Loading;
         floor = 0.05f;
         break;
-    case tvlib::Stage::Encoding:
+    case lc::Stage::Encoding:
         phase = Phase::Encoding;
         floor = 0.10f;
         break;
-    case tvlib::Stage::LoadingDit:
+    case lc::Stage::LoadingDit:
         phase = Phase::LoadingDit;
         floor = 0.18f;
         break;
-    case tvlib::Stage::Sampling:
+    case lc::Stage::Sampling:
         phase = Phase::Sampling;
-        floor = kProgressPlan;
+        floor = workflows::longcat::kProgressPlan;
         break;
-    case tvlib::Stage::Decoding:
+    case lc::Stage::Decoding:
         phase = Phase::Decoding;
         floor = 0.90f;
         break;
-    case tvlib::Stage::Saving:
+    case lc::Stage::Saving:
         phase = Phase::Saving;
         floor = 0.98f;
         break;
-    case tvlib::Stage::Done:
-    case tvlib::Stage::Failed:
-    case tvlib::Stage::Cancelled:
-    case tvlib::Stage::Idle:
+    case lc::Stage::Done:
+    case lc::Stage::Failed:
+    case lc::Stage::Cancelled:
+    case lc::Stage::Idle:
         return; // 收尾统一走 Finished 事件
     }
     run.phase = phase;

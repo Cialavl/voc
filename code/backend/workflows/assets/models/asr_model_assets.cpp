@@ -3,14 +3,14 @@ module;
 module voc.assets.asr_models;
 import std;
 import voc.inference.service.asr_auxiliary;
-import voc.models.funasr.common.gguf_files;
+import voc.compute.asr.assets;
 import voc.workflows.assets.models;
 import voc.foundation.paths;
 
 namespace voc::vocsp {
 namespace {
 namespace fs = std::filesystem;
-using namespace funasr_files;
+using namespace voc::compute::asr::assets;
 
 constexpr AsrAsset kVadAsset{kVad,
     L"https://huggingface.co/FunAudioLLM/fsmn-vad-GGUF/resolve/main/fsmn-vad.gguf",

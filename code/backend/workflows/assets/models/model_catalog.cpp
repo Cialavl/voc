@@ -1,3 +1,8 @@
+// R21：RVC 资源清单与 offline_backend 的加载前检查共用 rvc_offline_rules.h 的同一列表/规则。
+// 该头文件为纯规则（无 Torch/模块依赖）；此处用相对包含而非 import，避免 workflows 层新增对
+// voc_rvc_service_modules 的链接依赖。
+#include "../../../compute/rvc/contracts/rvc_offline_rules.h"
+
 import std;
 import voc.workflows.assets.models;
 
@@ -80,17 +85,6 @@ ModelStatus inspect_longcat(const AppConfig &cfg) {
     return st;
 }
 
-std::string first_file_in(const std::string &dir, std::string_view extension) {
-    for (const DirEntry &entry : list_directory(dir)) {
-        if (entry.directory)
-            continue;
-        if (path_extension(entry.name) != extension)
-            continue;
-        return entry.path;
-    }
-    return {};
-}
-
 ModelFileInfo file_block_in(const std::string &dir, const char *name, const char *display_name, bool required) {
     ModelFileInfo info;
     info.name = display_name != nullptr ? display_name : name;
@@ -142,17 +136,27 @@ std::vector<ModelFileInfo> gsv_blocks(const AppConfig &cfg) {
 }
 
 std::vector<ModelFileInfo> rvc_blocks(const AppConfig &cfg) {
-    const std::string assets = cfg.rvc_root.empty() ? std::string{} : path_join(cfg.rvc_root, "assets");
-    std::string rmvpe = first_file_in(path_join(assets, "rmvpe"), ".pt");
-    if (rmvpe.empty())
-        rmvpe = first_file_in(path_join(assets, "rmvpe"), ".onnx");
-    return {
-        file_block_in(path_join(assets, "hubert_base"), "pytorch_model.bin", "hubert_base/pytorch_model.bin",
-                      true),
-        file_block(rmvpe, "rmvpe 音高模型", true),
-        dir_block(path_join(assets, "weights"), "底模/权重目录 assets/weights", true),
-        file_block(cfg.rvc_model, "推理权重（.pth）", true),
-    };
+    // 与 offline_backend.cpp 加载前检查共用 rvc_offline_rules.h：
+    //   * HuBERT 组同时列出 pytorch_model.bin 与 config.json（两者都必需）；
+    //   * RMVPE 只认固定 assets/rmvpe/rmvpe.pt，不再把目录里任意首个 .pt/.onnx 当音高模型；
+    //   * 按所选 f0 算法（cfg.rvc_f0_method）列音高资源；FCPE 必需 assets/fcpe/fcpe.pt，
+    //     只有可能走 DirectML（rvc_device=2 自动 / 3 DirectML）时才额外列出可选的 fcpe.onnx。
+    // 注：清单不解析 .pth 权重，无法得知模型 if_f0，这里按“带 f0 模型”列出当前算法所需音高资源
+    // （非 f0 模型推理时不会检查/加载音高模型；规则函数本身支持 model_has_f0=false）。
+    voc::RvcAssetSelection selection;
+    selection.model_has_f0 = true;
+    selection.f0_method = voc::rvc_f0_method_name(cfg.rvc_f0_method);
+    selection.directml = cfg.rvc_device == 2 || cfg.rvc_device == 3;
+    std::vector<ModelFileInfo> blocks;
+    for (const auto &asset : voc::rvc_required_assets(selection)) {
+        const std::string full = cfg.rvc_root.empty()
+            ? std::string{} : path_join(cfg.rvc_root, asset.relative_path);
+        blocks.push_back(file_block(full, asset.display_name.c_str(), asset.required));
+    }
+    blocks.push_back(dir_block(cfg.rvc_root.empty() ? std::string{} : path_join(cfg.rvc_root, "assets/weights"),
+                               "底模/权重目录 assets/weights", true));
+    blocks.push_back(file_block(cfg.rvc_model, "推理权重（.pth）", true));
+    return blocks;
 }
 
 std::string file_state(const std::string &path) {

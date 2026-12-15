@@ -1,16 +1,22 @@
 export module voc.workflows;
 import std;
-export import gsv;
-import voc.inference.service.gsv.synthesis_session;
-export import tvlib.runtime;
+export import voc.compute.gsv.synthesis;
+import voc.compute.gsv.synthesis_service;
+export import voc.inference.longcat;
 export import voc.audio.playback.preview;
 export import voc.inference.service.rvc;
+export import voc.inference.service.rvc.model_tools;
 export import voc.tasks.tasks;
 export import voc.training.service;
+export import voc.workflows.app_log;
+export import voc.workflows.app_feedback;
+export import voc.workflows.controllers.rvc_model_tool;
 export import voc.workflows.assets.models;
+export import voc.workflows.assets.history.result_catalog;
 export import voc.workflows.assets.voices.voice_library;
 export import voc.workflows.enhancement.separation_job;
 export import voc.workflows.settings.config;
+export import voc.workflows.synthesis.longcat.plan;
 export import voc.workflows.workshop.voice_export;
 
 export extern "C++" {
@@ -20,15 +26,10 @@ export extern "C++" {
 
 namespace voc {
 
-enum class Phase { Idle, Starting, Loading, Encoding, LoadingDit, Sampling, Decoding, Saving, Done, Failed, Cancelled };
+// 进度规则与阶段枚举定义在无推理依赖的纯模块中；这里保留 voc::Phase 供旧调用方/GUI 使用。
+using Phase = workflows::longcat::Phase;
 
 const char* phase_title(Phase p);
-
-struct LogLine {
-	std::string text;
-	int level = 0;   // 0 普通 1 阶段 2 步进 3 警告 4 错误 5 成功
-	double at = 0.0;
-};
 
 struct RunState {
 	Phase phase = Phase::Idle;
@@ -52,18 +53,6 @@ struct RunState {
 	}
 	double elapsed() const { return (ended_at > 0.0 ? ended_at : now_seconds()) - started_at; }
 	static double now_seconds();
-};
-
-struct ResultItem {
-	std::string path;
-	std::string name;
-	std::string module;   // 输出归属模块：longcat / gsv / rvc
-	std::string format;   // 文件格式（WAV / FLAC / MP3 / M4A …）
-	int sample_rate = 0;  // WAV 头可读；其它格式在预览解码后补（0 = 未知）
-	int channels = 0;
-	float seconds = 0.0f;
-	std::uint64_t bytes = 0;
-	std::int64_t write_time = 0;
 };
 
 // 音色工厂（raw → 音色库）的运行状态
@@ -117,23 +106,6 @@ struct RvcState {
 	bool active() const { return running; }
 };
 
-// RVC 模型工具（merge / extract-small）后台运行状态
-struct RvcToolState {
-	bool running = false;
-	std::string phase = "待命";
-	float progress = 0.0f;
-	float shown = 0.0f;
-	bool done = false;
-	bool failed = false;
-	std::string error;
-	std::string out_path;
-	std::string summary;          // 产物摘要（权重数/version/sr/f0）
-	double elapsed_seconds = 0.0;
-	std::deque<LogLine> lines;
-
-	bool active() const { return running; }
-};
-
 // RVC 训练页状态（纯 C++ 训练链）
 struct RvcTrainState {
 	bool running = false;
@@ -157,6 +129,17 @@ struct RvcTrainState {
 	RvcTrainDiagnostics diagnostics;
 	double elapsed_seconds = 0.0;
 	std::deque<LogLine> lines;
+	// —— R07/R13/R22：训练有效更新、实际设备与取消终态（WS3 从 RvcTrainOutcome 映射，纯增字段）——
+	std::string device;                    // 实际执行设备："cpu" / "cuda" / "cuda:N"；空 = 未知
+	int device_index = -1;                 // 实际使用的 CUDA 卡号；CPU/未知 = -1
+	std::string device_fallback_reason;    // 从 CUDA 回退 CPU 的结构化原因（未回退为空）
+	std::int64_t effective_updates = 0;    // 本次训练实际执行的 optimizer.step() 次数
+	std::int64_t skipped_updates = 0;      // AMP 因非有限梯度跳过的更新次数
+	std::int64_t pending_gradients = 0;    // 结束时已累积但尚未 step 的批次数
+	bool deliverable = false;              // 本次成功是否产出可交付产物（零有效更新 = false）
+	bool no_effective_update = false;      // 训练结束但本次有效更新为 0（不发布权重，仅诊断断点）
+	bool cancel_requested = false;         // 宿主已请求取消（与最终完成/已停止区分）
+	int terminal = 0;                      // RvcTrainTerminal 枚举值（0=Failed,1=Completed,2=CompletedAfterCancelRequest,3=Stopped,4=NoEffectiveUpdate）
 
 	bool active() const { return running; }
 };
@@ -257,11 +240,35 @@ struct EngineState {
 };
 
 // 模型文件清单（设置页「模型管理」与运行时检查用）
-struct App {
+// 真实 RVC 模型工具 Runner 的控制器策略适配：向 BasicRvcModelToolController 暴露 DTO 与统一入口；
+// RvcModelToolRunner 实例由适配器（进而由 RvcModelToolController）拥有。
+struct RvcModelToolRunnerAdapter {
+	using Options = RvcModelToolOptions;
+	using Outcome = RvcModelToolOutcome;
+	using Progress = RvcProgress;
+	using LogEntry = RvcLogLine;
+
+	RvcModelToolRunner rvc_tool_runner;
+
+	static const char* tool_name(RvcModelToolKind kind) { return model_tool_name(kind); }
+	bool start(RvcModelToolOptions options) { return rvc_tool_runner.start(std::move(options)); }
+	void cancel() { rvc_tool_runner.cancel(); }
+	bool busy() const { return rvc_tool_runner.busy(); }
+	std::vector<RvcLogLine> drain_lines() { return rvc_tool_runner.drain_lines(); }
+	bool take_progress(RvcProgress& out) { return rvc_tool_runner.take_progress(out); }
+	bool take_outcome(RvcModelToolOutcome& out) { return rvc_tool_runner.take_outcome(out); }
+};
+
+using RvcModelToolController = BasicRvcModelToolController<RvcModelToolRunnerAdapter>;
+
+// 应用状态聚合根：本身只保留组合、生命周期与流程编排；日志/状态/轻提示由 AppLog/AppFeedback 基类拥有，
+// 后台任务由独立控制器（自有 runner、UI 状态与流程逻辑）拥有，App 仅暴露源兼容入口。
+struct App : public AppLog, public AppFeedback {
+	App();
 	AppConfig cfg;
 	VoiceLibrary library;
 	std::size_t library_revision = 0;
-	tvlib::Runner runner;   // 推理在后台线程跑，事件排队回 UI 线程
+	inference::longcat::LongCatSession runner;   // LongCat 服务会话：后台任务/事件队列由服务拥有，宿主线程 drain
 	FactoryRunner factory_runner;
 	FactoryState factory;
 	// 语音切片（龙猫模块）：与音色工厂共用 vocsp 流水线，slice_only 模式只输出切片
@@ -282,9 +289,11 @@ struct App {
 	// 批量转换选项（页面勾选框写入；仅运行期状态，不持久化）
 	bool rvc_batch_recursive = false;
 	bool rvc_batch_overwrite = true;
-	// 模型工具（merge / extract-small）：后台线程 + 独立状态/日志
-	RvcModelToolRunner rvc_tool_runner;
-	RvcToolState rvc_tool;
+	// 模型工具（merge / extract-small）：RvcModelToolController 自有 runner/状态/日志；
+	// 下面两个引用仅是 GUI/旧调用点的源兼容别名，不拥有任何状态。
+	RvcModelToolController rvc_model_tool;
+	RvcModelToolRunner& rvc_tool_runner = rvc_model_tool.runner.rvc_tool_runner;
+	RvcToolState& rvc_tool = rvc_model_tool.rvc_tool;
 	// RVC 音源分离（页面私有线程的只读镜像；底部状态栏显示用）
 	SeparationJob rvc_separation;
 	RvcTrainRunner rvc_train_runner;
@@ -312,15 +321,19 @@ public:
 
 
 
-	std::deque<LogLine> log_lines;
-
 	std::vector<ResultItem> results;
+	// R17：本进程内成功产物登记表（绝对路径 + 模块 + 任务来源）。输出页结果 = 目录扫描 ∪ 登记表，
+	// 按规范化路径去重；自定义输出目录/递归子目录的产物即使不在默认目录也能显示。
+	// 登记表只在内存里：进程重启后为空，此时输出页只显示默认目录扫描结果（由文档说明该口径）。
+	std::vector<ResultItem> registered_results;
+	void register_results(const std::vector<std::string>& paths, std::string_view module, std::string_view origin);
+	// 将登记表并入当前 results（去重 + 按 write_time 排序）；不触发目录扫描。
+	void merge_registered_results();
 
 	std::string script;   // 台词唯一来源（编辑器 InputTextString 直接写回）
 
 	std::string selected_voice;
 	std::string selected_result;
-	std::string status = "就绪";
 	std::string out_name;
 
 	AudioClip clip;
@@ -379,10 +392,11 @@ public:
 	std::optional<std::expected<RvcModelSpeakerInfo, std::string>> poll_rvc_speakers();
 
 	// —— RVC 模型工具（merge / extract-small）——
-	bool rvc_tool_busy() const { return rvc_tool_runner.busy(); }
-	bool start_rvc_model_tool(RvcModelToolOptions options);
-	void cancel_rvc_model_tool();
-	void poll_rvc_model_tool();
+	// 逻辑/所有权在 RvcModelToolController；以下入口保留旧 App 签名，GUI/CLI 源兼容。
+	bool start_rvc_model_tool(RvcModelToolOptions options) { return rvc_model_tool.start_rvc_model_tool(std::move(options)); }
+	void cancel_rvc_model_tool() { rvc_model_tool.cancel_rvc_model_tool(); }
+	bool rvc_tool_busy() const { return rvc_model_tool.rvc_tool_busy(); }
+	void poll_rvc_model_tool() { rvc_model_tool.poll_rvc_model_tool(); }
 
 	// —— GPT-SoVITS 语音合成 ——
 	struct GpuSupport { bool infer = false, train = false; std::string error; };
@@ -398,7 +412,7 @@ public:
 	void cancel_gsv();
 	void poll_gsv();
 	void poll_gsv_gpu();
-	gsv::Request make_gsv_request() const;
+	voc::compute::gsv::Request make_gsv_request() const;
 
 	// —— RVC 训练 ——
 	std::string rvc_train_base_path() const;
@@ -415,19 +429,23 @@ public:
 	void poll_realtime();
 	int run_realtime_selftest() const;
 	audio::RealtimeHostConfig make_realtime_config() const;
-	bool catalog_ready() const { return !initial_voice_scan_ && !initial_result_scan_ && !scanning_models_; }
+	bool catalog_ready() const {
+		return !config_loading_ && !initial_voice_scan_ && !initial_result_scan_ && !scanning_models_;
+	}
+	// R18：配置（含默认模型目录探测）在后台加载；无窗口自检等同步入口可据此等待就绪。
+	bool config_loading() const { return config_loading_; }
 	void import_script(const std::string& path);
 	void rescan_library();
 	void rescan_results();
+	// R18：启动配置读取在后台任务完成（含默认模型目录探测），就绪后应用并刷新目录列表。
+	void poll_config();
+	void apply_config(AppConfig loaded);
 	void select_voice(const std::string& dir, bool reload_if_ready = false);
 	void select_result(const std::string& path);
 	void load_clip(const std::string& path);   // 加载参考/结果波形（WAV 直读，非 WAV 走 FFmpeg）
 	// 试听当前选中的生成结果：WAV 直接播；其它格式先解码成 24k WAV 临时文件再播
 	bool start_result_playback(std::string& error);
-	void set_status(std::string text);
-	void toast(std::string text);          // 状态栏 + 日志（轻提示由 UI 层显示）
-	void log_ui(std::string text, int level = 0);   // UI 错误写运行日志（不弹 toast）
-	std::string take_toast();              // 取出待显示提示（UI 层消费一次）
+	// set_status / toast / log_ui / take_toast / append_log / append_audit* 由 AppLog、AppFeedback 基类提供。
 
 	// —— 查询 ——
 	const VoiceProfile* voice() const;
@@ -448,6 +466,9 @@ protected:
 
 private:
 	tasks::Latest<std::expected<RvcModelSpeakerInfo, std::string>> rvc_speakers_task_;
+	tasks::Latest<AppConfig> config_job_;
+	std::function<void()> startup_options_;
+	bool config_loading_ = false;
 	void apply_loaded(bool ok, bool cancelled, const std::string& error);
 	void flush_invalidate();
 	void poll_models(bool refresh_model_catalog = false);
@@ -467,7 +488,7 @@ private:
     double next_model_scan_ = 0.0;
 
 	inference::GsvSynthesisSession gsv_session_;
-	gsv::Request gsv_req_;
+	voc::compute::gsv::Request gsv_req_;
 	void log_gsv_cpu_mode(inference::GsvCpuMode mode);
 	void report_gsv_fallback(const inference::GsvStart& started);
 	tasks::Latest<GpuSupport> gpu_probe_;
@@ -492,15 +513,9 @@ private:
 	bool invalidate_pending_ = false;
 	std::string invalidate_reason_;
 
-	void apply_event(const tvlib::Event& event);
-	void apply_stage(tvlib::Stage stage);
+	void apply_update(const inference::longcat::Update& update);
+	void apply_stage(inference::longcat::Stage stage);
 	void finish_run(bool ok, bool cancelled, const std::string& error);
-	void append_log(std::string text, int level);
-	// task-22：审计行（level 3，带 [audit] 前缀；append_audit_once 每会话同 key 只写一次）
-	void append_audit(std::string text);
-	void append_audit_once(const std::string& key, std::string text);
-	std::vector<std::string> audit_keys_;
-	std::string pending_toast_;
 };
 
 } // namespace voc
@@ -508,6 +523,52 @@ private:
 namespace voc {
 double now_since_start();
 std::string env_utf8(const char *name);
+
+// —— 编译期源兼容断言：GUI/CLI 既有表达式在 App 上仍然成立（不构建/不运行 GUI，只在此静态核对）——
+namespace app_source_compat_checks {
+
+template <class A>
+concept LogFeedbackSurface = requires(A& a, const A& ca, std::string text, int level) {
+	std::is_base_of_v<AppLog, A> && std::is_base_of_v<AppFeedback, A>;
+	{ a.log_lines } -> std::same_as<std::deque<LogLine>&>;
+	{ ca.log_lines.size() } -> std::convertible_to<std::size_t>;
+	{ &a.log_lines } -> std::same_as<std::deque<LogLine>*>;
+	a.log_lines.clear();
+	{ ca.status } -> std::same_as<const std::string&>;
+	a.status = text;
+	{ a.append_log(text, level) };
+	{ a.append_audit(text) };
+	{ a.append_audit_once(text, text) };
+	{ a.log_ui(text) };
+	{ a.log_ui(text, level) };
+	{ a.set_status(text) };
+	{ a.toast(text) };
+	{ a.take_toast() } -> std::same_as<std::string>;
+};
+
+template <class A>
+concept RvcToolSurface = requires(A& a, const A& ca, RvcModelToolOptions options) {
+	{ a.rvc_tool } -> std::same_as<RvcToolState&>;
+	// rvc_tool is a non-owning reference alias to the controller-owned state;
+	// accessing it through const App still names the mutable referred object.
+	{ ca.rvc_tool } -> std::same_as<RvcToolState&>;
+	{ a.rvc_tool_runner } -> std::same_as<RvcModelToolRunner&>;
+	{ ca.rvc_tool_runner.busy() } -> std::same_as<bool>;
+	{ a.rvc_tool.running } -> std::same_as<bool&>;
+	{ a.rvc_tool.shown } -> std::same_as<float&>;
+	{ a.rvc_tool.phase } -> std::same_as<std::string&>;
+	{ a.rvc_tool.lines } -> std::same_as<std::deque<LogLine>&>;
+	{ a.start_rvc_model_tool(std::move(options)) } -> std::same_as<bool>;
+	{ a.cancel_rvc_model_tool() };
+	{ ca.rvc_tool_busy() } -> std::same_as<bool>;
+	{ a.poll_rvc_model_tool() };
+};
+
+static_assert(LogFeedbackSurface<App>);
+static_assert(RvcToolSurface<App>);
+
+} // namespace app_source_compat_checks
+
 } // namespace voc
 
 }

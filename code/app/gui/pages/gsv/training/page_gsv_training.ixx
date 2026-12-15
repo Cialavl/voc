@@ -1,6 +1,7 @@
 export module voc.gui.pages.gsv.training.page_gsv_training;
 import std;
 import mkui;
+import voc.gui.pages.gsv.gsv_i18n;
 import voc.gui.desktop_state;
 export import gsv;
 export import voc.gui.components;
@@ -10,37 +11,97 @@ export extern "C++" {
 
 namespace voc::ui {
 
+namespace gsv_training_ui {
+using namespace Mk::ui;
+using Mk::ui::button;
+using Mk::ui::card;
+using forms::formCard;
+
+inline auto modeUI() {
+    return row("trainMode"_id).children(
+        label("kindLabel"_id, gsv_caption("阶段")),
+        combo("kind"_id),
+        label("versionLabel"_id, gsv_caption("模型版本", "训练模型的版本")),
+        combo("version"_id),
+        label("rankLabel"_id, gsv_caption("LoRA 秩", "LoRA秩")),
+        combo("rank"_id));
+}
+
+inline auto deviceUI() {
+    return row("trainDevice"_id).children(
+        label("deviceLabel"_id, gsv_caption("设备")),
+        combo("device"_id),
+        label("ampLabel"_id, gsv_caption("精度", "数据类型精度")),
+        combo("amp"_id),
+        checkBox("grad"_id),
+        checkBox("dpo"_id));
+}
+
+inline auto scheduleUI() {
+    return row("trainSchedule"_id).children(
+        label("epochsLabel"_id, gsv_caption("总轮次", "总训练轮数total_epoch")),
+        sliderInt("epochs"_id),
+        label("batchLabel"_id, gsv_caption("批量", "batch_size")),
+        sliderInt("batch"_id),
+        label("saveLabel"_id, gsv_caption("保存间隔", "保存频率save_every_epoch")),
+        sliderInt("save"_id));
+}
+
+inline auto saveUI() {
+    return row("trainSave"_id).children(
+        checkBox("resume"_id),
+        checkBox("latest"_id),
+        checkBox("weights"_id));
+}
+
+inline auto extraUI() {
+    return column("trainExtra"_id).children(
+        customWidget("graphs"_id, [] { return PathRow{}; }),
+        customWidget("frontend"_id, [] { return PathRow{}; }),
+        customWidget("resumeFrom"_id, [] { return PathRow{}; }),
+        row("limitRow"_id).children(label("limitLabel"_id, gsv_caption("累计批次上限（0 为不限）")), sliderInt("limit"_id)));
+}
+
+inline auto actionsUI() {
+    return row("trainActions"_id).children(
+        button("run"_id, gsv_caption("开始训练")),
+        button("cancel"_id, gsv_caption("取消")),
+        button("report"_id, gsv_caption("定位训练报告")));
+}
+
+inline auto formUI() {
+    return column("trainingForm"_id).children(
+        modeUI(),
+        customWidget("dataset"_id, [] { return PathRow{}; }),
+        customWidget("base"_id, [] { return PathRow{}; }),
+        customWidget("output"_id, [] { return PathRow{}; }),
+        scheduleUI(),
+        deviceUI(),
+        saveUI(),
+        actionsUI(),
+        progressBar("progress"_id),
+        textWrapped("status"_id),
+        customWidget("checkpoint"_id, [] { return PathRow{}; }),
+        customWidget("weights"_id, [] { return PathRow{}; }),
+        collapsing("trainAdvanced"_id, extraUI()));
+}
+
+inline auto layout() {
+    return formCard("trainingCard"_id, "trainingScroll"_id, formUI());
+}
+
+} // namespace gsv_training_ui
+
 struct GsvTrainingPanel {
-    explicit GsvTrainingPanel(DesktopApp& app);
+    void bind(DesktopApp& app);
     void draw(const Rect& rect, const std::string& suggested_dataset);
 
+    void visitChildren(auto visit) { visit(panel_); }
+
 private:
-    using Mode = mk::HBox<mk::Id("trainMode"),
-        mk::Label<mk::Id("kindLabel")>, mk::Combo<mk::Id("kind")>,
-        mk::Label<mk::Id("versionLabel")>, mk::Combo<mk::Id("version")>,
-        mk::Label<mk::Id("rankLabel")>, mk::Combo<mk::Id("rank")>>;
-    using Device = mk::HBox<mk::Id("trainDevice"),
-        mk::Label<mk::Id("deviceLabel")>, mk::Combo<mk::Id("device")>,
-        mk::Label<mk::Id("ampLabel")>, mk::Combo<mk::Id("amp")>,
-        mk::CheckBox<mk::Id("grad")>, mk::CheckBox<mk::Id("dpo")>>;
-    using Schedule = mk::HBox<mk::Id("trainSchedule"),
-        mk::Label<mk::Id("epochsLabel")>, mk::SliderInt<mk::Id("epochs")>,
-        mk::Label<mk::Id("batchLabel")>, mk::SliderInt<mk::Id("batch")>,
-        mk::Label<mk::Id("saveLabel")>, mk::SliderInt<mk::Id("save")>>;
-    using Save = mk::HBox<mk::Id("trainSave"),
-        mk::CheckBox<mk::Id("resume")>, mk::CheckBox<mk::Id("latest")>, mk::CheckBox<mk::Id("weights")>>;
-    using Extra = mk::VBox<mk::Id("trainExtra"),
-        PathRow<mk::Id("graphs")>, PathRow<mk::Id("frontend")>, PathRow<mk::Id("resumeFrom")>,
-        mk::HBox<mk::Id("limitRow"), mk::Label<mk::Id("limitLabel")>, mk::SliderInt<mk::Id("limit")>>>;
-    using Actions = mk::HBox<mk::Id("trainActions"),
-        mk::Button<mk::Id("run")>, mk::Button<mk::Id("cancel")>, mk::Button<mk::Id("report")>>;
-    using Form = mk::VBox<mk::Id("trainingForm"),
-        Mode, PathRow<mk::Id("dataset")>, PathRow<mk::Id("base")>, PathRow<mk::Id("output")>,
-        Schedule, Device, Save, Actions, mk::ProgressBar<mk::Id("progress")>, mk::TextWrapped<mk::Id("status")>,
-        PathRow<mk::Id("checkpoint")>, PathRow<mk::Id("weights")>,
-        mk::Collapsing<mk::Id("trainAdvanced"), Extra>>;
-    ScrollableFormCard<mk::Id("trainingCard"), mk::Id("trainingScroll"), Form> panel_;
-    DesktopApp& app_;
+    decltype(Mk::ui::part(gsv_training_ui::layout())) panel_{gsv_training_ui::layout()};
+    DesktopApp* app_{};
+    std::string checkpoint_name_, weights_name_;
 
     struct Parameters {
         int epochs, batch, save_every;

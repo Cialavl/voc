@@ -39,6 +39,7 @@ module;
 module rvc.io;
 import std;
 import voc.audio.wav;
+import rvc.io.format;
 
 extern "C++" {
 namespace rvc::io {
@@ -829,32 +830,6 @@ std::expected<void, std::string> encode_with_media_foundation(
 
 }  // namespace
 
-std::optional<AudioFormat> parse_audio_format(std::string_view text) {
-    std::string value(text);
-    std::transform(value.begin(), value.end(), value.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (value == "wav" || value == ".wav") return AudioFormat::Wav;
-    if (value == "flac" || value == ".flac") return AudioFormat::Flac;
-    if (value == "mp3" || value == ".mp3") return AudioFormat::Mp3;
-    if (value == "m4a" || value == ".m4a" || value == "aac" || value == ".aac")
-        return AudioFormat::M4a;
-    return std::nullopt;
-}
-
-std::string_view audio_format_name(AudioFormat format) {
-    switch (format) {
-        case AudioFormat::Wav:
-            return "wav";
-        case AudioFormat::Flac:
-            return "flac";
-        case AudioFormat::Mp3:
-            return "mp3";
-        case AudioFormat::M4a:
-            return "m4a";
-    }
-    return "wav";
-}
-
 std::expected<void, std::string> encode_flac_pcm24_file(const std::filesystem::path& path,
     std::span<const std::int32_t> pcm, int sample_rate, int channels) {
     if (sample_rate <= 0 || (channels != 1 && channels != 2) || pcm.size() % channels != 0) {
@@ -963,40 +938,6 @@ std::expected<void, std::string> write_pcm_wave_file(const std::filesystem::path
     }
 }
 
-std::vector<FormatProbeResult> probe_media_foundation_encoders() {
-    std::vector<FormatProbeResult> results;
-    for (const auto& [format, name] :
-         {std::pair{AudioFormat::Flac, "flac"}, std::pair{AudioFormat::Mp3, "mp3"},
-          std::pair{AudioFormat::M4a, "m4a"}}) {
-        FormatProbeResult result;
-        result.format = name;
-        std::error_code ec;
-        const auto temp = std::filesystem::temp_directory_path(ec) /
-                          ("rvc_probe_" + std::string(name) + "." + name);
-        if (ec) {
-            result.detail = "无法创建临时目录：" + ec.message();
-            results.push_back(std::move(result));
-            continue;
-        }
-        std::filesystem::remove(temp, ec);
-        torch::Tensor silence = torch::zeros({48000 / 20});
-        AudioWriteOptions options;
-        options.format = format;
-        options.bitrate_kbps = 128;
-        auto written = write_audio_file(temp, silence, 48000, options);
-        std::error_code size_ec;
-        const auto size = std::filesystem::file_size(temp, size_ec);
-        if (written && !size_ec && size > 0) {
-            result.available = true;
-            result.detail = "ok（0.05s 静音试写，文件 " + std::to_string(size) + " 字节）";
-        } else {
-            result.detail = written ? "试写文件为空" : written.error();
-        }
-        std::filesystem::remove(temp, ec);
-        results.push_back(std::move(result));
-    }
-    return results;
-}
 
 }  // namespace rvc::io
 } // extern "C++"

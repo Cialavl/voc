@@ -4,6 +4,7 @@
 #include <ATen/Functions.h>
 
 #include "attention.h"
+#include "backend/models/torch/roformer/bs_roformer/hyperace.h"
 #include <c10/core/DeviceGuard.h>
 #include <c10/core/InferenceMode.h>
 
@@ -20,7 +21,6 @@ import rvc.models.roformer;
 import voc.models.apollo.apollo;
 import voc.models.bandit.common.bandit;
 import voc.models.demucs.htdemucs.htdemucs;
-import voc.models.roformer.bs_roformer.hyperace;
 import voc.models.scnet.scnet;
 import rvc.engine;
 

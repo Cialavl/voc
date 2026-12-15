@@ -20,7 +20,7 @@ import rvc.io;
 import rvc.models.roformer;
 import rvc.models.vr_dsp;
 import rvc.models.vr_network;
-import voc.models.detail.audio_batch;
+import voc.audio.batch.detail;
 import voc.models.uvr.foxjoy.uvr_foxjoy;
 import voc.models.uvr.hp2.uvr_hp2;
 
@@ -364,9 +364,18 @@ AudioBatchResult run_uvr(const UvrOptions& options, std::stop_token stop,
     const bool onnx = weight_type == ".onnx";
     const bool is_roformer = weight_type == ".ckpt" || !config.empty();
     const auto& device = options.device;
+    // R10：模型只接受具体设备；自动模式由增强服务按权重模型族解析后传入。
+    // FoxJoy（.onnx）支持 CPU/CUDA/DirectML，VR/HP2 与 Roformer 只支持 CPU/CUDA。
+    if (device == "auto") {
+        throw std::invalid_argument("UVR 自动设备必须由增强服务解析为具体设备（cpu/cuda/dml），模型不再接受 auto");
+    }
+    const bool device_supported = onnx ? (device == "cpu" || device == "cuda" || device == "dml")
+                                      : (device == "cpu" || device == "cuda");
     if (options.inputs.empty() || (vocal_dir.empty() && instrument_dir.empty()) || weights.empty() ||
-        (device != "cpu" && device != "cuda" && !(onnx && device == "dml"))) {
-        throw std::invalid_argument("--uvr 需要输入、输出目录和权重。可用设备为 cpu、cuda 或 FoxJoy dml");
+        !device_supported) {
+        throw std::invalid_argument(
+            onnx ? "--uvr 需要输入、输出目录和权重。FoxJoy ONNX 权重可用设备为 cpu、cuda 或 dml"
+                 : "--uvr 需要输入、输出目录和权重。VR/HP2 与 Roformer 权重可用设备为 cpu 或 cuda");
     }
     const auto format = rvc::io::parse_audio_format(options.format);
     if (!format) throw std::invalid_argument("--format 需要 wav、flac、mp3 或 m4a");
@@ -441,7 +450,17 @@ AudioBatchResult run_uvr(const UvrOptions& options, std::stop_token stop,
         const auto audio = load_audio(file);
         detail::check_audio_batch_stop(stop);
         if (foxjoy) {
-            const auto wet = foxjoy->reverb(audio, stop);
+            const auto cpu_audio = audio.to(torch::kCPU, torch::kFloat32).contiguous();
+            const auto frames = cpu_audio.size(1);
+            const float* input_samples = cpu_audio.data_ptr<float>();
+            std::vector<float> interleaved(static_cast<std::size_t>(2 * frames));
+            for (std::int64_t i = 0; i < frames; ++i) {
+                interleaved[static_cast<std::size_t>(2 * i)] = input_samples[i];
+                interleaved[static_cast<std::size_t>(2 * i + 1)] = input_samples[frames + i];
+            }
+            const auto wet_samples = foxjoy->reverb(interleaved, stop);
+            const auto wet = torch::from_blob(const_cast<float*>(wet_samples.data()), {2, frames},
+                                              torch::kFloat32).clone();
             detail::check_audio_batch_stop(stop);
             write(vocal_dir, std::format("{}_main_vocal.{}", name, extension), audio - wet, false);
             write(instrument_dir, std::format("{}_others.{}", name, extension), wet, false);

@@ -1,6 +1,4 @@
 module;
-#include <torch/types.h>
-
 #include <cstring>
 
 module rvc.io.detail.pickle_reader;
@@ -198,7 +196,7 @@ void PickleReader::persistent_load(const Value& spec) {
     const std::string key = items[2].as_string();
     const std::string location = items[3].as_string();
     const int64_t numel = items[4].as_int();
-    push(Value::tensor(loader_(storage_class, key, numel, location)));
+    push(loader_(storage_class, key, numel, location));
 }
 
 Value PickleReader::reduce(Value callable, Value args) {

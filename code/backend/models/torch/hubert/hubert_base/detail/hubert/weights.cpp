@@ -2,10 +2,10 @@ module;
 #include <torch/types.h>
 
 #include <ATen/ops/_weight_norm.h>
+#include "backend/models/torch/rvc/common/src/models/weight_utils.h"
 
 module voc.models.hubert.hubert_base.detail.hubert.weights;
 import std;
-import rvc.models.weight_utils;
 
 extern "C++" {
 namespace rvc::models::detail::hubert {

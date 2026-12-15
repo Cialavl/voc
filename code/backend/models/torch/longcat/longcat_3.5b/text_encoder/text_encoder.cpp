@@ -1,10 +1,10 @@
 module;
 #include <torch/script.h>
+#include "../../../../../inference/backends/torch/script.h"
 #include <sentencepiece_processor.h>
 
 module tvlib.longcat.text_encoder;
 import std;
-import voc.inference.backends.torch.script;
 
 extern "C++" {
 namespace tvlib::detail {

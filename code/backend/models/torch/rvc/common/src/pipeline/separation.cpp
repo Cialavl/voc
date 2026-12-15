@@ -1,11 +1,12 @@
 module;
 #include <torch/torch.h>
 
-module rvc.pipeline;
+module rvc.pipeline.separation;
 import std;
 import rvc.core;
 import rvc.core.api;
 import rvc.io;
+import rvc.io.format;
 import rvc.models.dml;
 import rvc.models.separation_model;
 

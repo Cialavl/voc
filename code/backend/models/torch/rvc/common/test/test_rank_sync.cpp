@@ -1,13 +1,15 @@
 #include <torch/types.h>
 #include <torch/torch.h>
 
+#include "../../../../../inference/backends/torch/training/parallel.h"
+
 import std;
 import rvc.training.api;
 import rvc.testing;
 
 int main() try {
     using rvc::train::detail::BucketSampler;
-    using rvc::train::detail::ReplicaGroup;
+    using voc::torch_backend::ReplicaGroup;
     const std::vector<int64_t> lengths{100,101,140,190,200,201,900,901};
     BucketSampler sampler(lengths,2,2);
     auto left = sampler.order(0,12), right = sampler.order(1,12);

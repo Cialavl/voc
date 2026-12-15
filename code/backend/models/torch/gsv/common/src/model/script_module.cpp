@@ -2,9 +2,9 @@
 // gsv_cpp —— src/model/script_module.cpp
 // ============================================================================
 #include <torch/script.h>
+#include "../../../../../../inference/backends/torch/script.h"
 #include <torch/torch.h>
 import std;
-import voc.inference.backends.torch.script;
 import gsv.model.api;
 import gsv.utf8.paths;
 import gsv.torch_environment;

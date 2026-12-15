@@ -1,32 +1,36 @@
-module voc.inference.service.gsv.synthesis_session;
 import std;
 import gsv;
+import voc.compute.gsv.synthesis_service;
 import voc.inference.service.gsv;
+import voc.inference.service.gsv.cpu_session;
 import voc.tasks.tasks;
+#include "detail/contract_adapter.h"
 
 namespace voc::inference {
 namespace {
 
-gsv::Stage cuda_stage(int stage) {
+::voc::compute::gsv::Stage cuda_stage(int stage) {
+    using Contract = ::voc::compute::gsv::Stage;
     switch (stage) {
-    case 0: return gsv::Stage::Loading;
-    case 1: return gsv::Stage::PreparingReference;
-    case 2: return gsv::Stage::Synthesizing;
-    case 3: return gsv::Stage::Saving;
-    case 4: return gsv::Stage::Done;
-    case 5: return gsv::Stage::Failed;
-    case 6: return gsv::Stage::Cancelled;
-    default: return gsv::Stage::Idle;
+    case 0: return Contract::Loading;
+    case 1: return Contract::PreparingReference;
+    case 2: return Contract::Synthesizing;
+    case 3: return Contract::Saving;
+    case 4: return Contract::Done;
+    case 5: return Contract::Failed;
+    case 6: return Contract::Cancelled;
+    default: return Contract::Idle;
     }
 }
 
-gsv::Level cuda_log_level(int level) {
+::voc::compute::gsv::Level cuda_log_level(int level) {
+    using Contract = ::voc::compute::gsv::Level;
     switch (level) {
-    case 1: return gsv::Level::Stage;
-    case 3: return gsv::Level::Warning;
-    case 4: return gsv::Level::Error;
-    case 5: return gsv::Level::Success;
-    default: return gsv::Level::Info;
+    case 1: return Contract::Stage;
+    case 3: return Contract::Warning;
+    case 4: return Contract::Error;
+    case 5: return Contract::Success;
+    default: return Contract::Info;
     }
 }
 
@@ -34,9 +38,10 @@ struct CudaTask {
     CudaTask(std::stop_token token, std::mutex& mutex, GsvCudaUpdate& update)
         : stop(token), mutex(mutex), update(update) {}
 
-    void publish(gsv::Event event) {
+    void publish(::voc::compute::gsv::Event event) {
         const std::lock_guard lock(mutex);
-        if (event.kind == gsv::Event::Kind::Log && event.level == gsv::Level::Error)
+        if (event.kind == ::voc::compute::gsv::Event::Kind::Log &&
+            event.level == ::voc::compute::gsv::Level::Error)
             error = event.text;
         update.events.push_back(std::move(event));
     }
@@ -45,21 +50,25 @@ struct CudaTask {
         return {
             [](void* user, int level, const char* text) {
                 static_cast<CudaTask*>(user)->publish(
-                    {.kind = gsv::Event::Kind::Log, .level = cuda_log_level(level), .text = text ? text : ""});
+                    {.kind = ::voc::compute::gsv::Event::Kind::Log, .level = cuda_log_level(level),
+                     .text = text ? text : ""});
             },
             [](void* user, int stage, int percent) {
                 auto& task = *static_cast<CudaTask*>(user);
                 const std::lock_guard lock(task.mutex);
                 task.update.percent = percent;
-                task.update.events.push_back({.kind = gsv::Event::Kind::Stage, .stage = cuda_stage(stage)});
+                task.update.events.push_back(
+                    {.kind = ::voc::compute::gsv::Event::Kind::Stage, .stage = cuda_stage(stage)});
             },
             [](void* user) { return static_cast<CudaTask*>(user)->stop.stop_requested() ? 1 : 0; },
             [](void* user, int index, int count, double seconds) {
                 static_cast<CudaTask*>(user)->publish(
-                    {.kind = gsv::Event::Kind::Chunk, .chunk_index = index, .chunk_count = count, .seconds = seconds});
+                    {.kind = ::voc::compute::gsv::Event::Kind::Chunk, .chunk_index = index,
+                     .chunk_count = count, .seconds = seconds});
             },
             [](void* user, const std::int16_t* pcm, std::uint64_t count, int sample_rate, int last) {
-                gsv::Event event{.kind = gsv::Event::Kind::Audio, .sample_rate = sample_rate, .last = last != 0};
+                ::voc::compute::gsv::Event event{
+                    .kind = ::voc::compute::gsv::Event::Kind::Audio, .sample_rate = sample_rate, .last = last != 0};
                 if (pcm && count) event.samples.assign(pcm, pcm + count);
                 static_cast<CudaTask*>(user)->publish(std::move(event));
             },
@@ -92,26 +101,36 @@ bool GsvSynthesisSession::probe(const std::string& hint, std::string& error) {
     return session.available(hint, error);
 }
 
-GsvStart GsvSynthesisSession::submit(gsv::Request request, gsv::WeightSources weights, GsvCpuMode mode,
-                                    const std::string& hint) {
+GsvStart GsvSynthesisSession::submit(::voc::compute::gsv::Request request,
+                                     ::voc::compute::gsv::WeightSources weights, GsvCpuMode mode,
+                                     const std::string& hint) {
     return start(std::move(request), std::move(weights), mode, hint, false);
 }
 
-GsvStart GsvSynthesisSession::preload(gsv::Request request, gsv::WeightSources weights, const std::string& hint) {
+GsvStart GsvSynthesisSession::preload(::voc::compute::gsv::Request request,
+                                      ::voc::compute::gsv::WeightSources weights, const std::string& hint) {
     return start(std::move(request), std::move(weights), GsvCpuMode::Complete, hint, true);
 }
 
-GsvStart GsvSynthesisSession::start(gsv::Request request, gsv::WeightSources weights, GsvCpuMode mode,
-                                   const std::string& hint, bool preload) {
+GsvStart GsvSynthesisSession::start(::voc::compute::gsv::Request request,
+                                    ::voc::compute::gsv::WeightSources weights, GsvCpuMode mode,
+                                    const std::string& hint, bool preload) {
     if (!impl_ || busy()) return {};
     auto& impl = *impl_;
     GsvStart result;
     if (request.use_cuda) {
         if (!impl.gpu.available(hint, result.detail))
             result.fallback = preload ? GsvFallback::Preload : GsvFallback::Unavailable;
+        else if (const auto policy_error =
+                     impl.gpu.check_device_policy(request.device_index, request.automatic_device);
+                 !policy_error.empty()) {
+            // R14：旧插件没有设备策略入口时，显式设备请求必须报明确原因，不能静默改自动。
+            result.fallback = GsvFallback::Unavailable;
+            result.detail = policy_error;
+        }
         else if (preload && !impl.gpu.supports_preload())
             result.fallback = GsvFallback::Preload;
-        else if (!preload && weights != gsv::WeightSources{} && !impl.gpu.supports_weights())
+        else if (!preload && weights != ::voc::compute::gsv::WeightSources{} && !impl.gpu.supports_weights())
             result.fallback = GsvFallback::Weights;
         else if (mode == GsvCpuMode::Semantic && !impl.gpu.supports_semantic())
             result.fallback = GsvFallback::Semantic;
@@ -134,8 +153,10 @@ GsvStart GsvSynthesisSession::start(gsv::Request request, gsv::WeightSources wei
                 int status = 1;
                 try {
                     if (!stop.stop_requested()) {
-                        status = preload ? impl.gpu.preload(request, weights, task.callbacks()) :
-                            impl.gpu.run(request, weights, mode == GsvCpuMode::Fragment,
+                        const auto model_request = detail::to_model(request);
+                        const auto model_weights = detail::to_model(weights);
+                        status = preload ? impl.gpu.preload(model_request, model_weights, task.callbacks()) :
+                            impl.gpu.run(model_request, model_weights, mode == GsvCpuMode::Fragment,
                                          mode == GsvCpuMode::Semantic, task.callbacks());
                     }
                 } catch (const std::exception& error) {
@@ -145,9 +166,20 @@ GsvStart GsvSynthesisSession::start(gsv::Request request, gsv::WeightSources wei
                     status = -1;
                 }
                 const bool cancelled = status == 1 || (preload && stop.stop_requested() && status == 0);
+                const int actual_device = impl.gpu.actual_device();
                 const std::lock_guard lock(impl.mutex);
-                impl.update.result = gsv::Result{.ok = status == 0 && !cancelled, .cancelled = cancelled,
-                    .error = std::move(task.error), .out_wav = preload ? std::string{} : request.out_wav};
+                impl.update.result = ::voc::compute::gsv::Result{.ok = status == 0 && !cancelled,
+                    .cancelled = cancelled, .error = std::move(task.error),
+                    .out_wav = preload ? std::string{} : request.out_wav};
+                impl.update.result->device_index = actual_device;
+                impl.update.result->device =
+                    actual_device >= 0 ? std::format("cuda:{}", actual_device) : std::string("unknown");
+                if (status == 0 && !cancelled) {
+                    impl.update.events.push_back(
+                        {.kind = ::voc::compute::gsv::Event::Kind::Log,
+                         .level = ::voc::compute::gsv::Level::Info,
+                         .text = std::format("GPU 实际执行设备：{}", impl.update.result->device)});
+                }
             });
             impl.cuda_active = true;
             result.started = true;
@@ -185,6 +217,11 @@ void GsvSynthesisSession::cancel() {
 void GsvSynthesisSession::close() {
     cancel();
     impl_.reset();
+}
+
+std::string gsv_caption(std::string_view native_caption) {
+    const std::string key(native_caption);
+    return std::string(::gsv::i18n::gsv_caption(key.c_str()));
 }
 
 }

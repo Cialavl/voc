@@ -3,9 +3,10 @@ module;
 
 #include <cstring>
 
-module voc.models.onnxruntime.features;
+module rvc.models.dml;
 import std;
 import voc.inference.backends.onnxruntime;
+#include "backend/models/onnxruntime/detail/features.h"
 
 namespace voc::models::onnx_features {
 torch::Tensor copy_float_output(const onnxruntime::Value& output, std::string_view what) {

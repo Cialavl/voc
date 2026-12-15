@@ -4,6 +4,8 @@ EXPORTS
     gsv_gpu_create
     gsv_gpu_destroy
     gsv_gpu_set_frontend
+    gsv_gpu_set_device_policy
+    gsv_gpu_actual_device
     gsv_gpu_load_weights
     gsv_gpu_run
     gsv_gpu_run_v2

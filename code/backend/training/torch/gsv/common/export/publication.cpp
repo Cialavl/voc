@@ -5,12 +5,16 @@ module gsv.training.publication;
 import std;
 import gsv.core;
 import voc.foundation.paths;
-import gsv.utf8.paths;
+import voc.foundation.text;
 
 extern "C++" {
 namespace gsv::train {
 namespace {
 namespace fs = std::filesystem;
+
+// 业务层只依赖 foundation 的 UTF-8/路径转换，不再 import 模型运行时 gsv.utf8.paths。
+fs::path to_path(std::string_view text) { return voc::to_path(text); }
+std::string to_utf8(const fs::path& path) { return voc::wide_to_utf8(path.wstring()); }
 
 std::wstring nonce() {
     static std::atomic<unsigned> counter{0};
@@ -66,7 +70,7 @@ fs::path publish_inference_weight(const fs::path& saved, const fs::path& directo
         ? voc::to_path(voc::find_workspace_root()) / "training/gsv" / std::format("{}_weights_{}", family, version)
         : directory;
     fs::create_directories(dir);
-    const auto target = dir / utf8::to_path(filename);
+    const auto target = dir / to_path(filename);
     if (fs::exists(target) && fs::equivalent(saved,target)) return target;
     const auto temp = dir / (L".gsv-saving-" + nonce() + L".tmp");
     try {
@@ -84,13 +88,38 @@ fs::path publish_inference_weight(const fs::path& saved, const fs::path& directo
 void prune_training_checkpoints(const fs::path& keep, std::string_view prefix, std::string_view suffix) {
     for (const auto& entry : fs::directory_iterator(keep.parent_path())) {
         if (entry.path() == keep || !entry.is_regular_file() || entry.is_symlink()) continue;
-        const auto name = utf8::to_utf8(entry.path().filename());
+        const auto name = to_utf8(entry.path().filename());
         if (!name.starts_with(prefix) || !name.ends_with(suffix) || name.size() <= prefix.size() + suffix.size()) continue;
         const auto digits = std::string_view(name).substr(prefix.size(), name.size() - prefix.size() - suffix.size());
         if (!std::ranges::all_of(digits, [](char c) { return c >= '0' && c <= '9'; })) continue;
         std::error_code error;
         fs::remove(entry.path(), error);
-        if (error) log::warn("无法清理旧训练检查点：{} ({})", utf8::to_utf8(entry.path()), error.value());
+        if (error) log::warn("无法清理旧训练检查点：{} ({})", to_utf8(entry.path()), error.value());
+    }
+}
+
+void prune_lightning_s1_checkpoints(const fs::path& keep) {
+    constexpr std::string_view prefix = "epoch=";
+    constexpr std::string_view marker = "-step=";
+    constexpr std::string_view suffix = ".ckpt";
+    const auto digits = [](std::string_view text) {
+        return !text.empty() && std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
+    };
+    for (const auto& entry : fs::directory_iterator(keep.parent_path())) {
+        if (entry.path() == keep || !entry.is_regular_file() || entry.is_symlink()) continue;
+        const auto name = to_utf8(entry.path().filename());
+        if (!name.starts_with(prefix) || !name.ends_with(suffix)) continue;
+        const auto step_position = name.find(marker, prefix.size());
+        if (step_position == std::string::npos) continue;
+        const auto step_begin = step_position + marker.size();
+        if (name.size() <= step_begin + suffix.size()) continue;
+        const std::string_view text(name);
+        const auto epoch_text = text.substr(prefix.size(), step_position - prefix.size());
+        const auto step_text = text.substr(step_begin, name.size() - step_begin - suffix.size());
+        if (!digits(epoch_text) || !digits(step_text)) continue;
+        std::error_code error;
+        fs::remove(entry.path(), error);
+        if (error) log::warn("无法清理旧 Lightning 检查点：{} ({})", to_utf8(entry.path()), error.value());
     }
 }
 

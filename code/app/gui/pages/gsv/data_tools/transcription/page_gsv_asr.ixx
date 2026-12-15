@@ -1,6 +1,7 @@
 export module voc.gui.pages.gsv.data_tools.transcription.page_gsv_asr;
 import std;
 import mkui;
+import voc.gui.pages.gsv.gsv_i18n;
 import voc.gui.desktop_state;
 export import voc.gui.components;
 export import voc.gui.shared_page_layout_templates.form_with_results;
@@ -10,27 +11,68 @@ export extern "C++" {
 
 namespace voc::ui {
 
+namespace gsv_asr_ui {
+using namespace Mk::ui;
+using Mk::ui::button;
+using Mk::ui::card;
+using forms::formCard;
+
+inline auto backendOptionsUI() {
+    return row("asrBackends"_id).children(
+        label("backendLabel"_id, gsv_caption("引擎", "ASR 模型")),
+        combo("backend"_id),
+        label("sizeLabel"_id, gsv_caption("模型", "ASR 模型尺寸")),
+        combo("size"_id),
+        label("precisionLabel"_id, gsv_caption("精度", "数据类型精度")),
+        combo("precision"_id));
+}
+
+inline auto parametersUI() {
+    return row("asrParameters"_id).children(
+        label("languageLabel"_id, gsv_caption("语言", "ASR 语言设置")),
+        combo("language"_id),
+        label("deviceLabel"_id, gsv_caption("设备")),
+        combo("device"_id),
+        checkBox("vadEnabled"_id));
+}
+
+inline auto actionsUI() {
+    return row("asrActions"_id).children(button("run"_id, gsv_caption("开始识别", "语音识别")), button("cancel"_id, gsv_caption("取消")));
+}
+
+inline auto formUI() {
+    return column("asrForm"_id).children(
+        customWidget("title"_id, [] { return SectionTitle{}; }),
+        customWidget("input"_id, [] { return PathRow{}; }),
+        backendOptionsUI(),
+        customWidget("model"_id, [] { return PathRow{}; }),
+        customWidget("ct2Model"_id, [] { return PathRow{}; }),
+        customWidget("funasrModel"_id, [] { return PathRow{}; }),
+        customWidget("output"_id, [] { return PathRow{}; }),
+        parametersUI(),
+        customWidget("vad"_id, [] { return PathRow{}; }),
+        actionsUI(),
+        progressBar("progress"_id),
+        textWrapped("status"_id),
+        customWidget("manifest"_id, [] { return PathRow{}; }));
+}
+
+inline auto layout() {
+    return formCard("asrCard"_id, "asrScroll"_id, formUI());
+}
+
+} // namespace gsv_asr_ui
+
 struct GsvAsrPanel {
-    explicit GsvAsrPanel(DesktopApp& app);
+    void bind(DesktopApp& app);
     void draw(const Rect& rect);
     std::string last_manifest() const;
 
+    void visitChildren(auto visit) { visit(panel_); }
+
 private:
-    using BackendOptions = mk::HBox<mk::Id("asrBackends"), mk::Label<mk::Id("backendLabel")>,
-        mk::Combo<mk::Id("backend")>, mk::Label<mk::Id("sizeLabel")>, mk::Combo<mk::Id("size")>,
-        mk::Label<mk::Id("precisionLabel")>, mk::Combo<mk::Id("precision")>>;
-    using Parameters = mk::HBox<mk::Id("asrParameters"),
-        mk::Label<mk::Id("languageLabel")>, mk::Combo<mk::Id("language")>,
-        mk::Label<mk::Id("deviceLabel")>, mk::Combo<mk::Id("device")>,
-        mk::CheckBox<mk::Id("vadEnabled")>>;
-    using Actions = mk::HBox<mk::Id("asrActions"), mk::Button<mk::Id("run")>, mk::Button<mk::Id("cancel")>>;
-    using Form = mk::VBox<mk::Id("asrForm"), SectionTitle<mk::Id("title")>,
-        PathRow<mk::Id("input")>, BackendOptions, PathRow<mk::Id("model")>, PathRow<mk::Id("ct2Model")>,
-        PathRow<mk::Id("funasrModel")>, PathRow<mk::Id("output")>,
-        Parameters, PathRow<mk::Id("vad")>, Actions, mk::ProgressBar<mk::Id("progress")>,
-        mk::TextWrapped<mk::Id("status")>, PathRow<mk::Id("manifest")>>;
-    ScrollableFormCard<mk::Id("asrCard"), mk::Id("asrScroll"), Form> panel_;
-    DesktopApp& app_;
+    decltype(Mk::ui::part(gsv_asr_ui::layout())) panel_{gsv_asr_ui::layout()};
+    DesktopApp* app_{};
     std::string input_, model_, ct2_model_, funasr_models_, output_, vad_;
     std::vector<std::string> languages_;
     std::vector<const char*> language_labels_;

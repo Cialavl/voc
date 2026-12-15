@@ -1,7 +1,6 @@
 #include <windows.h>
 
 // 生成记录页：mkui(wg2) 控件树实现。
-// 迁移前实现见 out/backup/ui-pre-mkui-20261115/pages_results.cpp。
 //
 // 结构约定：
 //   - 卡片 / 布局 / 按钮 / 信息行全部是 mkui 控件（持久化在 ResultsPage::root）；
@@ -19,6 +18,7 @@ import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc::ui {
+using Mk::ui::operator""_id;
 namespace {
 
 using namespace Mk::wg2;
@@ -45,31 +45,11 @@ std::string format_mmss(double seconds) {
 // ============ 按钮 / 进度条样式（与音色库页同款；每帧取主题色，换肤即时生效）============
 
 void apply_secondary_style(auto& button, float fs) {
-	const Palette& p = pal();
-	const bool light = is_light_theme();
-	WidgetStyle style;
-	style.rounding = fs * 0.45f;
-	style.borderSize = 1.0f;
-	style.background = light ? Vec4(0.10f, 0.12f, 0.18f, 0.055f) : Vec4(1.0f, 1.0f, 1.0f, 0.045f);
-	style.hovered = light ? Vec4(0.10f, 0.12f, 0.18f, 0.10f) : Vec4(1.0f, 1.0f, 1.0f, 0.10f);
-	style.active = light ? Vec4(0.10f, 0.12f, 0.18f, 0.14f) : Vec4(1.0f, 1.0f, 1.0f, 0.14f);
-	style.border = p.border;
-	style.text = p.text;
-	apply_button_style(button, style, fs);
+	apply_button_style(button, style_secondary(pal(), fs), fs);
 }
 
 void apply_primary_style(auto& button, float fs) {
-	const Palette& p = pal();
-	WidgetStyle style;
-	style.rounding = fs * 0.45f;
-	style.borderSize = 1.0f;
-	style.background = p.accent;
-	style.hovered = Vec4(std::min(1.0f, p.accent.x * 1.12f), std::min(1.0f, p.accent.y * 1.10f),
-		std::min(1.0f, p.accent.z * 1.02f), 1.0f);
-	style.active = Vec4(p.accent.x * 0.84f, p.accent.y * 0.84f, p.accent.z * 0.94f, 1.0f);
-	style.border = Vec4(p.accent.x, p.accent.y, p.accent.z, 0.0f);
-	style.text = Vec4(1.0f, 1.0f, 1.0f, 1.0f);
-	apply_button_style(button, style, fs);
+	apply_button_style(button, style_primary(pal(), fs), fs);
 }
 
 void apply_danger_style(auto& button, float fs) {
@@ -91,14 +71,7 @@ void apply_progress_style(auto& bar, float fs) {
 	WidgetStyle style;
 	style.rounding = fs * kBarH * 0.5f;
 	style.background = p.card_alt;
-	styleOf(bar) = style;
-}
-
-// ============ 模块输出过滤 ============
-
-// 输出目录按模块分开保存（out\longcat / out\gsv / out\rvc），ResultItem.module 由扫描时写入。
-bool result_matches_filter(const std::string& filter, const ResultItem& item) {
-	return filter.empty() || item.module == filter;
+	setStyle(bar, style);
 }
 
 // 时长：WAV 扫描时已知；FLAC/MP3/M4A 在选中解码后才知道
@@ -129,14 +102,6 @@ std::string result_audio_meta(const DesktopApp& app, const ResultItem& item) {
 	return buf;
 }
 
-std::vector<const ResultItem*> filtered_results(const DesktopApp& app) {
-	std::vector<const ResultItem*> out;
-	for (const ResultItem& item : app.results) {
-		if (result_matches_filter(app.results_filter, item)) out.push_back(&item);
-	}
-	return out;
-}
-
 const char* output_title(const std::string& filter) {
 	if (filter == "longcat") return "龙猫 · 输出";
 	if (filter == "gsv") return "GSV · 输出";
@@ -155,23 +120,20 @@ const char* output_empty_hint(const std::string& filter) {
 
 // 结果列表渲染回调（ChildRegion.body）：
 // 行内容与迁移前一致（播放/停止图标 + 文件名 + 秒数/体积 + 时间），滚动复用
-// widgets.h 的 ScrollList，滚动位置写回 app.result_scroll。
-void draw_result_list(DesktopApp& app) {
+void draw_result_list(DesktopApp& app, ResultsPage::ListState& state, std::span<const ResultItem* const> visible) {
+	auto& list = state.list;
 	const Palette& p = pal();
 	const float fs = metrics::fontSize();
 	Canvas dl = Canvas::window();
 	const Rect view = metrics::screenContentRect();
 
-	const std::vector<const ResultItem*> visible = filtered_results(app);
 	if (visible.empty()) {
-		empty_state(view, static_cast<int>(Icon::History), "还没有生成记录", output_empty_hint(app.results_filter));
+		empty_state(view, static_cast<int>(Icon::History), "还没有生成记录", output_empty_hint(app.output_filter()));
 		return;
 	}
 
 	const float row_h = fs * 4.0f;
 	const float total_h = row_h * static_cast<float>(visible.size());
-	static ScrollList list;   // 持久化：滚动条拖拽状态跨帧保持
-	list.scroll = app.result_scroll;
 	const Rect content = scroll_begin("##vocResultList", view, total_h, list, dl);
 
 	for (int i = 0; i < static_cast<int>(visible.size()); ++i) {
@@ -221,10 +183,12 @@ void draw_result_list(DesktopApp& app) {
 		text_right(dl, row, stamp, rgba(p.text_dim), fs * 0.75f, fs * 0.75f);
 
 		if (hovered) mk::setCursor(mk::Cursor::Hand);
-		if (pressed) app.select_result(item.path);
+		if (pressed) {
+			state.selection = item.path;
+			app.select_result(item.path);
+		}
 	}
 	scroll_end(dl);
-	app.result_scroll = list.scroll;
 }
 
 // 预览头渲染回调：文件名（大一号，与音色库详情卡同一层级）
@@ -295,62 +259,82 @@ void draw_preview_empty(DesktopApp&) {
 
 } // namespace
 
-ResultsPage::ResultsPage(DesktopApp& a) : app(&a) {
-	const float fs = mk::metrics::fontSize();
-	const int regionFlags = mk::WinNoBackground | mk::WinNoScrollbar | mk::WinNoScrollWithMouse;
+ResultsPage::ResultsPage() = default;
+ResultsPage::~ResultsPage() = default;
+
+void ResultsPage::sync_list(bool entering) {
+	auto& a = *app;
+	auto& state = lists[a.output_filter()];
+	if (!entering && current == &state) return;
+	current = &state;
+	state.list.dragging = false;
+	const auto saved = std::ranges::find(a.results, state.selection, &ResultItem::path);
+	const ResultItem* item = saved != a.results.end() && a.shows_result(*saved) ? &*saved : a.result();
+	if (!item || !a.shows_result(*item)) {
+		const auto first = std::ranges::find_if(a.results, [&a](const auto& entry) { return a.shows_result(entry); });
+		if (first == a.results.end()) {
+			state = {};
+			return;
+		}
+		item = &*first;
+	}
+	state.selection = item->path;
+	if (a.selected_result == item->path && a.clip_path == item->path) return;
+	if (a.clip_playing) {
+		stop_playback();
+		a.clip_playing = false;
+	}
+	a.select_result(item->path);
+}
+
+void ResultsPage::bind(DesktopApp& a) {
+	app = &a;
+	const int regionFlags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 
 	root.marginX = 0.0f;
 	root.marginY = 0.0f;
-	root.spacing = fs * 0.9f;
-	mk::setStretch(root.at<mk::Id("resListCard")>(), 1.06f);
-	mk::setStretch(root.at<mk::Id("resPreviewCard")>(), 1.0f);
+	mk::setStretch(root["resListCard"_id], 1.06f);
+	mk::setStretch(root["resPreviewCard"_id], 1.0f);
 
 	// —— 左：生成记录列表卡 ——
 	{
-		auto& card = root.at<mk::Id("resListCard")>();
-		style_card(card, fs);
+		auto& card = root["resListCard"_id];
 
-		auto& col = card.child;
-		col.spacing = fs * 0.55f;
+		auto& col = card["resListCol"_id];
 
-		auto& head = col.at<mk::Id("resListHead")>();
-		head.spacing = fs * 0.35f;
-		head.at<mk::Id("resListTitle")>().title = "生成记录";
-		mk::setStretch(head.at<mk::Id("resListGrow")>(), 1.0f);
+		auto& head = col["resListHead"_id];
+		head["resListTitle"_id].title = "生成记录";
+		mk::setStretch(head["resListGrow"_id], 1.0f);
 
-		auto& openDir = head.at<mk::Id("resOpenDir")>();
-		openDir.label = "打开输出目录";
-		openDir.onClick = [&a] {
+		auto& openDir = head["resOpenDir"_id];
+		openDir.onClick([&a] {
 			std::string dir = a.cfg.output_dir;
-			if (!a.results_filter.empty()) dir = path_join(dir, a.results_filter);
+			if (!a.output_filter().empty()) dir = path_join(dir, a.output_filter());
 			open_path(a, dir);
-		};
+		});
 
-		auto& refresh = head.at<mk::Id("resRefresh")>();
-		refresh.label = "刷新列表";
-		refresh.onClick = [&a] {
+		auto& refresh = head["resRefresh"_id];
+		refresh.onClick([&a] {
 			a.rescan_results();
 			a.toast("生成记录已刷新");
-		};
+		});
 
-		auto& body = col.at<mk::Id("resListBody")>();
+		auto& body = col["resListBody"_id];
 		body.idname = "vocResultsList";
 		body.border = false;
 		body.padding = Vec2(0.0f, 0.0f);
 		body.flags = regionFlags;
 		mk::setStretch(body, 1.0f);
-		body.body = [&a](const Vec2&) { draw_result_list(a); };
+		body.body = [this](const Vec2&) { draw_result_list(*app, *current, visible); };
 	}
 
 	// —— 右：预览卡 ——
 	{
-		auto& card = root.at<mk::Id("resPreviewCard")>();
-		style_card(card, fs);
+		auto& card = root["resPreviewCard"_id];
 
-		auto& col = card.child;
-		col.spacing = fs * 0.55f;
+		auto& col = card["resPreviewCol"_id];
 
-		auto& empty = col.at<mk::Id("resPreviewEmpty")>();
+		auto& empty = col["resPreviewEmpty"_id];
 		empty.idname = "vocResultEmpty";
 		empty.border = false;
 		empty.padding = Vec2(0.0f, 0.0f);
@@ -358,69 +342,66 @@ ResultsPage::ResultsPage(DesktopApp& a) : app(&a) {
 		mk::setStretch(empty, 1.0f);
 		empty.body = [&a](const Vec2&) { draw_preview_empty(a); };
 
-		auto& body = col.at<mk::Id("resPreviewBody")>();
-		body.spacing = fs * 0.55f;
+		auto& body = col["resPreviewBody"_id];
 
 		// 文件名（自绘：大一号，与音色库详情卡同名号）
-		auto& name = body.at<mk::Id("resName")>();
+		auto& name = body["resName"_id];
 		name.idname = "vocResultName";
 		name.border = false;
 		name.padding = Vec2(0.0f, 0.0f);
 		name.flags = regionFlags;
-		mk::sizeOf(name).fixedHEm = kNameRowH;
+		mk::setSizeOverrides(name, {.fixedHEm = kNameRowH});
 		name.body = [&a](const Vec2&) { draw_preview_head(a); };
 
-		auto& meta = body.at<mk::Id("resMeta")>();
+		auto& meta = body["resMeta"_id];
 		meta.idname = "vocResultMeta";
 		meta.border = false;
 		meta.padding = Vec2(0.0f, 0.0f);
 		meta.flags = regionFlags;
-		mk::sizeOf(meta).fixedHEm = kMetaRowH;
+		mk::setSizeOverrides(meta, {.fixedHEm = kMetaRowH});
 		meta.body = [&a](const Vec2&) { draw_meta_chips(a); };
 
-		auto& wave = body.at<mk::Id("resWave")>();
+		auto& wave = body["resWave"_id];
 		wave.idname = "vocResultWave";
 		wave.border = false;
 		wave.padding = Vec2(0.0f, 0.0f);
 		wave.flags = regionFlags;
-		mk::sizeOf(wave).fixedHEm = kWaveRowH;
+		mk::setSizeOverrides(wave, {.fixedHEm = kWaveRowH});
 		wave.body = [&a](const Vec2&) { draw_wave(a); };
 
 		// 试听进度行：播放中 = 左「00:03」+ ProgressBar + 右「00:09」；未播放 = 时长 / 采样率信息行
 		// margin 归零 → 进度行与上方波形同宽，左右时间贴齐卡片内容区
-		auto& player = body.at<mk::Id("resPlayer")>();
+		auto& player = body["resPlayer"_id];
 		player.marginX = 0.0f;
 		player.marginY = 0.0f;
-		mk::sizeOf(player).fixedHEm = kPlayerRowH;
+		mk::setSizeOverrides(player, {.fixedHEm = kPlayerRowH});
 
-		auto& played = player.at<mk::Id("resPlayed")>();
+		auto& played = player["resPlayed"_id];
 		played.textColor = mk::ColorSlot::TextDisabled;
-		mk::sizeOf(played).fixedHEm = 1.0f;
+		mk::setSizeOverrides(played, {.fixedHEm = 1.0f});
 
-		auto& total = player.at<mk::Id("resTotal")>();
+		auto& total = player["resTotal"_id];
 		total.textColor = mk::ColorSlot::TextDisabled;
-		mk::sizeOf(total).fixedHEm = 1.0f;
+		mk::setSizeOverrides(total, {.fixedHEm = 1.0f});
 
-		auto& bar = player.at<mk::Id("resProgress")>();
+		auto& bar = player["resProgress"_id];
 		bar.fractionFn = [&a] { return playback_progress(); };
 		mk::setStretch(bar, 1.0f);
-		mk::sizeOf(bar).fixedHEm = kBarH;
+		mk::setSizeOverrides(bar, {.fixedHEm = kBarH});
 		// 同音色库：细条放不下默认百分比文字，用空格顶掉（左右已有时间标签）
 		bar.overlay = " ";
 
-		auto& time = player.at<mk::Id("resTime")>();
+		auto& time = player["resTime"_id];
 		time.textColor = mk::ColorSlot::TextDisabled;
-		mk::sizeOf(time).fixedHEm = 1.0f;
+		mk::setSizeOverrides(time, {.fixedHEm = 1.0f});
 
-		auto& actions = body.at<mk::Id("resActions")>();
-		actions.spacing = fs * 0.45f;
+		auto& actions = body["resActions"_id];
 
-		auto& play = actions.at<mk::Id("resPlay")>();
-		play.label = "播放";
-		play.onClick = [this] {
+		auto& play = actions["resPlay"_id];
+		play.onClick([this] {
 			DesktopApp& a = *app;
 			const ResultItem* r = a.result();
-			if (!r) return;
+			if (!r || !a.shows_result(*r)) return;
 			if (a.clip_playing && a.clip_path == r->path) {
 				stop_playback();
 				a.clip_playing = false;
@@ -428,33 +409,32 @@ ResultsPage::ResultsPage(DesktopApp& a) : app(&a) {
 			}
 			std::string error;
 			if (!a.start_result_playback(error)) a.toast(error);
-		};
+		});
 
-		auto& openFolder = actions.at<mk::Id("resOpenFolder")>();
-		openFolder.label = "所在目录";
-		openFolder.onClick = [&a] {
-			open_path(a, a.cfg.output_dir);
-		};
+		auto& openFolder = actions["resOpenFolder"_id];
+		openFolder.onClick([&a] {
+			if (const auto* item = a.result(); item && a.shows_result(*item))
+				open_path(a, path_parent(item->path));
+		});
 
-		auto& del = actions.at<mk::Id("resDelete")>();
-		del.label = "删除";
-		del.onClick = [this] {
+		auto& del = actions["resDelete"_id];
+		del.onClick([this] {
 			const ResultItem* r = app->result();
-			if (!r) return;
+			if (!r || !app->shows_result(*r)) return;
 			pending_delete = r->path;
 			confirm.text = path_filename(pending_delete);
 			confirm.open = true;
-		};
+		});
 
-		body.at<mk::Id("resEngine")>().key = "引擎";
-		body.at<mk::Id("resEngine")>().value = "内置 · C++ / LibTorch";
-		body.at<mk::Id("resRate")>().key = "采样率";
-		body.at<mk::Id("resRate")>().value = "24000 Hz · 16 bit";
-		body.at<mk::Id("resWhere")>().key = "保存位置";
+		body["resEngine"_id].key = "引擎";
+		body["resEngine"_id].value = "内置 · C++ / LibTorch";
+		body["resRate"_id].key = "采样率";
+		body["resRate"_id].value = "24000 Hz · 16 bit";
+		body["resWhere"_id].key = "保存位置";
 
-		body.at<mk::Id("resPath")>().textColor = mk::ColorSlot::TextDisabled;
+		body["resPath"_id].textColor = mk::ColorSlot::TextDisabled;
 
-		mk::setStretch(body.at<mk::Id("resFill")>(), 1.0f);
+		mk::setStretch(body["resFill"_id], 1.0f);
 	}
 
 	// —— 删除确认框：mkui ConfirmDialog ——
@@ -478,6 +458,7 @@ ResultsPage::ResultsPage(DesktopApp& a) : app(&a) {
 			app->clip_path.clear();
 		}
 		app->selected_result.clear();
+		current->selection.clear();
 		app->rescan_results();
 		app->toast("已删除生成结果");
 		pending_delete.clear();
@@ -488,19 +469,26 @@ ResultsPage::ResultsPage(DesktopApp& a) : app(&a) {
 void ResultsPage::draw(const Rect& r) {
 	if (!app) return;
 	DesktopApp& a = *app;
+	// PageBook 的侧栏点击可在导航同步之前绘制新页面。
+	if (destination == a.page && !current) sync_list(true);
+	if (!current || (a.page != screen::Results && a.page != screen::ModuleResults)) return;
 	const float fs = mk::metrics::fontSize();
 	const ResultItem* sel = a.result();
-	const std::vector<const ResultItem*> visible = filtered_results(a);
+	if (sel && !a.shows_result(*sel)) sel = nullptr;
+	if (sel) current->selection = sel->path;
+	for (const auto& item : a.results) {
+		if (a.shows_result(item)) visible.push_back(&item);
+	}
 
 	// —— 逐帧同步（字号 / 主题 / 选中项会变）；卡片内外边距统一走 style_card ——
 	root.spacing = fs * 0.9f;
 
-	auto& listCard = root.at<mk::Id("resListCard")>();
+	auto& listCard = root["resListCard"_id];
 	style_card(listCard, fs);
-	listCard.child.spacing = fs * 0.55f;
-	auto& listHead = listCard.child.at<mk::Id("resListHead")>();
+	listCard["resListCol"_id].spacing = fs * 0.55f;
+	auto& listHead = listCard["resListCol"_id]["resListHead"_id];
 	listHead.spacing = fs * 0.35f;
-	listHead.at<mk::Id("resListTitle")>().title = output_title(a.results_filter);
+	listHead["resListTitle"_id].title = output_title(a.output_filter());
 	// 副标题：文件数 + 总体积 + 格式（≤3 种时列出，避免标题行被撑开）
 	std::uint64_t total_bytes = 0;
 	std::set<std::string> formats;
@@ -520,33 +508,27 @@ void ResultsPage::draw(const Rect& r) {
 			first = false;
 		}
 	}
-	listHead.at<mk::Id("resListTitle")>().subtitle = subtitle;
-	apply_secondary_style(listHead.at<mk::Id("resOpenDir")>(), fs);
-	apply_secondary_style(listHead.at<mk::Id("resRefresh")>(), fs);
+	listHead["resListTitle"_id].subtitle = subtitle;
+	apply_secondary_style(listHead["resOpenDir"_id], fs);
+	apply_secondary_style(listHead["resRefresh"_id], fs);
 
-	auto& previewCard = root.at<mk::Id("resPreviewCard")>();
+	auto& previewCard = root["resPreviewCard"_id];
 	style_card(previewCard, fs);
-	auto& previewCol = previewCard.child;
+	auto& previewCol = previewCard["resPreviewCol"_id];
 	previewCol.spacing = fs * 0.55f;
-	auto& previewBody = previewCol.at<mk::Id("resPreviewBody")>();
+	auto& previewBody = previewCol["resPreviewBody"_id];
 	previewBody.spacing = fs * 0.55f;
-
-	// 两列宽度按 1.06 : 1.0 固定，避免长路径 / 长文件名把预览列撑宽
-	const float usable = std::max(0.0f, r.w - root.spacing);
-	const float listW = usable * (1.06f / 2.06f);
-	mk::sizeOf(listCard).prefW = listW;
-	mk::sizeOf(previewCard).prefW = usable - listW;
 
 	// 预览显隐：有选中记录 → 预览内容；否则 → 空状态
 	mk::setVisible(previewBody, sel != nullptr);
-	mk::setVisible(previewCol.at<mk::Id("resPreviewEmpty")>(), sel == nullptr);
+	mk::setVisible(previewCol["resPreviewEmpty"_id], sel == nullptr);
 
 	// —— 试听进度行：播放中显示进度条 + 左右时间；未播放显示时长 / 采样率信息行 ——
-	auto& player = previewBody.at<mk::Id("resPlayer")>();
-	auto& played = player.at<mk::Id("resPlayed")>();
-	auto& total = player.at<mk::Id("resTotal")>();
-	auto& bar = player.at<mk::Id("resProgress")>();
-	auto& time = player.at<mk::Id("resTime")>();
+	auto& player = previewBody["resPlayer"_id];
+	auto& played = player["resPlayed"_id];
+	auto& total = player["resTotal"_id];
+	auto& bar = player["resProgress"_id];
+	auto& time = player["resTime"_id];
 	const bool playing = sel && a.clip_playing && a.clip_path == sel->path;
 	mk::setVisible(played, playing);
 	mk::setVisible(bar, playing);
@@ -557,8 +539,8 @@ void ResultsPage::draw(const Rect& r) {
 			// 左右时间标签等宽，进度数字变化时进度条宽度不抖
 			const float clock_w = std::max(mk::metrics::textSizeAt(fs, "88:88").x,
 				mk::metrics::textSizeAt(fs, "00:00").x) + fs * 0.25f;
-			mk::sizeOf(played).fixedW = clock_w;
-			mk::sizeOf(total).fixedW = clock_w;
+			mk::setSizeOverrides(played, {.fixedW = clock_w, .fixedHEm = 1.0f});
+			mk::setSizeOverrides(total, {.fixedW = clock_w, .fixedHEm = 1.0f});
 			const float seconds = result_duration(a, *sel);
 			played.text = format_mmss(static_cast<double>(playback_progress()) * seconds);
 			total.text = format_mmss(seconds);
@@ -576,22 +558,30 @@ void ResultsPage::draw(const Rect& r) {
 	}
 
 	// 动作按钮：主操作 / 次操作 / 危险操作，样式与音色库页一致
-	auto& actions = previewBody.at<mk::Id("resActions")>();
+	auto& actions = previewBody["resActions"_id];
 	actions.spacing = fs * 0.45f;
-	auto& play = actions.at<mk::Id("resPlay")>();
-	auto& openFolder = actions.at<mk::Id("resOpenFolder")>();
-	auto& del = actions.at<mk::Id("resDelete")>();
+	auto& play = actions["resPlay"_id];
+	auto& openFolder = actions["resOpenFolder"_id];
+	auto& del = actions["resDelete"_id];
 	play.label = playing ? "停止" : "播放";
 	apply_primary_style(play, fs);
 	apply_secondary_style(openFolder, fs);
 	apply_danger_style(del, fs);
 
-	previewBody.at<mk::Id("resWhere")>().value =
+	previewBody["resWhere"_id].value =
 		sel ? path_filename(path_parent(sel->path)) : path_filename(a.cfg.output_dir);
-	previewBody.at<mk::Id("resPath")>().text = sel ? sel->path : std::string();
-	previewBody.at<mk::Id("resRate")>().value = sel ? result_audio_meta(a, *sel) : std::string("—");
+	previewBody["resPath"_id].text = sel ? sel->path : std::string();
+	previewBody["resRate"_id].value = sel ? result_audio_meta(a, *sel) : std::string("—");
 
-	mk::layout(root, r);
+	if (visible.empty()) mk::layout(listCard, r);
+	else {
+		Rect list = r;
+		auto preview = r.w < fs * 39.f ? cut_bottom(list, r.h * .52f, fs * .8f)
+			: cut_right(list, std::min(r.w * .44f, fs * 29.f), fs * .8f);
+		mk::layout(listCard, list);
+		mk::layout(previewCard, preview);
+	}
+	visible.clear();
 	mk::layout(confirm, r);
 }
 

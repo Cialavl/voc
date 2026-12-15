@@ -1,6 +1,7 @@
 export module voc.gui.pages.gsv.data_tools.enhancement.page_gsv_enhance;
 import std;
 import mkui;
+import voc.gui.pages.gsv.gsv_i18n;
 import voc.gui.desktop_state;
 import voc.tasks.tasks;
 export import gsv;
@@ -12,32 +13,81 @@ export extern "C++" {
 
 namespace voc::ui {
 
+namespace gsv_enhance_ui {
+using namespace Mk::ui;
+using Mk::ui::button;
+using Mk::ui::card;
+using forms::formCard;
+
+inline auto modelsUI() {
+    return row("enhanceModels"_id).children(
+        label("presetLabel"_id, gsv_caption("模型预设")),
+        combo("preset"_id),
+        button("refresh"_id, gsv_caption("刷新", "刷新模型路径")));
+}
+
+inline auto parametersUI() {
+    return row("enhanceParameters"_id).children(
+        label("deviceLabel"_id, gsv_caption("设备")),
+        combo("device"_id),
+        label("formatLabel"_id, gsv_caption("输出格式", "导出文件格式")),
+        combo("format"_id));
+}
+
+inline auto qualityUI() {
+    return row("enhanceQuality"_id).children(
+        label("aggressionLabel"_id, gsv_caption("分离强度")),
+        sliderInt("aggression"_id),
+        label("bitrateLabel"_id, gsv_caption("输出码率")),
+        sliderInt("bitrate"_id));
+}
+
+inline auto stemsUI() {
+    return row("enhanceStems"_id).children(
+        checkBox("vocal"_id),
+        checkBox("instrument"_id));
+}
+
+inline auto actionsUI() {
+    return row("enhanceActions"_id).children(button("run"_id, ""), button("cancel"_id, gsv_caption("取消")));
+}
+
+inline auto formUI() {
+    return column("enhanceForm"_id).children(
+        customWidget("title"_id, [] { return SectionTitle{}; }),
+        customWidget("input"_id, [] { return PathRow{}; }),
+        customWidget("modelsDirectory"_id, [] { return PathRow{}; }),
+        modelsUI(),
+        customWidget("uvrWeight"_id, [] { return PathRow{}; }),
+        customWidget("roformerConfig"_id, [] { return PathRow{}; }),
+        customWidget("denoiseWeight"_id, [] { return PathRow{}; }),
+        stemsUI(),
+        customWidget("vocalOutput"_id, [] { return PathRow{}; }),
+        customWidget("instrumentOutput"_id, [] { return PathRow{}; }),
+        customWidget("denoiseOutput"_id, [] { return PathRow{}; }),
+        parametersUI(),
+        qualityUI(),
+        actionsUI(),
+        progressBar("progress"_id),
+        textWrapped("status"_id));
+}
+
+inline auto layout() {
+    return formCard("enhanceCard"_id, "enhanceScroll"_id, formUI());
+}
+
+} // namespace gsv_enhance_ui
+
 struct GsvEnhancePanel {
-	explicit GsvEnhancePanel(DesktopApp& app);
+	void bind(DesktopApp& app);
 	void draw(const Rect& rect, bool uvr);
 	void leave_presets();
 
+    void visitChildren(auto visit) { visit(panel_); }
+
 private:
-	using Models = mk::HBox<mk::Id("enhanceModels"),
-		mk::Label<mk::Id("presetLabel")>, mk::Combo<mk::Id("preset")>, mk::Button<mk::Id("refresh")>>;
-	using Parameters = mk::HBox<mk::Id("enhanceParameters"),
-		mk::Label<mk::Id("deviceLabel")>, mk::Combo<mk::Id("device")>,
-		mk::Label<mk::Id("formatLabel")>, mk::Combo<mk::Id("format")>>;
-	using Quality = mk::HBox<mk::Id("enhanceQuality"),
-		mk::Label<mk::Id("aggressionLabel")>, mk::SliderInt<mk::Id("aggression")>,
-		mk::Label<mk::Id("bitrateLabel")>, mk::SliderInt<mk::Id("bitrate")>>;
-	using Stems = mk::HBox<mk::Id("enhanceStems"),
-		mk::CheckBox<mk::Id("vocal")>, mk::CheckBox<mk::Id("instrument")>>;
-	using Actions = mk::HBox<mk::Id("enhanceActions"),
-		mk::Button<mk::Id("run")>, mk::Button<mk::Id("cancel")>>;
-	using Form = mk::VBox<mk::Id("enhanceForm"),
-		SectionTitle<mk::Id("title")>, PathRow<mk::Id("input")>,
-		PathRow<mk::Id("modelsDirectory")>, Models, PathRow<mk::Id("uvrWeight")>,
-		PathRow<mk::Id("roformerConfig")>, PathRow<mk::Id("denoiseWeight")>, Stems,
-		PathRow<mk::Id("vocalOutput")>, PathRow<mk::Id("instrumentOutput")>, PathRow<mk::Id("denoiseOutput")>,
-		Parameters, Quality, Actions, mk::ProgressBar<mk::Id("progress")>, mk::TextWrapped<mk::Id("status")>>;
-	ScrollableFormCard<mk::Id("enhanceCard"), mk::Id("enhanceScroll"), Form> panel_;
-	DesktopApp& app_;
+	decltype(Mk::ui::part(gsv_enhance_ui::layout())) panel_{gsv_enhance_ui::layout()};
+	DesktopApp* app_{};
 	bool uvr_ = true;
 	std::vector<std::string> uvr_inputs_, denoise_inputs_;
 	std::string models_dir_, project_root_, project_uvr_, uvr_weight_, config_, denoise_weight_;

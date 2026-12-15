@@ -1,14 +1,15 @@
 module voc.workflows.workshop.data_job;
 import std;
-import gsv;
+import voc.audio.batch;
 import voc.inference.service.enhancement.enhancement;
 
+import voc.training.service;
 import voc.foundation.text;
 
 extern "C++" {
 namespace voc {
-using gsv::i18n::gsv_caption;
-using gsv::i18n::gsv_format;
+// gsv::train::{UvrOptions,DenoiseOptions,AudioBatchProgress} 来自纯合同 voc.audio.batch；
+// gsv_caption/gsv_format 来自 voc.training.service，工作流不直接导入 gsv 运行时模块。
 
 void DataJob::start(bool uvr, gsv::train::UvrOptions uvr_request, gsv::train::DenoiseOptions denoise_request) {
     launch(
@@ -26,7 +27,6 @@ void DataJob::start(bool uvr, gsv::train::UvrOptions uvr_request, gsv::train::De
             const auto result = uvr ? inference::separate(uvr_request, stop, progress)
                                     : inference::denoise(denoise_request, stop, progress);
             std::scoped_lock lock(mutex_);
-            status_.running = false;
             status_.message = gsv_format("{} · 成功 {} 个文件 · 输出 {} 轨 · 失败 {} 个文件",
                                          result.cancelled ? gsv_caption("已取消") : gsv_caption("处理结束"),
                                          result.succeeded, result.outputs, result.failed);

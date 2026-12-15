@@ -14,8 +14,8 @@
 ~~~text
 mkvoc/
 ├── code/
-│   ├── CMakeLists.txt              构建入口
-│   ├── msvc.cmake                  MSVC 编译选项与模块支持
+│   ├── CMakeLists.txt              构建入口（含原 msvc.cmake 的 MSVC 设置；各模块规则在各自 CMakeLists.txt）
+│   ├── CMakePresets.json           配置预设（保留）
 │   ├── app/                        主程序、界面、命令行与打包
 │   ├── backend/                    业务、任务、音频、模型、服务和训练
 │   ├── resources/                  运行资源、模型目录数据和许可
@@ -30,16 +30,16 @@ mkvoc/
 ├── config/                         设置与窗口布局
 ├── build/                          独立开发构建树，产物随配置隔离
 ├── out/                            VS 默认产物、旧版布局和用户保存的音频
-└── dist/voc/                       执行打包目标时生成
+└── dist/voc/                       执行应用安装时生成
 ~~~
 
 运行数据与源码分开管理。程序首先使用手动指定的有效路径，再按资源类别查找工作区和程序目录。缺少某一组权重时，应指出缺失的文件及受影响的功能。
 
 ## 2. 前端界面与命令行
 
-[主程序入口](../code/app/main.cpp)在无参数时启动工作台，有子命令时进入 [CLI](../code/app/cli/)。[GUI](../code/app/gui/) 使用本地安装的 `Mk::mkui` 和 Assimp。
+[主程序入口](../code/app/main.cpp)在无参数时启动工作台，有子命令时进入 [CLI](../code/app/cli/)。[GUI](../code/app/gui/) 使用本地安装的 `Mk::mkui` 模块，由 SDL3 管理窗口、Vulkan 渲染界面。
 
-窗口模板描述导航和内容区域。页面模板声明参数、操作、进度与结果，由具名区域填充控件。页面用稳定 ID 分派，主题与公共组件统一颜色、字号、间距、DPI、焦点和禁用状态。宽窄窗口、滚动、波形编辑、深浅主题与多语种字体的验收见[工作台设计与验证](工作台设计与验证.md)。
+[App](../code/app/gui/application.cpp) 管理应用状态和窗口生命周期。[主窗口](../code/app/gui/windows/main_window.cpp)和[标注窗口](../code/app/gui/windows/annotation_window.cpp)各自挂载由 MKUI Builder 声明的控件树。主窗口通过 PageBook 组织页面和导航。主题与公共组件统一颜色、字号、间距、DPI、焦点和禁用状态。宽窄窗口、滚动、波形编辑、深浅主题与多语种字体的验收见[工作台设计与验证](工作台设计与验证.md)。
 
 ## 3. 基础能力、后台任务与音频
 
@@ -68,7 +68,7 @@ GSV 数据准备保留 float32 余量，降混并重采样到 32 kHz，再生成
 
 ### 服务与二进制边界
 
-CPU 实现通过静态库链接到调用方。GPU DLL 由[服务层的构建规则](../code/backend/inference/service/CMakeLists.txt)定义，业务和页面只调用服务。加载器核对 `voc_inference_gpu_open`，再绑定目标服务。跨 DLL 传递版本化的 C 接口、状态码、缓冲描述和不透明句柄。由分配方释放资源。会话结束前先停止计算和回调，保持模块引用有效。
+CPU 实现通过静态库链接到调用方。GPU DLL 按后端归属在各目录的 `CMakeLists.txt` 组装（独立 `.cmake` 片段已合并）：Torch 见[服务 CMakeLists](../code/backend/inference/service/CMakeLists.txt)（`voc_torch_gpu`）、GGML 插件源见[推理服务 CMakeLists](../code/backend/inference/service/inference/CMakeLists.txt)（`voc_ggml_gpu`）、CT2 见[ctranslate2/CMakeLists.txt](../code/backend/inference/backends/ctranslate2/CMakeLists.txt)（`voc_ct2_gpu`）、ONNX Runtime 见[onnxruntime/CMakeLists.txt](../code/backend/inference/backends/onnxruntime/CMakeLists.txt)（`voc_onnxruntime_gpu`）。业务和页面只调用服务。加载器核对 `voc_inference_gpu_open`，再绑定目标服务。跨 DLL 传递版本化的 C 接口、状态码、缓冲描述和不透明句柄。由分配方释放资源。会话结束前先停止计算和回调，保持模块引用有效。
 
 - Whisper 通过 `WhisperSession` 服务处理批量标注、切片、评估和 CLI 转写。GGML 使用单文件权重，CT2 使用模型目录。并行转写使用独立会话。转写缓存按输入内容、模型文件与版本、实际后端及解码选项区分。
 - CT2 CPU 静态 SDK 使用 OpenBLAS 与 Ruy，CPU 模式可独立构建和运行。含静态 CT2 的构建中，`auto` 使用 CPU，显式 `cuda` 使用 CT2 GPU 服务。GGML 自动模式优先 CUDA。
@@ -83,7 +83,9 @@ CPU 实现通过静态库链接到调用方。GPU DLL 由[服务层的构建规�
 | --- | --- |
 | [训练业务](../code/backend/training/) | [GSV](../code/backend/training/torch/gsv/) 负责清单、分桶和 GPT、SoVITS 调度。[RVC](../code/backend/training/torch/rvc/) 负责多说话人、索引、训练与续训计划。[公共调度器](../code/backend/training/common/schedule.cpp)组织批次、取消和指标回传 |
 | [计算契约](../code/backend/compute/) | 以项目类型描述设备、随机排列、批次、执行请求和训练会话。业务代码只依赖这些契约，不直接引入第三方计算头文件、类型或别名 |
-| [Torch 计算实现](../code/backend/inference/backends/torch/training/) | 持有设备张量、模型副本、梯度、优化器和 AMP 状态，执行特征计算、反向传播、参数更新与权重序列化 |
+| [通用 Torch 后端](../code/backend/inference/backends/torch/) | 封装运行时、TorchScript、链接桩、设备解析、随机排列和副本同步。禁止模型专用子目录、命名空间、模块导入及链接依赖 |
+| [GSV 计算](../code/backend/models/torch/gsv/training/) 与 [RVC 计算](../code/backend/models/torch/rvc/training/) | 各自持有模型副本、张量、优化器和 AMP 状态，执行特征计算、前反向传播、参数更新及权重序列化 |
+| [RVC 推理](../code/backend/models/torch/rvc/inference/) | 实现 [RVC 端口](../code/backend/compute/rvc/contracts/)，封装离线、实时和模型工具执行。服务层负责设备策略和插件 ABI |
 
 业务决定保存、恢复和发布的时机，后端负责按原格式读写。DLL 只传递约定的参数和句柄，插件分配的对象由对应插件释放。
 
@@ -105,7 +107,11 @@ GSV 合成在后台准备 G2PW，权重不可用时可使用词典处理多音�
 
 ## 7. 构建、部署与验收
 
-[开发与测试指南](../code/README.md)给出可复现的 Release 命令。Release 默认输出到 `out/bin/`。隔离构建通过 `VOC_OUTPUT_ROOT` 指定独立产物目录。主工程按 CUDA Toolkit 13.3 的检测结果启用四个或零个 GPU 插件，默认目标、安装规则和 ABI 用例共用同一清单。`voc_package` 单独发布到 `dist/voc/`。构建和打包不得覆盖用户模型、训练、音色、素材与配置。
+[开发与测试指南](../code/README.md)给出 Release 构建和安装命令。`default` 和 `backend` 分别在 `code/out/build/<配置>` 维护增量构建树，输出位于 `code/out/artifacts/<配置>/bin/`。独立构建通过 `VOC_OUTPUT_ROOT` 指定产物目录。应用预设启用 GUI 测试，日常与桌面测试共享应用构建树。按 CUDA Toolkit 13.3 检测结果启用四个或零个 GPU 插件，默认目标、安装和 ABI 用例共用一份插件清单。
+
+[顶层 CMake](../code/CMakeLists.txt) 在创建应用目标后登记部署场景。无应用时为 0 个，有应用且未启用 GUI 测试时为 5 个，启用后为 6 个。`backend.build_registration` 核对登记规则，[场景脚本](../code/tests/CMakeLists.txt) 由配置阶段生成。按名称筛选后无用例时视为失败。
+
+主工程 `install` 发布 `VocRuntime` 到 `dist/voc/`，`tvlib_install` 单独发布 `TvlibSDK` 到 `<CPP_LIBS_ROOT>/tvlib/`。`verify` 工作流只执行构建和验证，`release` 在相同流程通过后安装应用。构建与安装均须保留用户模型、训练产物、音色、素材与配置。
 
 | 场景 | 验收条件 |
 | --- | --- |
@@ -114,3 +120,5 @@ GSV 合成在后台准备 G2PW，权重不可用时可使用词典处理多音�
 | 推理与训练 | 使用真实音频与匹配权重，检查结果、取消、资源释放、训练进度、断点恢复与导出。逐项注明测试范围 |
 | 工作台 | 验证启动和退出、任务冲突、过期结果、主题、窗口尺寸、音频播放与输入焦点 |
 | 文件交付 | 核对媒体组件、第三方许可和插件依赖。只清理确认可再生成的目录，保留 `out/gui/` 与 `out/output_audio/` 中的用户数据 |
+
+验收时分开记录[源码审查](后端设计与需求一致性审查报告-2026-12-15.md)、后端与控制台测试、插件 ABI、[桌面部署](工作台设计与验证.md)、真实模型执行和发行目录验收。旧审计中的 MKUI 编译问题已由[应用适配](应用MKUI适配验证报告-2026-12-15.md)解决。

@@ -1,7 +1,0 @@
-# 只记录本次安装的清单，保留输出目录中的历史文件。
-if (CMAKE_INSTALL_PREFIX STREQUAL "@dist_dir@" AND "$ENV{DESTDIR}" STREQUAL "")
-    set(manifest "@workspace@/dist/.voc-files")
-    list(JOIN CMAKE_INSTALL_MANIFEST_FILES "\n" installed)
-    file(WRITE "${manifest}.tmp" "${installed}\n")
-    file(RENAME "${manifest}.tmp" "${manifest}")
-endif ()

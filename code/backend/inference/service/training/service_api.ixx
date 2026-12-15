@@ -1,5 +1,6 @@
 export module voc.training.service;
 import std;
+export import gsv.training.annotation;
 export import gsv.training.data;
 export import gsv.training.job;
 export import voc.tasks.tasks;
@@ -11,7 +12,8 @@ export extern "C++" {
 //   素材解码（vocsp/FFmpeg）→ build_dataset（HuBERT/RMVPE/mel 特征）
 //   → rvc::train::train（微调 net_g）→ 导出 savee .pth（变声页可直接加载）。
 //
-// 线程模型与 RvcRunner/FactoryRunner 一致：后台线程 + 事件队列回 UI。
+// 线程模型：tasks::Job 单活动槽负责工作线程、取消、终止状态与析构汇合；
+// 日志/诊断/进度与结果由领域事件适配回 UI。
 
 namespace voc {
 
@@ -21,24 +23,38 @@ struct TrainingDevices {
     bool cpu = false;
     bool cuda = false;
     std::string cuda_error;
+    // R13：结构化设备查询。入口存在、版本协商、导出齐全和实际可用设备分层可区分，
+    // 界面按具体原因显示，不再统一归并为“入口或设备不可用”。旧调用方只看
+    // cuda / cuda_error 仍然兼容。
+    bool plugin_present = false;   // 训练 GPU 插件模块可加载
+    bool api_version_ok = false;   // 与宿主版本协商通过
+    bool exports_ok = false;       // 必需入口导出齐全
+    bool gpu_available = false;    // 实际可用 CUDA 训练设备
+    std::string device;            // 可用时的执行设备标识（cuda / cuda:N）
+    std::string detail;            // 不可用时的具体原因
 };
 
 TrainingDevices query_training_devices(TrainingModel model, const std::string& hint = {});
+
+// GSV 文案本地化桥：训练/数据工具工作流只导入本服务模块，不直接依赖 gsv 运行时。
+// 语言选择与翻译表仍由 gsv::i18n 提供；未命中词条时按原样返回原生文案。
+const char* gsv_caption(const char* native_caption, const char* source_key = nullptr);
+
+template<class... Args>
+std::string gsv_format(const char* caption, Args&&... args) {
+    return std::vformat(gsv_caption(caption), std::make_format_args(args...));
+}
 
 bool edit_gsv_annotations(const gsv::train::AnnotationOptions& options, const gsv::train::AnnotationView& view);
 
 gsv::train::PrepareDatasetResult prepare_gsv_dataset(const gsv::train::PrepareDatasetOptions &options,
     std::stop_token stop, const std::function<void(const gsv::train::DatasetProgress &)> &progress);
 
-// —— 训练页「断点续训」「梯度裁剪」进程级镜像（持久化配置在 AppConfig::rvc_train_resume /
-// rvc_train_grad_clip，task-22 起写 settings.ini；页面与 App::init 会同步这两个函数）——
-// 默认：断点续训开、梯度裁剪关（= 官方 train.py 的 clip_grad_value_(params, None) 口径）。
-bool rvc_train_resume_enabled();
-void set_rvc_train_resume_enabled(bool enabled);
-bool rvc_train_grad_clip_enabled();
-void set_rvc_train_grad_clip_enabled(bool enabled);
-
 // 查询已安装或显式指定的 CUDA 训练模块。
+// R13：rvc_train_cuda_available 基于结构化探测（实际可用 CUDA 设备）而非只查入口地址；
+// rvc_train_devices 返回分层状态/卡数/原因（类型定义在 voc.training.conversion.rvc.backend，
+// 由 rvc_train_runner.cpp 实现）；旧接口保持签名兼容。
+RvcTrainDevices rvc_train_devices();
 bool rvc_train_cuda_available();
 std::string rvc_train_device_info();
 
@@ -50,10 +66,10 @@ struct RvcTrainRunner {
 
     bool start(RvcTrainOptions options);
     void cancel();
-    // 在结果入队后发送唤醒信号。回调在训练线程执行，只投递事件。
+    // 在结果入队后发送唤醒信号。回调在训练工作线程执行，只投递事件。
     void set_completion_signal(std::move_only_function<void() noexcept> signal);
-    bool running() const { return running_.load(std::memory_order_acquire); }
-    bool busy() const { return running_.load(std::memory_order_acquire) || thread_.joinable(); }
+    bool running() const;
+    bool busy() const;
 
     std::vector<RvcTrainLogLine> drain_lines();
     RvcTrainDiagnostics drain_diagnostics();
@@ -61,23 +77,8 @@ struct RvcTrainRunner {
     bool take_outcome(RvcTrainOutcome& out);
 
 private:
-    void run(RvcTrainOptions options, std::stop_token token);
-    void push_line(std::string text, int level);
-    void push_progress(RvcTrainProgress progress);
-    void push_diagnostic(const RvcTrainLossPoint& point,
-        std::shared_ptr<const rvc::train::TrainMelPreview> preview = {});
-
-    std::thread thread_;
-    std::stop_source stop_;
-    std::atomic<bool> running_{false};
-    mutable std::mutex mutex_;
-    std::vector<RvcTrainLogLine> lines_;
-    RvcTrainDiagnostics diagnostics_;
-    RvcTrainProgress progress_;
-    bool has_progress_ = false;
-    RvcTrainOutcome outcome_;
-    bool has_outcome_ = false;
-    std::move_only_function<void() noexcept> completion_signal_;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 }  // namespace voc
@@ -98,6 +99,11 @@ struct TrainingJob {
         int level;
         bool notify = false;
     };
+    TrainingJob();
+    ~TrainingJob();
+    TrainingJob(const TrainingJob&) = delete;
+    TrainingJob& operator=(const TrainingJob&) = delete;
+
     TrainingStatus snapshot() const;
     bool busy() const;
     std::deque<Event> drain();
@@ -105,10 +111,8 @@ struct TrainingJob {
     void cancel();
 
   private:
-    mutable std::mutex mutex_;
-    TrainingStatus status_;
-    std::deque<Event> events_;
-    tasks::Lane lane_;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 } // namespace voc
 

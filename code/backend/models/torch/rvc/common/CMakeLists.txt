@@ -1,14 +1,6 @@
 # ============================================================================
-# rvc —— RVC 变声推理引擎（静态库）
-#
-# 从 RVC WebUI 仓库的 rvc_cpp/ 合并而来：
-#   - rvc      ：静态库（音频 DSP / .pth 读取 / net_g / HuBERT / RMVPE /
-#                离线 pipeline / 实时引擎 / faiss 索引）
-#
-# 依赖复用 voc 顶层已定义的静态包（voc_torch / C:\Cpp_Libs），全部 /MT。
-# 产物：<workspace>/out/lib/rvc.lib
-#
-# 前置：本目录必须由 voc 顶层 CMakeLists 在 voc_torch 定义之后 add_subdirectory。
+# rvc —— RVC 变声推理引擎及其组件（原 cmake/checkpoint.cmake、components.cmake、
+# separation_sources.cmake 已合并到此；本目录 CMakeLists.txt 是唯一入口）。
 # ============================================================================
 cmake_minimum_required(VERSION 4.5)
 
@@ -27,12 +19,90 @@ endfunction()
 
 set(ort_models "${PROJECT_SOURCE_DIR}/backend/models/onnxruntime")
 set(rvc_graph_dir "${ort_models}/rvc")
-include(cmake/components.cmake)
+
+# ---- 检查点读写基础库（原 cmake/checkpoint.cmake）----
+set(rvc_checkpoint_sources "${CMAKE_CURRENT_LIST_DIR}/src/io")
+voc_library(rvc_checkpoint_io
+    "${rvc_checkpoint_sources}/checkpoint.cpp"
+    "${rvc_checkpoint_sources}/checkpoint_writer.cpp"
+    "${rvc_checkpoint_sources}/detail/pickle_reader.cpp"
+    "${rvc_checkpoint_sources}/value.cpp")
+target_link_libraries(rvc_checkpoint_io PUBLIC rvc_modules PRIVATE voc_torch)
+
+# ---- 模型/设备/索引/DirectML/音高组件（原 cmake/components.cmake）----
+voc_library(rvc_model_support
+    src/core/audio.cpp src/core/audio_decode.cpp src/core/build_info.cpp)
+voc_device_library(rvc_device
+    SOURCES src/core/precision.cpp src/core/cuda_graph.cpp src/pipeline/offline.cpp
+    LIBRARIES voc_torch rvc_modules
+    DEFINITIONS RVC_WITH_CUDA=1)
+rvc_apply_options(rvc_model_support)
+target_compile_definitions(rvc_model_support PRIVATE RVC_VERSION_STRING="0.1.0")
+target_link_libraries(rvc_model_support PUBLIC rvc_modules PRIVATE rvc_device voc_audio voc_audio_torch voc_torch)
+
+voc_library(rvc_model_weights src/models/synthesizer_config.cpp src/models/weight_utils.cpp)
+target_link_libraries(rvc_model_weights PUBLIC rvc_modules PRIVATE rvc_checkpoint_io voc_torch)
+
+voc_library(rvc_netg_ops src/models/detail/netg/common.cpp src/models/detail/netg/flow.cpp)
+target_link_libraries(rvc_netg_ops PUBLIC rvc_modules PRIVATE rvc_model_weights voc_torch)
+
+voc_library(rvc_hubert
+    ../../hubert/hubert_base/hubert.cpp
+    ../../hubert/hubert_base/detail/hubert/config.cpp
+    ../../hubert/hubert_base/detail/hubert/weights.cpp)
+target_link_libraries(rvc_hubert PUBLIC rvc_modules PRIVATE
+    voc_hubert_modules rvc_checkpoint_io rvc_model_weights voc_torch voc_json)
+
+voc_library(rvc_rmvpe ../../rmvpe/rmvpe.cpp ../../rmvpe/detail/rmvpe/e2e_model.cpp)
+target_link_libraries(rvc_rmvpe PUBLIC rvc_modules PRIVATE voc_rmvpe_modules voc_torch)
+
+voc_library(rvc_pitch src/models/pm.cpp)
+target_link_libraries(rvc_pitch PUBLIC rvc_modules PRIVATE voc_torch)
+
+voc_library(rvc_directml "${rvc_graph_dir}/ort_dml.cpp" "${rvc_graph_dir}/dml_assets.cpp")
+target_sources(rvc_directml PRIVATE
+    "${ort_models}/detail/features.cpp"
+    "${ort_models}/hubert/hubert.cpp"
+    "${ort_models}/rmvpe/rmvpe.cpp"
+    "${ort_models}/fcpe/fcpe.cpp")
+target_link_libraries(rvc_directml PUBLIC rvc_modules PRIVATE
+    rvc_model_weights voc_onnxruntime_cpu voc_torch voc_json)
+
+voc_library(rvc_index
+    src/index/detail/binary_reader.cpp src/index/detail/index_file.cpp
+    src/index/detail/index_writer.cpp src/index/detail/l2_kernel.cpp
+    src/index/index.cpp src/index/index_match.cpp src/index/index_naming.cpp)
+target_sources(rvc_index PRIVATE FILE_SET CXX_MODULES BASE_DIRS src/index/detail FILES
+    src/index/detail/binary_reader.ixx src/index/detail/index_file.ixx)
+target_link_libraries(rvc_index PUBLIC rvc_modules PRIVATE rvc_model_support voc_torch)
+
+# ---- 分离模型源与共享库（原 cmake/separation_sources.cmake）----
+get_filename_component(VOC_MODELS_DIR "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+set(RVC_SEPARATION_SOURCES
+    "${VOC_MODELS_DIR}/roformer/common/roformer.cpp"
+    "${VOC_MODELS_DIR}/roformer/bs_roformer/hyperace.cpp"
+    "${VOC_MODELS_DIR}/demucs/htdemucs/htdemucs.cpp"
+    "${VOC_MODELS_DIR}/bandit/common/bandit.cpp"
+    "${VOC_MODELS_DIR}/scnet/scnet.cpp"
+    "${VOC_MODELS_DIR}/apollo/apollo.cpp")
+set(RVC_LEGACY_SEPARATION_SOURCES
+    "${VOC_MODELS_DIR}/demucs/common/wave_demucs.cpp"
+    "${VOC_MODELS_DIR}/vr_separator/vr_separator.cpp")
+# YAML 解析和全部分离模型在两个引擎、两种设备之间共享。
+voc_device_library(voc_roformer_attention
+    SOURCES "${VOC_MODELS_DIR}/roformer/common/attention.cpp"
+    LIBRARIES voc_torch
+    DEFINITIONS RVC_WITH_CUDA=1)
+voc_library(voc_separation_models ${RVC_SEPARATION_SOURCES})
+target_link_libraries(voc_separation_models PRIVATE
+    voc_torch voc_roformer_attention rvc_modules rvc_checkpoint_io
+    voc_roformer_modules voc_apollo_modules voc_bandit_modules voc_demucs_modules voc_scnet_modules)
 
 # ---- rvc 静态库 ----
 set(RVC_LIB_SOURCES
     src/core/torchgate.cpp
     src/io/audio_encoder.cpp
+    src/io/encoder_probe.cpp
     src/io/model_tools.cpp
     src/io/pymss_m4a.cpp
     src/io/reference_tensor.cpp
@@ -46,7 +116,6 @@ set(RVC_LIB_SOURCES
     src/models/synthesizer.cpp
     src/pipeline/realtime.cpp
     src/pipeline/separation.cpp)
-include(cmake/separation_sources.cmake)
 add_library(rvc STATIC ${RVC_LIB_SOURCES}
     "${PROJECT_SOURCE_DIR}/backend/models/torch/fcpe/fcpe.cpp"
     ${RVC_LEGACY_SEPARATION_SOURCES})
@@ -119,7 +188,7 @@ if (RVC_BUILD_DEV_TESTS)
         voc_configure_msvc(${test_target})
         rvc_apply_options(${test_target})
         target_include_directories(${test_target} PRIVATE test)
-        target_link_libraries(${test_target} PRIVATE rvc voc_torch voc_torch_script voc_json rvc_test_support)
+        target_link_libraries(${test_target} PRIVATE rvc voc_torch voc_torch_script voc_json rvc_test_support voc_foundation)
         if (NOT name STREQUAL "index_writer")
             target_link_libraries(${test_target} PRIVATE rvc_train voc_compute_rvc_internal voc_training_policy)
         endif ()

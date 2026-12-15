@@ -1,9 +1,10 @@
 module;
 #include <torch/types.h>
 
-module voc.models.onnxruntime.features;
+module rvc.models.dml;
 import std;
 import voc.inference.backends.onnxruntime;
+#include "backend/models/onnxruntime/detail/features.h"
 
 namespace voc::models::onnx_features {
 

@@ -1,8 +1,12 @@
 #include "../../backend/inference/service/runtime/gpu_abi/onnxruntime.h"
 #include <windows.h>
 #include <cmath>
+#include <cstddef>
 import voc.inference.service.runtime;
 import std;
+import voc.inference.service.rvc;
+import voc.inference.service.rvc.gpu_abi;
+import voc.inference.service.rvc.rules;
 import voc.audio.buffer.audio_clip;
 import voc.audio.wav;
 import voc.audio.codec;
@@ -10,7 +14,7 @@ import voc.audio.ffmpeg;
 import gsv;
 import gsv.cache;
 import voc.inference.service.rvc.cache;
-import voc.models.audio_batch;
+import voc.audio.batch;
 import voc.inference.service.whisper.asr_cache;
 import voc.models.whisper.common.types;
 import voc.tasks.tasks;
@@ -262,6 +266,245 @@ void check_gsv_input_validation() {
     require(gsv::train::list_uvr_presets(fixture.root / "b").empty(), "removed UVR preset still present");
 }
 
+// R01/R04：RVC GPU 插件 v2 契约的纯规则回归（不加载真实 DLL/权重；真实 DLL 导出由 --abi 检查）。
+void check_rvc_gpu_abi_contract() {
+    using namespace voc;
+    static_assert(VOC_RVC_GPU_API_VERSION == 2u, "RVC GPU plugin ABI must be version 2");
+    static_assert(offsetof(VocRvcGpuOptionsV2, struct_size) == 0,
+                  "VocRvcGpuOptionsV2.struct_size must be the first field");
+    static_assert(offsetof(VocRvcGpuOptionsV2, api_version) == sizeof(std::uint32_t),
+                  "VocRvcGpuOptionsV2.api_version must be the second field");
+    static_assert(offsetof(VocRvcRealtimeConfigC, struct_size) == 0,
+                  "VocRvcRealtimeConfigC.struct_size must be the first field");
+    static_assert(offsetof(VocRvcRealtimeConfigC, api_version) == sizeof(std::uint32_t),
+                  "VocRvcRealtimeConfigC.api_version must be the second field");
+
+    // —— R01：版本化头部校验（错误版本 / 过小 struct_size / 尾部扩展兼容） ——
+    const std::size_t option_size = sizeof(VocRvcGpuOptionsV2);
+    require(validate_rvc_gpu_abi_header(VOC_RVC_GPU_API_VERSION, option_size, option_size,
+                                        VOC_RVC_GPU_API_VERSION, "RVC GPU 转换插件").has_value(),
+            "matching RVC GPU ABI header was rejected");
+    require(validate_rvc_gpu_abi_header(VOC_RVC_GPU_API_VERSION, option_size + 16, option_size,
+                                        VOC_RVC_GPU_API_VERSION, "RVC GPU 转换插件").has_value(),
+            "same-version tail-extended struct_size must be accepted");
+    const auto wrong_version = validate_rvc_gpu_abi_header(1u, option_size, option_size,
+                                                           VOC_RVC_GPU_API_VERSION, "RVC GPU 转换插件");
+    require(!wrong_version.has_value() && wrong_version.error().contains("接口版本不兼容") &&
+                wrong_version.error().contains("必须与主程序同版本重建"),
+            "api_version mismatch must be rejected with incompatibility/rebuild text");
+    const auto refused_version = validate_rvc_gpu_abi_header(0u, option_size, option_size,
+                                                             VOC_RVC_GPU_API_VERSION, "RVC GPU 转换插件");
+    require(!refused_version.has_value(), "version 0 negotiation refusal must be rejected");
+    const auto small_size = validate_rvc_gpu_abi_header(VOC_RVC_GPU_API_VERSION, option_size - 8, option_size,
+                                                        VOC_RVC_GPU_API_VERSION, "RVC GPU 转换插件");
+    require(!small_size.has_value() && small_size.error().contains("布局不兼容") &&
+                small_size.error().contains("必须与主程序同版本重建"),
+            "too-small struct_size must be rejected with layout/rebuild text");
+
+    // —— R04：v2 转换请求入口校验（空指针 / 旧版本 / 过小结构 / 不完整批量请求） ——
+    const auto null_request = validate_rvc_gpu_convert_request<VocRvcGpuOptionsV2>(nullptr, VOC_RVC_GPU_API_VERSION);
+    require(!null_request.has_value() && null_request.error() == "RVC GPU 模块收到空参数",
+            "null options pointer must be rejected");
+    VocRvcGpuOptionsV2 probe{};
+    probe.struct_size = sizeof(probe);
+    probe.api_version = 1u;
+    probe.input_wav = "in.wav";
+    const auto old_request = validate_rvc_gpu_convert_request(&probe, VOC_RVC_GPU_API_VERSION);
+    require(!old_request.has_value() && old_request.error().contains("接口版本不兼容") &&
+                old_request.error().contains("必须与主程序同版本重建"),
+            "request with old api_version must be rejected before conversion");
+    probe.api_version = VOC_RVC_GPU_API_VERSION;
+    probe.struct_size = sizeof(probe) - sizeof(std::uint32_t);
+    const auto short_request = validate_rvc_gpu_convert_request(&probe, VOC_RVC_GPU_API_VERSION);
+    require(!short_request.has_value() && short_request.error().contains("布局不兼容"),
+            "request with too-small struct_size must be rejected");
+    probe.struct_size = sizeof(probe);
+    probe.input_wav = nullptr;
+    const auto no_input = validate_rvc_gpu_convert_request(&probe, VOC_RVC_GPU_API_VERSION);
+    require(!no_input.has_value() && no_input.error().contains("缺少输入路径"),
+            "request without any input path must be rejected");
+    probe.input_wav = "dir";
+    probe.input_file_count = 2;
+    probe.input_files = nullptr;
+    const auto broken_batch = validate_rvc_gpu_convert_request(&probe, VOC_RVC_GPU_API_VERSION);
+    require(!broken_batch.has_value() && broken_batch.error().contains("input_files"),
+            "input_file_count>0 with null input_files must be rejected");
+    // 多选批量时单文件字段可为空串（界面会清空 input_wav），不能被误拒。
+    const char* batch_files[] = {"C:/in/a.wav"};
+    probe.input_wav = "";
+    probe.input_files = batch_files;
+    probe.input_file_count = 1;
+    require(validate_rvc_gpu_convert_request(&probe, VOC_RVC_GPU_API_VERSION).has_value(),
+            "multi-select batch request with cleared input_wav must pass validation");
+
+    // —— R04：请求字段 ↔ RvcOptions 双向往返相等（含批量/复现/设备/精度字段） ——
+    RvcOptions original;
+    original.input_wav = "D:/in/a.wav";
+    original.output_wav = "D:/out/a.wav";
+    original.rvc_root = "D:/rvc";
+    original.model_path = "D:/rvc/model.pth";
+    original.index_path = "D:/rvc/added.index";
+    original.pitch = 7;
+    original.index_rate = 0.42F;
+    original.protect = 0.21F;
+    original.rms_mix = 0.63F;
+    original.resample_sr = 48000;
+    original.sid = 3;
+    original.f0_method = "fcpe";
+    original.output_format = 4;
+    original.bitrate_kbps = 320;
+    original.use_cuda = true;
+    original.automatic_device = false;
+    original.use_directml = false;
+    original.device_index = 2;
+    original.use_fp16 = true;
+    original.fp16_mode = "on";
+    original.x_pad = 3;
+    original.x_query = 10;
+    original.x_center = 60;
+    original.x_max = 65;
+    original.seed = 1234567890123LL;
+    original.batch = true;
+    original.recursive = true;
+    original.overwrite = false;
+    original.output_dir = "D:/out/batch";
+    original.input_files = {"C:/音频/一.wav", "C:/音频/二.flac"};
+    std::vector<const char*> input_ptrs;
+    for (const auto& file : original.input_files) input_ptrs.push_back(file.c_str());
+
+    const auto require_same = [](const RvcOptions& a, const RvcOptions& b) {
+        require(a.input_wav == b.input_wav && a.output_wav == b.output_wav && a.rvc_root == b.rvc_root &&
+                    a.model_path == b.model_path && a.index_path == b.index_path && a.pitch == b.pitch &&
+                    a.index_rate == b.index_rate && a.protect == b.protect && a.rms_mix == b.rms_mix &&
+                    a.resample_sr == b.resample_sr && a.sid == b.sid && a.f0_method == b.f0_method &&
+                    a.output_format == b.output_format && a.bitrate_kbps == b.bitrate_kbps &&
+                    a.use_cuda == b.use_cuda && a.automatic_device == b.automatic_device &&
+                    a.use_directml == b.use_directml && a.device_index == b.device_index &&
+                    a.use_fp16 == b.use_fp16 && a.fp16_mode == b.fp16_mode && a.x_pad == b.x_pad &&
+                    a.x_query == b.x_query && a.x_center == b.x_center && a.x_max == b.x_max &&
+                    a.seed == b.seed && a.batch == b.batch && a.recursive == b.recursive &&
+                    a.overwrite == b.overwrite && a.output_dir == b.output_dir &&
+                    a.input_files == b.input_files,
+                "RvcOptions round-trip mismatch");
+    };
+    VocRvcGpuOptionsV2 wire{};
+    fill_rvc_gpu_request(original, wire, VOC_RVC_GPU_API_VERSION, input_ptrs.data(), input_ptrs.size());
+    require(wire.struct_size == sizeof(VocRvcGpuOptionsV2) && wire.api_version == VOC_RVC_GPU_API_VERSION,
+            "fill_rvc_gpu_request did not write the versioned header");
+    require(wire.input_file_count == 2 && wire.input_files == input_ptrs.data(), "batch input list not filled");
+    require(validate_rvc_gpu_convert_request(&wire, VOC_RVC_GPU_API_VERSION).has_value(),
+            "filled v2 request failed validation");
+    require_same(original, rvc_options_from_gpu_request(wire));
+
+    // 第二次不同请求复用同一 wire 结构：不得残留上一次的批量列表/输出目录/控制参数。
+    RvcOptions second;
+    second.input_wav = "E:/single/in.wav";
+    second.output_wav = "E:/single/out.wav";
+    second.rvc_root = "E:/rvc";
+    second.model_path = "E:/rvc/m.pth";
+    second.index_path = "E:/rvc/i.index";
+    second.pitch = -5;
+    second.index_rate = 0.75F;
+    second.protect = 0.33F;
+    second.rms_mix = 1.0F;
+    second.resample_sr = 0;
+    second.sid = 0;
+    second.f0_method = "rmvpe";
+    second.output_format = 0;
+    second.bitrate_kbps = 192;
+    second.use_cuda = false;
+    second.automatic_device = true;
+    second.use_directml = false;
+    second.device_index = 0;
+    second.use_fp16 = false;
+    second.fp16_mode = "auto";
+    second.x_pad = -1;
+    second.x_query = -1;
+    second.x_center = -1;
+    second.x_max = -1;
+    second.seed = -1;
+    second.batch = false;
+    second.recursive = false;
+    second.overwrite = true;
+    second.output_dir.clear();
+    second.input_files.clear();
+    fill_rvc_gpu_request(second, wire, VOC_RVC_GPU_API_VERSION, nullptr, 0);
+    const RvcOptions restored_second = rvc_options_from_gpu_request(wire);
+    require_same(second, restored_second);
+    require(restored_second.input_files.empty() && restored_second.output_dir.empty() && !restored_second.batch,
+            "second request reused stale batch fields from the first request");
+
+    // —— R04：汇总/逐项结果 → RvcOutcome 映射保留计数、产物路径与失败明细 ——
+    VocRvcGpuBatchSummary summary{};
+    summary.batch = 1;
+    summary.total = 5;
+    summary.ok = 2;
+    summary.skipped = 1;
+    summary.failed = 2;
+    summary.cancelled = 0;
+    RvcOutcome outcome;
+    apply_rvc_gpu_summary(summary, outcome);
+    require(outcome.batch && outcome.batch_total == 5 && outcome.batch_ok == 2 &&
+                outcome.batch_skipped == 1 && outcome.batch_failed == 2 && !outcome.cancelled,
+            "summary -> RvcOutcome counters were not preserved");
+    const std::vector<RvcGpuItemResult> items = {
+        {0, "in/a.wav", "out/a.wav", 0, ""},
+        {1, "in/b.wav", "out/b.wav", 1, ""},
+        {2, "in/c.wav", "out/c.wav", 2, "读取输入音频：损坏"},
+        {3, "in/d.wav", "out/d.wav", 0, ""},
+        {4, "in/e.wav", "out/e.wav", 2, ""},
+    };
+    apply_rvc_gpu_items(items, outcome);
+    require(outcome.out_paths.size() == 2 && outcome.out_paths[0] == "out/a.wav" &&
+                outcome.out_paths[1] == "out/d.wav",
+            "item replay lost successful output paths/order");
+    require(outcome.failures.size() == 2 && outcome.failures[0] == "in/c.wav：读取输入音频：损坏" &&
+                outcome.failures[1] == "in/e.wav：未知错误",
+            "item replay lost failure input/error details");
+    RvcOutcome cancelled_outcome;
+    VocRvcGpuBatchSummary cancelled_summary{};
+    cancelled_summary.batch = 1;
+    cancelled_summary.total = 4;
+    cancelled_summary.ok = 1;
+    cancelled_summary.skipped = 1;
+    cancelled_summary.failed = 0;
+    cancelled_summary.cancelled = 1;
+    apply_rvc_gpu_summary(cancelled_summary, cancelled_outcome);
+    require(cancelled_outcome.cancelled && cancelled_outcome.batch && cancelled_outcome.batch_total == 4 &&
+                cancelled_outcome.batch_ok == 1 && cancelled_outcome.batch_skipped == 1 &&
+                cancelled_outcome.batch_failed == 0,
+            "cancelled batch summary not preserved");
+    RvcOutcome single_outcome;
+    VocRvcGpuBatchSummary single_summary{};
+    single_summary.total = 1;
+    single_summary.ok = 1;
+    apply_rvc_gpu_summary(single_summary, single_outcome);
+    require(!single_outcome.batch && single_outcome.batch_total == 1 && single_outcome.batch_ok == 1,
+            "single-file summary counters not preserved");
+
+    // —— R01：实时配置头部同样按版本/结构大小校验，旧布局/过小结构在任何设备操作前被拒绝 ——
+    VocRvcRealtimeConfigC realtime{};
+    realtime.struct_size = sizeof(VocRvcRealtimeConfigC);
+    realtime.api_version = VOC_RVC_GPU_API_VERSION;
+    require(validate_rvc_gpu_abi_header(realtime.api_version, realtime.struct_size,
+                                        sizeof(VocRvcRealtimeConfigC), VOC_RVC_GPU_API_VERSION,
+                                        "RVC 实时 GPU 插件").has_value(),
+            "matching realtime config header was rejected");
+    realtime.api_version = 1u;
+    const auto rt_old = validate_rvc_gpu_abi_header(realtime.api_version, realtime.struct_size,
+                                                    sizeof(VocRvcRealtimeConfigC), VOC_RVC_GPU_API_VERSION,
+                                                    "RVC 实时 GPU 插件");
+    require(!rt_old.has_value() && rt_old.error().contains("接口版本不兼容") &&
+                rt_old.error().contains("必须与主程序同版本重建"),
+            "old realtime config version must be rejected");
+    const auto rt_small = validate_rvc_gpu_abi_header(VOC_RVC_GPU_API_VERSION,
+                                                      sizeof(VocRvcRealtimeConfigC) - 4,
+                                                      sizeof(VocRvcRealtimeConfigC), VOC_RVC_GPU_API_VERSION,
+                                                      "RVC 实时 GPU 插件");
+    require(!rt_small.has_value() && rt_small.error().contains("布局不兼容"),
+            "realtime config with too-small struct_size must be rejected");
+}
+
 int check_gpu_abi(const std::filesystem::path& dll) {
     using Library = std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)>;
     const Library library(LoadLibraryW(dll.c_str()), &FreeLibrary);
@@ -300,7 +543,19 @@ int check_gpu_abi(const std::filesystem::path& dll) {
         if (!service || !std::filesystem::equivalent(service.path(), dll)) return 1;
         if (backend == VOC_INFERENCE_GSV && (!service.symbol<void*>("gsv_gpu_run") ||
             !service.symbol<void*>("gsv_train_run") || !service.symbol<void*>("gsv_prepare_dataset_gpu"))) return 1;
-        if (backend == VOC_INFERENCE_RVC && !service.symbol<void*>("voc_rvc_gpu_convert")) return 1;
+        if (backend == VOC_INFERENCE_RVC) {
+            // R01：v2 入口与版本协商导出必须存在；旧导出必须已删除（旧宿主绑定阶段应失败）。
+            if (!service.symbol<void*>("voc_rvc_gpu_convert_v2") ||
+                !service.symbol<void*>("voc_rvc_gpu_api_version") ||
+                service.symbol<void*>("voc_rvc_gpu_convert"))
+                return 1;
+        }
+        if (backend == VOC_INFERENCE_RVC_REALTIME) {
+            if (!service.symbol<void*>("voc_rvc_realtime_start_v2") ||
+                !service.symbol<void*>("voc_rvc_gpu_api_version") ||
+                service.symbol<void*>("voc_rvc_realtime_start"))
+                return 1;
+        }
         if (backend == VOC_INFERENCE_RVC_TRAINING && !service.symbol<void*>("voc_rvc_train_gpu_run")) return 1;
     }
     for (auto version : {VOC_INFERENCE_GPU_ABI, VOC_INFERENCE_GPU_ABI + 1u}) {
@@ -364,5 +619,7 @@ int main(int argc, char** argv) {
     std::cout << "GSV / RVC replacement and reuse checks passed.\n";
     check_gsv_input_validation();
     std::cout << "GSV reference boundaries and UVR preset refresh checks passed.\n";
+    check_rvc_gpu_abi_contract();
+    std::cout << "RVC GPU ABI v2, request round-trip, summary/item mapping rules passed.\n";
     std::cout << "Independent pages, latest result, failure, cancellation and waveform checks passed.\n";
 }

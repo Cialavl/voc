@@ -147,6 +147,7 @@ int slice_command(const std::vector<std::string>& args) {
     }
     if (options.raw_dir.empty() || options.voices_dir.empty()) {
         std::println(stderr, "用法：voc slice --raw <素材目录> --out <切片输出目录> [--preset quick|standard|high] [--whisper <模型>] [--asr-cache <目录>] [--diagnostics <诊断.tsv>] [--cpu]");
+        std::println(stderr, "  --cpu：全流程强制 CPU（能量分析、Whisper ASR、Silero VAD、CTC 对齐都不尝试 GPU）");
         return 1;
     }
     const voc::AppConfig cfg = voc::AppConfig::load();
@@ -165,6 +166,8 @@ int slice_command(const std::vector<std::string>& args) {
     options.ctc_vocab = voc::path_exists(effective.ctc_vocab) ? effective.ctc_vocab : std::string();
     if (options.whisper_model.empty() && voc::path_exists(effective.whisper_model))
         options.whisper_model = effective.whisper_model;
+    // R20：--cpu 贯穿全流程；阶段开关统一由 Options::cpu_only 表达，避免只关部分引擎。
+    options.cpu_only = cpu_only;
     options.use_cuda = !cpu_only;
     options.asr_gpu = !cpu_only;
     voc::ensure_directory(options.voices_dir);
@@ -248,7 +251,10 @@ int vocsp_command(const std::vector<std::string>& args) {
         print_usage();
         return 1;
     }
+    // R20：--cpu 同时关闭 asr_gpu（Whisper）并约束 VAD/CTC；与 slice 子命令同一语义。
+    options.cpu_only = force_cpu;
     options.use_cuda = !force_cpu;
+    options.asr_gpu = !force_cpu;
     const auto summary = voc::vocsp::generate(options, make_events());
     std::println("");
     std::println("段数 {} → 音色 {}（置信度不足 {}，过短 {}，质量不过关 {}，失败 {}）", summary.blocks,

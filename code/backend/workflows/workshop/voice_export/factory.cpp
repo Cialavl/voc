@@ -2,6 +2,7 @@ module;
 
 module voc.workshop;
 import std;
+import voc.tasks.job;
 import voc.workflows.workshop.voice_export;
 
 extern "C++" {
@@ -19,109 +20,146 @@ int to_log_level(vocsp::Level level) {
     return 0;
 }
 
+// Domain events / summary adapter. tasks::Job owns the worker thread, the single
+// active slot, cancellation and the terminal state; this sink only keeps the
+// log/progress/partial queues and the final summary consumed by the UI.
+struct FactoryEventSink {
+    mutable std::mutex mutex;
+    std::vector<FactoryLine> lines;
+    FactoryProgress progress;
+    bool has_progress = false;
+    std::vector<vocsp::PartialCut> partials;
+    vocsp::Summary summary;
+    bool has_summary = false;
+
+    void reset() {
+        std::lock_guard lock(mutex);
+        lines.clear();
+        partials.clear();
+        progress = FactoryProgress{};
+        has_progress = false;
+        summary = vocsp::Summary{};
+        has_summary = false;
+    }
+
+    void push_line(int level, std::string text) {
+        std::lock_guard lock(mutex);
+        lines.push_back({std::move(text), level});
+        if (lines.size() > 2000) lines.erase(lines.begin(), lines.begin() + 500);
+    }
+
+    void push_progress(int done, int total, std::string_view character) {
+        std::lock_guard lock(mutex);
+        progress.done = done;
+        progress.total = total;
+        progress.character = std::string(character);
+        has_progress = true;
+    }
+
+    void push_partial(const vocsp::PartialCut& partial) {
+        std::lock_guard lock(mutex);
+        partials.push_back(partial);
+        if (partials.size() > 2000) partials.erase(partials.begin(), partials.begin() + 500);
+    }
+
+    void publish_summary(vocsp::Summary value, bool cancelled) {
+        std::lock_guard lock(mutex);
+        value.cancelled = cancelled;
+        summary = std::move(value);
+        has_summary = true;
+    }
+};
+
 } // namespace
 
-FactoryRunner::~FactoryRunner() {
-    cancel();
-    if (thread_.joinable()) thread_.join();
-}
+struct FactoryRunner::Impl {
+    // Declared before job: job is destroyed first (cancels and joins the worker)
+    // while the event sink is still alive.
+    std::shared_ptr<FactoryEventSink> events = std::make_shared<FactoryEventSink>();
+    tasks::Job<std::monostate> job;
+    mutable std::mutex start_mutex;
+};
+
+FactoryRunner::FactoryRunner() : impl_(std::make_unique<Impl>()) {}
+FactoryRunner::~FactoryRunner() = default;
 
 bool FactoryRunner::start(const vocsp::Options& options) {
-    if (running_.load(std::memory_order_acquire)) return false;
-    if (thread_.joinable()) thread_.join();
-
-    {
-        std::lock_guard lock(mutex_);
-        lines_.clear();
-        partials_.clear();
-        has_progress_ = false;
-        has_summary_ = false;
-        summary_ = vocsp::Summary{};
-    }
-
-    stop_ = std::stop_source{};
-    const auto token = stop_.get_token();
-    running_.store(true, std::memory_order_release);
+    auto& impl = *impl_;
+    std::lock_guard start_lock(impl.start_mutex);
+    if (impl.job.running()) return false;
+    auto events = impl.events;
+    events->reset();
     try {
-        thread_ = std::thread(&FactoryRunner::run, this, options, token);
-    } catch (const std::exception&) {
-        running_.store(false, std::memory_order_release);
+        return impl.job.start([events, options](tasks::JobContext context) -> std::monostate {
+            vocsp::Events callbacks;
+            callbacks.log = [events](vocsp::Level level, std::string_view text) {
+                events->push_line(to_log_level(level), std::string(text));
+            };
+            callbacks.progress = [events](int done, int total, std::string_view character) {
+                events->push_progress(done, total, character);
+            };
+            callbacks.partial = [events](const vocsp::PartialCut& partial) {
+                events->push_partial(partial);
+            };
+
+            vocsp::Summary summary;
+            try {
+                summary = vocsp::generate(options, callbacks, context.stop);
+            } catch (const std::exception& e) {
+                summary.failed += 1;
+                summary.errors.push_back(e.what());
+                events->push_line(to_log_level(vocsp::Level::Error), std::string("生成失败：") + e.what());
+            }
+            events->publish_summary(std::move(summary), context.stop.stop_requested());
+            return {};
+        });
+    } catch (...) {
         return false;
     }
-    return true;
 }
 
-void FactoryRunner::cancel() { stop_.request_stop(); }
+void FactoryRunner::cancel() { impl_->job.cancel(); }
 
-void FactoryRunner::push(vocsp::Level level, std::string text) {
-    std::lock_guard lock(mutex_);
-    lines_.push_back({std::move(text), to_log_level(level)});
-    if (lines_.size() > 2000) lines_.erase(lines_.begin(), lines_.begin() + 500);
-}
-
-void FactoryRunner::run(vocsp::Options options, std::stop_token token) {
-    vocsp::Events events;
-    events.log = [this](vocsp::Level level, std::string_view text) {
-        push(level, std::string(text));
-    };
-    events.progress = [this](int done, int total, std::string_view character) {
-        std::lock_guard lock(mutex_);
-        progress_.done = done;
-        progress_.total = total;
-        progress_.character = std::string(character);
-        has_progress_ = true;
-    };
-    events.partial = [this](const vocsp::PartialCut& partial) {
-        std::lock_guard lock(mutex_);
-        partials_.push_back(partial);
-        if (partials_.size() > 2000) partials_.erase(partials_.begin(), partials_.begin() + 500);
-    };
-
-    vocsp::Summary summary;
-    try {
-        summary = vocsp::generate(options, events, token);
-    } catch (const std::exception& e) {
-        summary.failed += 1;
-        summary.errors.push_back(e.what());
-        push(vocsp::Level::Error, std::string("生成失败：") + e.what());
-    }
-
-    {
-        std::lock_guard lock(mutex_);
-        summary.cancelled = token.stop_requested();
-        summary_ = std::move(summary);
-        has_summary_ = true;
-    }
-    running_.store(false, std::memory_order_release);
-}
+bool FactoryRunner::running() const { return impl_->job.running(); }
 
 std::vector<FactoryLine> FactoryRunner::drain_lines() {
-    std::lock_guard lock(mutex_);
+    auto& events = *impl_->events;
+    std::lock_guard lock(events.mutex);
     std::vector<FactoryLine> out;
-    out.swap(lines_);
+    out.swap(events.lines);
     return out;
 }
 
 bool FactoryRunner::take_progress(FactoryProgress& out) {
-    std::lock_guard lock(mutex_);
-    if (!has_progress_) return false;
-    out = progress_;
-    has_progress_ = false;
+    auto& events = *impl_->events;
+    std::lock_guard lock(events.mutex);
+    if (!events.has_progress) return false;
+    out = events.progress;
+    events.has_progress = false;
     return true;
 }
 
 std::vector<vocsp::PartialCut> FactoryRunner::take_partials() {
-    std::lock_guard lock(mutex_);
+    auto& events = *impl_->events;
+    std::lock_guard lock(events.mutex);
     std::vector<vocsp::PartialCut> out;
-    out.swap(partials_);
+    out.swap(events.partials);
     return out;
 }
 
 bool FactoryRunner::take_summary(vocsp::Summary& out) {
-    std::lock_guard lock(mutex_);
-    if (!has_summary_) return false;
-    out = std::move(summary_);
-    has_summary_ = false;
+    auto& impl = *impl_;
+    {
+        auto& events = *impl.events;
+        std::lock_guard lock(events.mutex);
+        if (!events.has_summary) return false;
+        out = std::move(events.summary);
+        events.has_summary = false;
+    }
+    // The summary is the last write of the work item. Wait until Job publishes the
+    // terminal state so callers observing the summary also observe running() == false
+    // and can immediately start the next run.
+    while (impl.job.running()) std::this_thread::yield();
     return true;
 }
 

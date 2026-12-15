@@ -1,6 +1,3 @@
-module;
-#include <torch/types.h>
-
 export module rvc.io.detail.pickle_reader;
 import std;
 export import rvc.io;
@@ -9,12 +6,12 @@ export extern "C++" {
 
 namespace rvc::io::detail {
 
-/// 把 pickle 持久化 id 里的 storage 记录读成 1-D CPU 张量。
+/// 把 pickle 持久化 id 里的 storage 记录读成项目 Value（通常封装 1-D CPU 张量）。
 /// 参数：storage 类名（如 "FloatStorage"）、storage key、元素个数、设备标签。
-using StorageLoader = std::function<torch::Tensor(const std::string& storage_class,
-                                                  const std::string& key,
-                                                  std::int64_t numel,
-                                                  const std::string& location)>;
+using StorageLoader = std::function<Value(const std::string& storage_class,
+                                          const std::string& key,
+                                          std::int64_t numel,
+                                          const std::string& location)>;
 
 /// torch.save zip 里 data.pkl 的最小 pickle 解释器。
 ///

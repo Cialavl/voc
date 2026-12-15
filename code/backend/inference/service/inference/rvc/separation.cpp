@@ -1,7 +1,8 @@
 module voc.inference.separation;
 import voc.foundation.paths;
 import std;
-import rvc.pipeline;
+import rvc.io.format;
+import rvc.pipeline.separation;
 import voc.inference.service.rvc;
 import voc.inference.service.rvc.gpu_abi;
 import voc.inference.service.runtime;
@@ -31,7 +32,8 @@ struct SeparationCallbacks {
 SeparationResult separate_cuda(const rvc::pipeline::SeparationRequest& request, int device_index,
     std::stop_token stop, const std::function<void(SeparationProgress)>& progress) {
     const auto run = gpu::entry<SeparationAbi>();
-    if (!run) throw std::runtime_error("无法加载 voc_torch_gpu.dll 中的 PyMSS CUDA 分离入口");
+    if (!run) throw std::runtime_error("无法加载 voc_torch_gpu.dll 中的 PyMSS CUDA 分离入口：" +
+        voc::inference::describe(gpu::last_load_diagnostic()));
     std::vector<const wchar_t*> inputs;
     for (const auto& input : request.inputs) inputs.push_back(input.c_str());
     const VocRvcSeparationOptions options{request.input.c_str(), request.primary.c_str(), request.secondary.c_str(),

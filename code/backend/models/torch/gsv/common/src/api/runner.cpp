@@ -3,13 +3,42 @@ module;
 module gsv.inference;
 import std;
 import gsv;
+import voc.tasks.job;
 
 extern "C++" {
 namespace gsv {
 
-Runner::~Runner() { reset(); }
+namespace {
+enum class RunnerOperation { None, Load, Prepare, Generate };
+}
 
-Events Runner::make_events(bool streaming) {
+struct Runner::Impl {
+    struct State {
+        mutable std::mutex mutex;
+        std::deque<Event> queue;
+        Result result;
+    };
+
+    // Declaration order is deliberate: job is destroyed first (cancels and joins
+    // its worker) before the state and the engine are released.
+    Engine engine;
+    std::shared_ptr<State> state = std::make_shared<State>();
+    voc::tasks::Job<std::monostate> job;
+    std::mutex start_mutex;
+    std::atomic<RunnerOperation> operation{RunnerOperation::None};
+
+    Events make_events(bool streaming);
+    void push(Event event);
+    void run_load(const Request& request, const WeightSources& weights, std::stop_token stop);
+    void run_prepare(const Request& request, std::stop_token stop);
+    void run_generate(const Request& request, bool streaming, bool semantic, std::stop_token stop);
+    void run_fragment(const Request& request, bool parallel_infer, std::stop_token stop);
+    bool running() const;
+    bool loading() const;
+    void reset();
+};
+
+Events Runner::Impl::make_events(bool streaming) {
     Events events;
     events.log = [this](Level level, std::string_view text) {
         Event event;
@@ -59,211 +88,219 @@ Events Runner::make_events(bool streaming) {
     return events;
 }
 
-void Runner::push(Event event) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    queue_.push_back(std::move(event));
+void Runner::Impl::push(Event event) {
+    std::lock_guard<std::mutex> lock(state->mutex);
+    state->queue.push_back(std::move(event));
 }
+
+void Runner::Impl::run_load(const Request& request, const WeightSources& weights, std::stop_token stop) {
+    const Events events = make_events(false);
+    Engine candidate;
+    const Status status = candidate.load_with_sovits_base(
+        request, weights.gpt, weights.sovits, weights.sovits_base, events, stop);
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (status.ok) engine = std::move(candidate);
+        state->result = Result{};
+        state->result.ok = status.ok;
+        state->result.cancelled = status.cancelled;
+        state->result.error = status.error;
+    }
+    Event event;
+    event.kind = Event::Kind::Finished;
+    event.ok = status.ok;
+    event.cancelled = status.cancelled;
+    event.text = status.error;
+    push(std::move(event));
+}
+
+void Runner::Impl::run_prepare(const Request& request, std::stop_token stop) {
+    const Events events = make_events(false);
+    const Status status = engine.prepare_reference(request, events, stop);
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->result = Result{};
+        state->result.ok = status.ok;
+        state->result.cancelled = status.cancelled;
+        state->result.error = status.error;
+    }
+    Event event;
+    event.kind = Event::Kind::Finished;
+    event.ok = status.ok;
+    event.cancelled = status.cancelled;
+    event.text = status.error;
+    push(std::move(event));
+}
+
+void Runner::Impl::run_generate(const Request& request, bool streaming, bool semantic, std::stop_token stop) {
+    const Events events = make_events(streaming);
+    Result generated = semantic ? engine.generate_semantic_stream(request, {}, events, stop)
+                                : streaming ? engine.generate_stream(request, events, stop)
+                                            : engine.generate(request, events, stop);
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->result = generated;
+    }
+    Event event;
+    event.kind = Event::Kind::Finished;
+    event.ok = generated.ok;
+    event.cancelled = generated.cancelled;
+    event.text = generated.error;
+    event.seconds = generated.seconds;
+    push(std::move(event));
+}
+
+void Runner::Impl::run_fragment(const Request& request, bool parallel_infer, std::stop_token stop) {
+    // 分段返回的音频也走 Event::Kind::Audio（与流式同一出口），因此 make_events(true)。
+    const Events events = make_events(true);
+    Result generated = engine.generate_fragment(request, events, stop, parallel_infer);
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->result = generated;
+    }
+    Event event;
+    event.kind = Event::Kind::Finished;
+    event.ok = generated.ok;
+    event.cancelled = generated.cancelled;
+    event.text = generated.error;
+    event.seconds = generated.seconds;
+    push(std::move(event));
+}
+
+bool Runner::Impl::running() const {
+    return job.running() && operation.load(std::memory_order_acquire) == RunnerOperation::Generate;
+}
+
+bool Runner::Impl::loading() const {
+    const auto op = operation.load(std::memory_order_acquire);
+    return job.running() && (op == RunnerOperation::Load || op == RunnerOperation::Prepare);
+}
+
+void Runner::Impl::reset() {
+    std::lock_guard start_lock(start_mutex);
+    job.cancel();
+    // The work item is the only user of the engine; once Job has published its
+    // terminal state the engine call has returned and can be unloaded safely.
+    while (job.running()) std::this_thread::yield();
+    operation.store(RunnerOperation::None, std::memory_order_release);
+    engine.unload();
+}
+
+Runner::Runner() : impl_(std::make_unique<Impl>()) {}
+Runner::~Runner() { reset(); }
 
 bool Runner::load(const Request& request) {
     return load_with_weights(request, {});
 }
 
 bool Runner::load_with_weights(const Request& request, const WeightSources& weights) {
-    if (busy()) {
-        return false;
-    }    if (thread_.joinable()) {
-        thread_.join();
-    }
-    stop_ = std::stop_source{};
-    loading_.store(true, std::memory_order_release);
+    auto& self = *impl_;
+    std::lock_guard start_lock(self.start_mutex);
+    if (self.job.running()) return false;
+    self.operation.store(RunnerOperation::Load, std::memory_order_release);
     try {
-        thread_ = std::thread([this, request, weights]() { run_load(request, weights); });
+        return self.job.start([this, request, weights](voc::tasks::JobContext context) -> std::monostate {
+            impl_->run_load(request, weights, context.stop);
+            return {};
+        });
     } catch (...) {
-        loading_.store(false, std::memory_order_release);
         return false;
     }
-    return true;
 }
 
 bool Runner::prepare_reference(const Request& request) {
-    if (busy()) {
-        return false;
-    }    if (thread_.joinable()) {
-        thread_.join();
-    }
-    stop_ = std::stop_source{};
-    loading_.store(true, std::memory_order_release);
+    auto& self = *impl_;
+    std::lock_guard start_lock(self.start_mutex);
+    if (self.job.running()) return false;
+    self.operation.store(RunnerOperation::Prepare, std::memory_order_release);
     try {
-        thread_ = std::thread([this, request]() { run_prepare(request); });
+        return self.job.start([this, request](voc::tasks::JobContext context) -> std::monostate {
+            impl_->run_prepare(request, context.stop);
+            return {};
+        });
     } catch (...) {
-        loading_.store(false, std::memory_order_release);
         return false;
     }
-    return true;
 }
 
 bool Runner::start(const Request& request) {
-    if (busy()) {
-        return false;
-    }    if (thread_.joinable()) {
-        thread_.join();
-    }
-    stop_ = std::stop_source{};
-    running_.store(true, std::memory_order_release);
+    auto& self = *impl_;
+    std::lock_guard start_lock(self.start_mutex);
+    if (self.job.running()) return false;
+    self.operation.store(RunnerOperation::Generate, std::memory_order_release);
     try {
-        thread_ = std::thread([this, request]() { run_generate(request, false); });
+        return self.job.start([this, request](voc::tasks::JobContext context) -> std::monostate {
+            impl_->run_generate(request, false, false, context.stop);
+            return {};
+        });
     } catch (...) {
-        running_.store(false, std::memory_order_release);
         return false;
     }
-    return true;
 }
 
-bool Runner::start_stream(const Request& request) { return start_stream(request,false); }
+bool Runner::start_stream(const Request& request) { return start_stream(request, false); }
 
 bool Runner::start_stream(const Request& request, bool semantic) {
-    if (busy()) {
-        return false;
-    }    if (thread_.joinable()) {
-        thread_.join();
-    }
-    stop_ = std::stop_source{};
-    running_.store(true, std::memory_order_release);
+    auto& self = *impl_;
+    std::lock_guard start_lock(self.start_mutex);
+    if (self.job.running()) return false;
+    self.operation.store(RunnerOperation::Generate, std::memory_order_release);
     try {
-        thread_ = std::thread([this, request, semantic]() { run_generate(request, true, semantic); });
+        return self.job.start([this, request, semantic](voc::tasks::JobContext context) -> std::monostate {
+            impl_->run_generate(request, true, semantic, context.stop);
+            return {};
+        });
     } catch (...) {
-        running_.store(false, std::memory_order_release);
         return false;
     }
-    return true;
 }
 
 bool Runner::start_fragment(const Request& request, bool parallel_infer) {
-    if (busy()) {
-        return false;
-    }
-    if (thread_.joinable()) {
-        thread_.join();
-    }
-    stop_ = std::stop_source{};
-    running_.store(true, std::memory_order_release);
+    auto& self = *impl_;
+    std::lock_guard start_lock(self.start_mutex);
+    if (self.job.running()) return false;
+    self.operation.store(RunnerOperation::Generate, std::memory_order_release);
     try {
-        thread_ = std::thread([this, request, parallel_infer]() { run_fragment(request, parallel_infer); });
+        return self.job.start([this, request, parallel_infer](voc::tasks::JobContext context) -> std::monostate {
+            impl_->run_fragment(request, parallel_infer, context.stop);
+            return {};
+        });
     } catch (...) {
-        running_.store(false, std::memory_order_release);
         return false;
     }
-    return true;
-}
-
-void Runner::run_fragment(Request request, bool parallel_infer) {
-    // 分段返回的音频也走 Event::Kind::Audio（与流式同一出口），因此 make_events(true)。
-    const Events events = make_events(true);
-    Result generated = engine_.generate_fragment(request, events, stop_.get_token(), parallel_infer);
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        result_ = generated;
-    }
-    running_.store(false, std::memory_order_release);
-    Event event;
-    event.kind = Event::Kind::Finished;
-    event.ok = generated.ok;
-    event.cancelled = generated.cancelled;
-    event.text = generated.error;
-    event.seconds = generated.seconds;
-    push(std::move(event));
-}
-
-void Runner::run_load(const Request& request, const WeightSources& weights) {
-    const Events events = make_events(false);
-    Engine candidate;
-    const Status status = candidate.load_with_sovits_base(
-        request, weights.gpt, weights.sovits, weights.sovits_base, events, stop_.get_token());
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (status.ok) engine_ = std::move(candidate);
-        result_ = Result{};
-        result_.ok = status.ok;
-        result_.cancelled = status.cancelled;
-        result_.error = status.error;
-    }
-    Event event;
-    loading_.store(false, std::memory_order_release);
-    event.kind = Event::Kind::Finished;
-    event.ok = status.ok;
-    event.cancelled = status.cancelled;
-    event.text = status.error;
-    push(std::move(event));
-}
-
-void Runner::run_prepare(Request request) {
-    const Events events = make_events(false);
-    const Status status = engine_.prepare_reference(request, events, stop_.get_token());
-    result_ = Result{};
-    result_.ok = status.ok;
-    result_.cancelled = status.cancelled;
-    result_.error = status.error;
-    Event event;
-    loading_.store(false, std::memory_order_release);
-    event.kind = Event::Kind::Finished;
-    event.ok = status.ok;
-    event.cancelled = status.cancelled;
-    event.text = status.error;
-    push(std::move(event));
-}
-
-void Runner::run_generate(Request request, bool streaming, bool semantic) {
-    const Events events = make_events(streaming);
-    Result generated = semantic ? engine_.generate_semantic_stream(request, {}, events, stop_.get_token())
-                                 : streaming ? engine_.generate_stream(request, events, stop_.get_token())
-                                 : engine_.generate(request, events, stop_.get_token());
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        result_ = generated;
-    }
-    running_.store(false, std::memory_order_release);
-    Event event;
-    event.kind = Event::Kind::Finished;
-    event.ok = generated.ok;
-    event.cancelled = generated.cancelled;
-    event.text = generated.error;
-    event.seconds = generated.seconds;
-    push(std::move(event));
 }
 
 std::vector<Event> Runner::drain() {
-    std::lock_guard<std::mutex> lock(mutex_);
+    auto& state = *impl_->state;
+    std::lock_guard<std::mutex> lock(state.mutex);
     std::vector<Event> events;
-    events.reserve(queue_.size());
-    while (!queue_.empty()) {
-        events.push_back(std::move(queue_.front()));
-        queue_.pop_front();
+    events.reserve(state.queue.size());
+    while (!state.queue.empty()) {
+        events.push_back(std::move(state.queue.front()));
+        state.queue.pop_front();
     }
     return events;
 }
 
-void Runner::cancel() { stop_.request_stop(); }
+void Runner::cancel() {
+    if (impl_) impl_->job.cancel();
+}
 
 void Runner::reset() {
-    stop_.request_stop();
-    if (thread_.joinable()) {
-        thread_.join();
-    }
-    running_.store(false, std::memory_order_release);
-    loading_.store(false, std::memory_order_release);
-    engine_.unload();
+    if (impl_) impl_->reset();
 }
 
-bool Runner::running() const { return running_.load(std::memory_order_acquire); }
-bool Runner::loading() const { return loading_.load(std::memory_order_acquire); }
-bool Runner::busy() const { return running() || loading(); }
-bool Runner::loaded() const { return engine_.loaded(); }
-bool Runner::reference_ready() const { return engine_.reference_ready(); }
+bool Runner::running() const { return impl_ && impl_->running(); }
+bool Runner::loading() const { return impl_ && impl_->loading(); }
+bool Runner::busy() const { return impl_ && impl_->job.running(); }
+bool Runner::loaded() const { return impl_ && impl_->engine.loaded(); }
+bool Runner::reference_ready() const { return impl_ && impl_->engine.reference_ready(); }
 
 Result Runner::result() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return result_;
+    auto& state = *impl_->state;
+    std::lock_guard<std::mutex> lock(state.mutex);
+    return state.result;
 }
 
-}  // namespace gsv
+} // namespace gsv
 } // extern "C++"

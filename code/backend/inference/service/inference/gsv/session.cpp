@@ -2,6 +2,7 @@ module voc.inference.service.gsv;
 import std;
 import gsv;
 import voc.inference.service.gsv.detail.gsv_gpu_client;
+#include "detail/device_policy.h"
 
 extern "C++" {
 namespace voc::inference {
@@ -29,6 +30,20 @@ bool GsvGpuSession::supports_weights() const { return impl_->client.supports_wei
 bool GsvGpuSession::supports_semantic() const { return impl_->client.supports_semantic_streaming(); }
 bool GsvGpuSession::supports_advanced() const { return impl_->client.supports_advanced_options(); }
 bool GsvGpuSession::supports_extended() const { return impl_->client.supports_extended_options(); }
+bool GsvGpuSession::supports_device_policy() const { return impl_->client.supports_device_policy(); }
+
+std::string GsvGpuSession::check_device_policy(int device_index, bool automatic_device) const {
+    const auto policy = detail::map_synthesis_gpu_device_policy(device_index, automatic_device,
+                                                                impl_->client.supports_device_policy());
+    if (policy.ok) return {};
+    // 纯头不包含 std，编号/文案在这里（模块内已有 import std）格式化。
+    if (policy.error == detail::GsvGpuDevicePolicyError::InvalidDeviceIndex)
+        return std::format("CUDA 设备编号 {} 无效（允许 0..{}）", policy.invalid_index,
+                           detail::kGsvMaxCudaDeviceIndex);
+    return policy.message != nullptr ? std::string(policy.message) : std::string("GPU 设备策略不可用");
+}
+
+int GsvGpuSession::actual_device() const { return impl_->client.actual_device(handle_); }
 
 bool GsvGpuSession::open() {
     if (!handle_) handle_ = impl_->client.create();
@@ -39,6 +54,10 @@ void GsvGpuSession::close() {
 }
 int GsvGpuSession::preload(const gsv::Request& source, const gsv::WeightSources& weights,
                             const GsvSynthesisCallbacks& callbacks) {
+    // 预加载与实际合成必须使用同一设备策略（R14）；旧插件没有策略入口时保持旧自动语义。
+    if (impl_->client.supports_device_policy() &&
+        !impl_->client.set_device_policy(handle_, source.device_index, source.automatic_device))
+        return -2;
     if (!impl_->client.set_frontend(handle_, source.data_dir)) return -2;
     const GsvGpuWeights overrides{weights.gpt.c_str(), weights.sovits.c_str(), weights.sovits_base.c_str()};
     return impl_->client.load_weights(handle_, source.models_dir.c_str(), precision(source.fp16),
@@ -46,6 +65,9 @@ int GsvGpuSession::preload(const gsv::Request& source, const gsv::WeightSources&
 }
 int GsvGpuSession::run(const gsv::Request& source, const gsv::WeightSources& sources, bool fragment,
                         bool streaming, const GsvSynthesisCallbacks& callbacks) {
+    if (impl_->client.supports_device_policy() &&
+        !impl_->client.set_device_policy(handle_, source.device_index, source.automatic_device))
+        return -2;
     if (!impl_->client.set_frontend(handle_, source.data_dir)) return -2;
     GsvGpuRequest request{};
     request.models_dir = source.models_dir.c_str();

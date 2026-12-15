@@ -7,7 +7,7 @@ module;
 
 module voc.tests.workshop;
 import std;
-import tvlib.profile;
+import voc.longcat.profile;
 import voc.audio.codec;
 import voc.audio.wav;
 import voc.audio.buffer.audio_clip;
@@ -16,6 +16,7 @@ import voc.workflows.workshop.voice_export;
 import voc.workshop.emotion;
 
 import voc.inference.whisper;
+import voc.foundation.file_identity;
 import voc.foundation.paths;
 import voc.foundation.text;
 import voc.foundation.similarity;
@@ -301,7 +302,7 @@ void check_profile_tail(const Events& events, const std::string& tmp) {
         const auto path = path_join(tmp, std::format("tail-{}.pt", size));
         std::vector<float> audio(size, 0.1f);
         audio.back() = .75f;
-        const auto info = tvlib::profile::write_profile(audio, 2048, 3, path);
+const auto info = voc::longcat::profile::write_profile(audio, 2048, 3, path);
         const auto module = torch::jit::load(path, torch::kCPU);
         const auto wav = module.attr("prompt_wav").toTensor();
         const auto frames = module.attr("prompt_dur").toTensor().item<std::int64_t>();
@@ -315,6 +316,180 @@ void check_profile_tail(const Events& events, const std::string& tmp) {
             report(events, latent.size(2) == frames, std::format("VAE 实际编码 {} 采样", size));
         }
     }
+}
+
+// —— 快照导出原子性（审查 R08）——
+// 目标：任何一项失败都不得留下半成品或截断旧快照；临时文件必须清理；清单分隔符要能定位到段。
+
+bool has_staged_leftovers(const std::string& dir) {
+    std::error_code ec;
+    for (std::filesystem::recursive_directory_iterator it(voc::to_path(dir), ec), end; !ec && it != end;
+         it.increment(ec)) {
+        const auto name = it->path().filename().u8string();
+        if (name.find(u8".tmp") != std::u8string::npos || name.find(u8".bak") != std::u8string::npos) return true;
+    }
+    return false;
+}
+
+bool pack_complete(const std::string& dir) {
+    const auto profile = path_join(dir, "profile.pt");
+    std::error_code ec;
+    const auto profile_size = std::filesystem::file_size(voc::to_path(profile), ec);
+    return !ec && profile_size > 0 && path_exists(path_join(dir, "source.wav")) &&
+           !trim_copy(read_text_file(path_join(dir, "source.txt"))).empty() &&
+           !trim_copy(read_text_file(path_join(dir, "from.txt"))).empty();
+}
+
+void check_export_atomicity(const Events& events, const std::string& tmp) {
+    const std::string root = path_join(tmp, "export_atomic");
+    // 自检可重复运行：先清掉上次的测试目录（仅限本用例自己的 out/tmp 子目录）。
+    {
+        std::error_code ignored;
+        std::filesystem::remove_all(voc::to_path(root), ignored);
+    }
+    SliceProject p;
+    p.pcm = SliceSamples::analyze(synth_speech_like(SliceProject::kEditRate));
+    p.character = "test";
+    p.cuts = {{1, 0.0, 1.0, "第一段台词"}, {2, 1.2, 2.2, "第二段台词"}, {3, 2.6, 3.6, "第三段台词"}};
+    p.recheck();
+    std::string error;
+
+    // 1) GSV 基线：结构化计数与提交。
+    const std::string gsv = path_join(root, "gsv");
+    SliceExportReport baseline;
+    const bool baseline_ok = p.export_gsv(gsv, "spk", "zh", error, baseline);
+    report(events, baseline_ok && baseline.ok() && baseline.total == 3 && baseline.staged == 3 && baseline.failed == 0 &&
+                       baseline.committed && baseline.manifest_written,
+           "GSV 导出基线（结构化计数与整批提交）", error);
+    const auto list_path = path_join(gsv, "slices.list");
+    const auto cuts_path = path_join(gsv, "cuts.json");
+    const auto wav1_path = path_join(gsv, "spk_1.wav");
+    const auto list_identity = voc::file_identity(list_path);
+    const auto wav1_identity = voc::file_identity(wav1_path);
+
+    // 2) 清单/工程快照目标为目录：写入失败必须整批放弃并指出具体路径。
+    std::filesystem::remove(voc::to_path(cuts_path));
+    ensure_directory(cuts_path);
+    error.clear();
+    SliceExportReport blocked_cuts;
+    const bool blocked_ok = p.export_gsv(gsv, "spk", "zh", error, blocked_cuts);
+    report(events, !blocked_ok && !blocked_cuts.ok() && !blocked_cuts.committed && blocked_cuts.failed > 0 &&
+                       !blocked_cuts.failures.empty() && error.find("cuts.json") != std::string::npos,
+           "GSV cuts.json 不可写时整批失败并给出具体路径", error);
+    report(events, voc::file_identity(list_path) == list_identity && voc::file_identity(wav1_path) == wav1_identity &&
+                       !has_staged_leftovers(gsv),
+           "GSV 失败时旧清单/音频不变且清理临时文件");
+    std::filesystem::remove(voc::to_path(cuts_path));
+
+    // 3) 重复导出：正常替换且不留临时文件。
+    error.clear();
+    SliceExportReport repeated;
+    const bool repeated_ok = p.export_gsv(gsv, "spk", "zh", error, repeated);
+    report(events, repeated_ok && repeated.ok() && voc::file_identity(list_path) != list_identity &&
+                       !has_staged_leftovers(gsv),
+           "GSV 重复导出替换清单且不留临时文件", error);
+
+    // 4) 清单分隔符（竖线/换行）在写清单前被拒绝，并指出段号。
+    SliceProject bad = p;
+    bad.cuts[1].text = "第二段|台词";
+    const auto list_after_repeat = voc::file_identity(list_path);
+    const auto wav2_identity = voc::file_identity(path_join(gsv, "spk_2.wav"));
+    error.clear();
+    SliceExportReport separator;
+    const bool separator_ok = bad.export_gsv(gsv, "spk", "zh", error, separator);
+    report(events, !separator_ok && !separator.committed && !separator.failures.empty() &&
+                       error.find("分隔符") != std::string::npos && error.find("第 2 段") != std::string::npos,
+           "GSV 台词分隔符被拒绝并指出段号", error);
+    report(events, voc::file_identity(list_path) == list_after_repeat &&
+                       voc::file_identity(path_join(gsv, "spk_2.wav")) == wav2_identity && !has_staged_leftovers(gsv),
+           "GSV 分隔符失败不改动旧产物");
+    error.clear();
+    SliceExportReport bad_speaker;
+    report(events, !p.export_gsv(gsv, "spk|bad", "zh", error, bad_speaker) && error.find("说话人") != std::string::npos,
+           "GSV 说话人分隔符被拒绝", error);
+    error.clear();
+    SliceExportReport bad_language;
+    report(events, !p.export_gsv(gsv, "spk", "zh\nbad", error, bad_language) && error.find("语种") != std::string::npos,
+           "GSV 语种分隔符被拒绝", error);
+
+    // 5) 龙猫导出：工程快照失败同样整批放弃。
+    const std::string longcat = path_join(root, "longcat");
+    error.clear();
+    SliceExportReport longcat_report;
+    const bool longcat_ok = p.export_longcat(longcat, "test", error, longcat_report);
+    report(events, longcat_ok && longcat_report.ok() && longcat_report.total == 3 && longcat_report.failed == 0 &&
+                       longcat_report.manifest_written,
+           "龙猫导出基线", error);
+    const auto slice_text_path = path_join(longcat, "test/1_0ms/source.txt");
+    const auto slice_identity = voc::file_identity(slice_text_path);
+    const auto longcat_cuts = path_join(longcat, "test/cuts.json");
+    std::filesystem::remove(voc::to_path(longcat_cuts));
+    ensure_directory(longcat_cuts);
+    error.clear();
+    SliceExportReport longcat_blocked;
+    const bool longcat_blocked_ok = p.export_longcat(longcat, "test", error, longcat_blocked);
+    report(events, !longcat_blocked_ok && !longcat_blocked.committed && longcat_blocked.failed > 0 &&
+                       error.find("cuts.json") != std::string::npos,
+           "龙猫 cuts.json 不可写时整批放弃", error);
+    report(events, voc::file_identity(slice_text_path) == slice_identity && !has_staged_leftovers(longcat),
+           "龙猫失败时旧切片不变且清理临时文件");
+    std::filesystem::remove(voc::to_path(longcat_cuts));
+
+    // 6) 音色包部分失败：整批放弃、不留半成品；修复后重试成功且四件齐全。
+    const std::string voices = path_join(root, "voices");
+    const auto first_tag = classify_emotion(p.cuts[0].text);
+    const std::string blocked_pack = path_join(voices, "test_" + first_tag.emotion + "_" + first_tag.scene);
+    report(events, ensure_directory(voices) && write_text_file(blocked_pack, "occupied-by-file"),
+           "音色包失败场景准备（占位文件）");
+    error.clear();
+    SliceExportReport pack_blocked;
+    int written = 0;
+    const bool pack_blocked_ok = p.export_voice_pack(voices, "test", written, error, pack_blocked);
+    report(events, !pack_blocked_ok && !pack_blocked.committed && written == 0 && pack_blocked.failed > 0 &&
+                       error.find("无法创建音色包目录") != std::string::npos,
+           "音色包目标被占用时整批失败并给出原因", error);
+    report(events, !has_staged_leftovers(voices) && !path_exists(blocked_pack + "_2"),
+           "音色包部分失败时不留半成品");
+    std::filesystem::remove(voc::to_path(blocked_pack));
+    error.clear();
+    written = 0;
+    SliceExportReport pack_retry;
+    const bool pack_retry_ok = p.export_voice_pack(voices, "test", written, error, pack_retry);
+    int packs = 0;
+    bool complete = true;
+    for (const auto& entry : list_directory(voices)) {
+        if (!entry.directory) continue;
+        ++packs;
+        complete = complete && pack_complete(entry.path);
+    }
+    report(events, pack_retry_ok && pack_retry.ok() && written == 3 && packs == 3 && complete,
+           "音色包修复后重试成功且每个包四件齐全", error);
+
+    // 7) 导出期间编辑工程：导出使用调用时快照，已导出内容不受影响。
+    SliceProject snapshot = p;
+    p.cuts[0].text = "导出后编辑的台词";
+    const std::string edited = path_join(root, "edited");
+    error.clear();
+    SliceExportReport edited_report;
+    const bool edited_ok = snapshot.export_longcat(edited, "test", error, edited_report);
+    report(events, edited_ok && trim_copy(read_text_file(path_join(edited, "test/1_0ms/source.txt"))) == "第一段台词",
+           "导出使用调用时快照，期间编辑不影响已导出内容");
+    p.cuts[0].text = "第一段台词";
+
+    // 8) 独立工程保存：原子替换；目标为目录时失败且不留临时文件。
+    const std::string project_path = path_join(root, "project.json");
+    error.clear();
+    const bool saved = p.save_json(project_path, error);
+    const auto saved_identity = voc::file_identity(project_path);
+    const bool resaved = p.save_json(project_path, error);
+    report(events, saved && resaved && voc::file_identity(project_path) != saved_identity &&
+                       !has_staged_leftovers(root),
+           "工程 JSON 原子替换保存", error);
+    const std::string blocked_json = path_join(root, "blocked.json");
+    ensure_directory(blocked_json);
+    error.clear();
+    report(events, !p.save_json(blocked_json, error) && !error.empty() && !has_staged_leftovers(root),
+           "工程 JSON 目标为目录时保存失败", error);
 }
 
 } // namespace
@@ -333,6 +508,7 @@ int self_test(const Events& events, std::string_view media_probe, std::string_vi
     check_editing(events, tmp);
     check_script_recovery(events);
     check_profile_tail(events, tmp);
+    check_export_atomicity(events, tmp);
 
     // 2) WAV 往返
     {
@@ -393,12 +569,12 @@ int self_test(const Events& events, std::string_view media_probe, std::string_vi
     {
         const std::string path = voc::path_join(tmp, "profile_module.pt");
         const std::vector<float> chunk(24000, 0.1f);   // 1 秒
-        const auto info = tvlib::profile::write_profile(chunk, 2048, 3, path);
+const auto info = voc::longcat::profile::write_profile(chunk, 2048, 3, path);
         std::string error;
-        const bool ok = tvlib::profile::verify_profile(path, info.frames, error);
+const bool ok = voc::longcat::profile::verify_profile(path, info.frames, error);
         report(events, ok, "profile.pt 往返",
                ok ? std::format("{} 帧，格式 {}{}", info.frames,
-                                info.format == tvlib::profile::ProfileFormat::ScriptModule ? "TorchScript 模块"
+info.format == voc::longcat::profile::ProfileFormat::ScriptModule ? "TorchScript 模块"
                                                                            : "张量向量（回退）",
                                 info.detail.empty() ? std::string() : "：" + info.detail)
                   : error);
@@ -411,7 +587,7 @@ int self_test(const Events& events, std::string_view media_probe, std::string_vi
         auto dur = torch::tensor({2}, torch::kLong);
         torch::save(std::vector<torch::Tensor>{wav, dur}, path);
         std::string error;
-        report(events, tvlib::profile::verify_profile(path, 2, error), "张量向量格式兼容", error);
+report(events, voc::longcat::profile::verify_profile(path, 2, error), "张量向量格式兼容", error);
     }
 
     // 6.5) 文本相似度（difflib 口径）

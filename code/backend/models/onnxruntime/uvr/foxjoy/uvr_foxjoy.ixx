@@ -1,6 +1,3 @@
-module;
-#include <torch/types.h>
-
 export module voc.models.uvr.foxjoy.uvr_foxjoy;
 import std;
 
@@ -13,7 +10,9 @@ public:
     FoxJoy(const std::filesystem::path& weights, std::string_view device);
     ~FoxJoy();
 
-    torch::Tensor reverb(const torch::Tensor& stereo, std::stop_token stop) const;
+    // stereo: interleaved [L,R,L,R...] float32 at 44.1 kHz. Returns the processed
+    // stereo signal with the same layout/length. Tensor types stay in the .cpp.
+    std::vector<float> reverb(std::span<const float> stereo, std::stop_token stop = {}) const;
 
 private:
     struct Model;

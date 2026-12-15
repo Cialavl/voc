@@ -121,24 +121,33 @@ bool App::start_rvc_train(RvcTrainStage stage) {
     options.use_amp = cfg.rvc_train_use_amp;
     options.cache_data_on_device = cfg.rvc_train_cache_device;
     options.cache_data_max_mb = cfg.rvc_train_cache_max_mb;
-    // 会话级镜像同步（runner 内部仍做一次守卫；页面切换也会更新）
-    set_rvc_train_resume_enabled(cfg.rvc_train_resume);
-    set_rvc_train_grad_clip_enabled(cfg.rvc_train_grad_clip);
 
+    // R11：仅当记录的清单路径与真实修改时间都与当前候选清单一致，才把上次训练的模型与诊断
+    // 关联到本次“构建索引”；清单被替换/切换（或 GPU 训练未回传身份导致记录为空）时拒绝复用。
     RvcTrainDiagnostics previous_diagnostics;
     std::string previous_model;
-    if (stage == RvcTrainStage::Index &&
-        rvc_train.dataset_manifest == rvc_prepared_manifest(cfg.rvc_train_dataset)) {
-        std::error_code error;
-        const auto modified = std::filesystem::last_write_time(to_path(rvc_train.dataset_manifest), error);
-        if (!error && modified == rvc_train.dataset_modified) {
+    std::string previous_manifest;
+    std::filesystem::file_time_type previous_modified{};
+    if (stage == RvcTrainStage::Index) {
+        const std::string candidate_manifest = rvc_prepared_manifest(cfg.rvc_train_dataset);
+        const RvcManifestIdentity recorded{rvc_train.dataset_manifest, rvc_train.dataset_modified};
+        if (rvc_manifest_identity_matches(recorded, candidate_manifest)) {
             previous_diagnostics = std::move(rvc_train.diagnostics);
             previous_model = std::move(rvc_train.model_path);
+            previous_manifest = std::move(rvc_train.dataset_manifest);
+            previous_modified = rvc_train.dataset_modified;
+        } else if (recorded.valid() || !rvc_train.model_path.empty()) {
+            append_log("数据集清单已变化或被替换：不复用上次训练的模型与诊断（拒绝过期关联）", 3);
+            append_audit(std::string("RVC 索引关联：清单身份不匹配（记录=") +
+                         (rvc_train.dataset_manifest.empty() ? std::string("无") : rvc_train.dataset_manifest) +
+                         "），拒绝复用上次模型，需重新训练或重新选择");
         }
     }
     rvc_train = RvcTrainState{};
     rvc_train.diagnostics = std::move(previous_diagnostics);
     rvc_train.model_path = std::move(previous_model);
+    rvc_train.dataset_manifest = std::move(previous_manifest);
+    rvc_train.dataset_modified = previous_modified;
     rvc_train.running = true;
     rvc_train.phase = "准备";
     rvc_train.progress = 0.01F;
@@ -234,8 +243,19 @@ void App::poll_rvc_train() {
     if (finished) {
         rvc_train.running = false;
         rvc_train.elapsed_seconds = outcome.seconds;
+        // R07/R11/R13/R22：终态、有效更新计数、实际设备/回退原因与清单身份映射到页面状态。
+        rvc_train.device = outcome.device;
+        rvc_train.device_index = outcome.device_index;
+        rvc_train.device_fallback_reason = outcome.device_fallback_reason;
+        rvc_train.effective_updates = outcome.effective_updates;
+        rvc_train.skipped_updates = outcome.skipped_updates;
+        rvc_train.pending_gradients = outcome.pending_gradients;
+        rvc_train.deliverable = outcome.deliverable;
+        rvc_train.no_effective_update = outcome.no_effective_update;
+        rvc_train.cancel_requested = outcome.cancel_requested;
+        rvc_train.terminal = static_cast<int>(outcome.terminal);
         if (outcome.stage != RvcTrainStage::Index)
-            rvc_train.model_path = outcome.model_path;
+            rvc_train.model_path = outcome.deliverable ? outcome.model_path : std::string{};
         rvc_train.index_path = outcome.index_path;
         rvc_train.dataset_manifest = outcome.dataset_manifest;
         rvc_train.checkpoint_dir = outcome.checkpoint_dir;
@@ -243,7 +263,7 @@ void App::poll_rvc_train() {
         rvc_train.segments = outcome.segments;
         if (outcome.cancelled) {
             rvc_train.cancelled = true;
-            rvc_train.phase = "已取消";
+            rvc_train.phase = outcome.cancel_requested ? "已取消（已停止）" : "已取消";
             toast("RVC 训练已取消");
             append_log("RVC 训练已取消", 3);
             return;
@@ -251,16 +271,37 @@ void App::poll_rvc_train() {
         if (!outcome.ok) {
             rvc_train.failed = true;
             rvc_train.error = outcome.error.empty() ? "未知错误" : outcome.error;
-            rvc_train.phase = "失败";
             rvc_train.progress = 0.0F;
-            toast("RVC 训练失败：" + rvc_train.error);
-            append_log("RVC 训练失败：" + rvc_train.error, 4);
+            if (outcome.no_effective_update) {
+                // R07：零有效参数更新：不发布可交付权重；已写出的检查点只是诊断断点。
+                rvc_train.phase = "无有效更新（未发布模型）";
+                toast("RVC 训练未产生有效更新，未发布模型");
+                append_log("RVC 训练未产生有效参数更新：" + rvc_train.error, 4);
+                append_audit("RVC 训练无有效更新：有效=" + std::to_string(outcome.effective_updates) +
+                             " · 跳过=" + std::to_string(outcome.skipped_updates) +
+                             " · 待累积=" + std::to_string(outcome.pending_gradients) +
+                             " · 设备=" + (outcome.device.empty() ? std::string("未知") : outcome.device) +
+                             " · 检查点（仅诊断）=" + outcome.checkpoint_dir);
+            } else {
+                rvc_train.phase = "失败";
+                toast("RVC 训练失败：" + rvc_train.error);
+                append_log("RVC 训练失败：" + rvc_train.error, 4);
+            }
             return;
         }
         rvc_train.done = true;
         rvc_train.failed = false;
         rvc_train.progress = 1.0F;
         rvc_train.phase = "完成";
+        if (!outcome.device_fallback_reason.empty())
+            append_audit("RVC 训练设备回退：" + outcome.device_fallback_reason);
+        append_audit("RVC 训练终态：设备=" +
+                     (outcome.device.empty() ? std::string("未知") : outcome.device) +
+                     " · 有效更新=" + std::to_string(outcome.effective_updates) +
+                     " · 跳过=" + std::to_string(outcome.skipped_updates) +
+                     " · 待累积=" + std::to_string(outcome.pending_gradients) +
+                     " · 可交付=" + (outcome.deliverable ? "是" : "否") +
+                     " · 取消请求=" + (outcome.cancel_requested ? "是" : "否"));
         char line[256];
         const auto &artifact = !outcome.model_path.empty()   ? outcome.model_path
                                : !outcome.index_path.empty() ? outcome.index_path

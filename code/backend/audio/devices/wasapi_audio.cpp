@@ -346,6 +346,7 @@ struct DuplexAudioStream::Impl {
     IAudioCaptureClient* capture = nullptr;
     IAudioRenderClient* render = nullptr;
     std::unique_ptr<PortAudioStream> portaudio_stream;
+    // PortAudio 回调的预分配缓冲（回调内不分配、不拷贝 vector）。
     std::vector<float> callback_input;
     std::vector<float> callback_output;
     int callback_input_used = 0;
@@ -367,11 +368,56 @@ struct DuplexAudioStream::Impl {
     std::atomic<std::uint64_t> rendered{0};
     std::atomic<std::uint64_t> dropped{0};
     std::atomic<std::uint64_t> underruns{0};
+    // R18：回调执行时间统计（内部观察用；回调内只做两次 steady_clock 读取 + 原子累加）。
+    std::atomic<std::uint64_t> callback_last_ns{0};
+    std::atomic<std::uint64_t> callback_max_ns{0};
 
-    mutable std::mutex mutex;
+    // R18：有界 SPSC 无锁环形缓冲替代 mutex+deque。槽位在 initialize()/start() 预分配，
+    // 回调线程只做 memcpy 与原子读写，不做堆分配、不持锁；满时丢弃新块（dropped），
+    // 空时补静音（underrun），保证音频线程不阻塞、不抖动。
+    struct BlockRing {
+        std::vector<std::vector<float>> slots;
+        std::size_t capacity = 0;
+        std::atomic<std::size_t> write{0};
+        std::atomic<std::size_t> read{0};
+
+        void reset(std::size_t capacity_, std::size_t frames) {
+            capacity = capacity_;
+            slots.assign(capacity, std::vector<float>(frames, 0.0F));
+            write.store(0, std::memory_order_relaxed);
+            read.store(0, std::memory_order_relaxed);
+        }
+        bool empty() const { return read.load(std::memory_order_acquire) == write.load(std::memory_order_acquire); }
+        std::size_t size() const {
+            const auto w = write.load(std::memory_order_acquire);
+            const auto r = read.load(std::memory_order_acquire);
+            return w - r;
+        }
+        bool push(const float* data, std::size_t count) {
+            const auto w = write.load(std::memory_order_relaxed);
+            const auto r = read.load(std::memory_order_acquire);
+            if (w - r >= capacity) return false;   // 满：丢弃新块（不覆盖未读数据，避免撕裂）
+            std::copy_n(data, count, slots[w % capacity].begin());
+            write.store(w + 1, std::memory_order_release);
+            return true;
+        }
+        bool pop(float* out, std::size_t count) {
+            const auto r = read.load(std::memory_order_relaxed);
+            const auto w = write.load(std::memory_order_acquire);
+            if (r == w) return false;
+            std::copy_n(slots[r % capacity].begin(), count, out);
+            read.store(r + 1, std::memory_order_release);
+            return true;
+        }
+        // 只能在线程已停止（无生产者/消费者）时调用。
+        void clear() { read.store(write.load(std::memory_order_relaxed), std::memory_order_release); }
+    };
+
+    BlockRing input_ring;
+    BlockRing output_ring;
+
+    mutable std::mutex mutex;          // 只保护 thread_error 与等待通知，不参与音频数据路径
     std::condition_variable queue_cv;
-    std::deque<std::vector<float>> input_queue;
-    std::deque<std::vector<float>> output_queue;
     std::string thread_error;
 
     std::thread capture_thread;
@@ -409,26 +455,14 @@ struct DuplexAudioStream::Impl {
     void render_loop();
     void portaudio_callback(const float* input, float* output, unsigned long frames);
 
-    void push_input(std::vector<float> block) {
-        {
-            const std::scoped_lock lock(mutex);
-            if (input_queue.size() >= kQueueBlocks) {
-                input_queue.pop_front();
-                dropped.fetch_add(1, std::memory_order_relaxed);
-            }
-            input_queue.push_back(std::move(block));
-        }
+    // R18：预分配槽位 + 无锁入队；满时丢弃新块并计数，绝不阻塞音频线程。
+    void push_input(const float* data, std::size_t count) {
+        if (!input_ring.push(data, count)) dropped.fetch_add(1, std::memory_order_relaxed);
         queue_cv.notify_all();
     }
 
-    bool pop_output(std::vector<float>& block) {
-        {
-            const std::scoped_lock lock(mutex);
-            if (output_queue.empty()) return false;
-            block = std::move(output_queue.front());
-            output_queue.pop_front();
-        }
-        return true;
+    bool pop_output(float* data) {
+        return output_ring.pop(data, static_cast<std::size_t>(block_frames));
     }
 };
 
@@ -664,17 +698,16 @@ void DuplexAudioStream::Impl::capture_loop() {
         }
         capture->ReleaseBuffer(frames);
         while (static_cast<int>(pending.size()) >= block_frames) {
-            std::vector<float> block(pending.begin(), pending.begin() + block_frames);
+            // 直接写入环形槽位：不分配临时 vector、不拷贝整块。
+            push_input(pending.data(), static_cast<std::size_t>(block_frames));
             pending.erase(pending.begin(), pending.begin() + block_frames);
-            push_input(std::move(block));
             captured.fetch_add(1, std::memory_order_relaxed);
         }
     }
 }
 
 void DuplexAudioStream::Impl::render_loop() {
-    std::vector<float> block;
-    block.reserve(static_cast<std::size_t>(block_frames));
+    std::vector<float> block(static_cast<std::size_t>(block_frames));
     while (running.load(std::memory_order_acquire)) {
         UINT32 padding = 0;
         HRESULT hr = render_client->GetCurrentPadding(&padding);
@@ -695,8 +728,7 @@ void DuplexAudioStream::Impl::render_loop() {
             set_error(error_text("申请播放缓冲", hr));
             break;
         }
-        block.clear();
-        const bool has_block = pop_output(block) && static_cast<int>(block.size()) == block_frames;
+        const bool has_block = pop_output(block.data());
         if (!has_block) {
             // 输出队列空：补静音（推理跟不上），计入 underrun。
             underruns.fetch_add(1, std::memory_order_relaxed);
@@ -730,12 +762,12 @@ void DuplexAudioStream::Impl::render_loop() {
 void DuplexAudioStream::Impl::start() {
     if (running.load()) return;
     thread_error.clear();
+    // R18：环形缓冲与回调缓冲按当前块长一次性预分配；只在启动前、无线程访问时重建。
+    input_ring.reset(kQueueBlocks, static_cast<std::size_t>(block_frames));
+    output_ring.reset(kQueueBlocks, static_cast<std::size_t>(block_frames));
+    callback_input.assign(static_cast<std::size_t>(block_frames), 0.0F);
+    callback_output.assign(static_cast<std::size_t>(block_frames), 0.0F);
     if (portaudio_stream) {
-        {
-            const std::scoped_lock lock(mutex);
-            input_queue.clear();
-            output_queue.clear();
-        }
         callback_input_used = 0;
         callback_output_used = block_frames;
         running.store(true, std::memory_order_release);
@@ -771,6 +803,9 @@ void DuplexAudioStream::Impl::stop() {
     if (render_thread.joinable() && render_thread.get_id() != std::this_thread::get_id()) {
         render_thread.join();
     }
+    // 线程已停止，此时清空环形缓冲不会与生产者/消费者竞争。
+    input_ring.clear();
+    output_ring.clear();
     (void)was_running;
 }
 
@@ -779,6 +814,7 @@ void DuplexAudioStream::Impl::portaudio_callback(const float* input, float* outp
         if (output) std::fill_n(output, static_cast<std::size_t>(frames) * render_channels, 0.0F);
         return;
     }
+    const auto callback_started = std::chrono::steady_clock::now();
     for (unsigned long frame = 0; frame < frames; ++frame) {
         float sample = 0.0F;
         if (input) {
@@ -788,13 +824,13 @@ void DuplexAudioStream::Impl::portaudio_callback(const float* input, float* outp
         }
         callback_input[callback_input_used++] = sample;
         if (callback_input_used == block_frames) {
-            push_input(callback_input);
+            push_input(callback_input.data(), static_cast<std::size_t>(block_frames));
             captured.fetch_add(1, std::memory_order_relaxed);
             callback_input_used = 0;
         }
         if (!output) continue;
         if (callback_output_used == block_frames) {
-            if (pop_output(callback_output)) rendered.fetch_add(1, std::memory_order_relaxed);
+            if (pop_output(callback_output.data())) rendered.fetch_add(1, std::memory_order_relaxed);
             else {
                 std::fill(callback_output.begin(), callback_output.end(), 0.0F);
                 underruns.fetch_add(1, std::memory_order_relaxed);
@@ -804,35 +840,32 @@ void DuplexAudioStream::Impl::portaudio_callback(const float* input, float* outp
         std::fill_n(output + static_cast<std::size_t>(frame) * render_channels,
                     render_channels, callback_output[callback_output_used++]);
     }
+    // R18：回调执行时间统计（max 用 CAS 无锁更新），用于观察是否出现抖动。
+    const auto spent = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - callback_started)
+            .count());
+    callback_last_ns.store(spent, std::memory_order_relaxed);
+    auto previous = callback_max_ns.load(std::memory_order_relaxed);
+    while (spent > previous &&
+           !callback_max_ns.compare_exchange_weak(previous, spent, std::memory_order_relaxed)) {
+    }
 }
 
 bool DuplexAudioStream::Impl::read_block(float* out, int timeout_ms) {
-    std::vector<float> block;
-    {
-        std::unique_lock lock(mutex);
-        queue_cv.wait_for(lock, std::chrono::milliseconds(std::max(1, timeout_ms)), [this] {
-            return !input_queue.empty() || !running.load();
-        });
-        if (input_queue.empty() || !running.load()) return false;
-        block = std::move(input_queue.front());
-        input_queue.pop_front();
-    }
-    if (static_cast<int>(block.size()) != block_frames) return false;
-    std::memcpy(out, block.data(), block.size() * sizeof(float));
-    return true;
+    std::unique_lock lock(mutex);
+    queue_cv.wait_for(lock, std::chrono::milliseconds(std::max(1, timeout_ms)), [this] {
+        return !input_ring.empty() || !running.load();
+    });
+    lock.unlock();
+    // 数据路径无锁：等待用条件变量只做通知，块拷贝直接从环形槽位 memcpy 到调用方缓冲。
+    return input_ring.pop(out, static_cast<std::size_t>(block_frames));
 }
 
 void DuplexAudioStream::Impl::write_block(const float* data) {
     if (!running.load() || data == nullptr) return;
-    {
-        const std::scoped_lock lock(mutex);
-        if (output_queue.size() >= kQueueBlocks) {
-            output_queue.pop_front();
-            dropped.fetch_add(1, std::memory_order_relaxed);
-        }
-        output_queue.emplace_back(data, data + block_frames);
-    }
-    queue_cv.notify_all();
+    // 输出队列满：丢弃新块并计数（不阻塞推理线程，也不覆盖尚未播放的音频）。
+    if (!output_ring.push(data, static_cast<std::size_t>(block_frames)))
+        dropped.fetch_add(1, std::memory_order_relaxed);
 }
 
 // ============================================================================

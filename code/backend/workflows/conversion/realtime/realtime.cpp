@@ -2,6 +2,7 @@
 import std;
 import voc.inference.service.rvc;
 import voc.workflows;
+import voc.workflows.conversion.realtime_config;
 import voc.inference.service.rvc.utilities;
 
 import voc.foundation.paths;
@@ -30,36 +31,8 @@ bool App::realtime_can_run() const {
 }
 
 audio::RealtimeHostConfig App::make_realtime_config() const {
-    audio::RealtimeHostConfig config;
-    config.rvc_root = cfg.rvc_root;
-    config.model_path = cfg.rt_model.empty() ? cfg.rvc_model : cfg.rt_model;
-    config.index_path = cfg.rt_index;
-    config.host_api = cfg.rt_hostapi.empty() ? "WASAPI" : cfg.rt_hostapi;
-    config.wasapi_exclusive = cfg.rt_wasapi_exclusive;
-    config.input_device = cfg.rt_input_device;
-    config.output_device = cfg.rt_output_device;
-    config.use_model_sample_rate = cfg.rt_sr_mode == 0;
-    config.pitch = cfg.rt_pitch;
-    config.formant = cfg.rt_formant;
-    config.index_rate = cfg.rt_index_rate;
-    config.rms_mix = cfg.rt_rms_mix;
-    config.threshold = cfg.rt_threshold;
-    config.f0_method = cfg.rt_f0_method;
-    // AppConfig 存秒（官方 realtime_gui 的 GUI 单位：block_time/crossfade_length/extra_time），
-    // RealtimeHostConfig/RealtimeEngine 用毫秒。
-    config.block_ms = cfg.rt_block_time * 1000.0;
-    config.crossfade_ms = cfg.rt_crossfade * 1000.0;
-    config.extra_ms = cfg.rt_extra_time * 1000.0;
-    config.input_denoise = cfg.rt_i_noise_reduce;
-    config.output_denoise = cfg.rt_o_noise_reduce;
-    config.mode = cfg.rt_mode;
-    const auto auto_cuda = cfg.rvc_device == 2 ? select_rvc_cuda_device() : std::nullopt;
-    config.use_cuda = cfg.rvc_device == 1 || cfg.rvc_device == 2; // 自动 = 先尝试 GPU 运行时模块，失败回退 CPU
-    config.use_directml_features = cfg.rvc_device == 3;
-    config.device_index = auto_cuda.value_or(cfg.rvc_device_index);
-    config.fp16_mode = cfg.rvc_use_fp16;
-    config.use_cuda_graphs = true; // 官方实时路径默认启用 CUDA Graph
-    return config;
+    // 配置映射在纯模块中（可在无音频设备/无 GPU 的 CLI 测试）；自动设备查询延迟到需要时执行。
+    return workflows::conversion::make_realtime_config(cfg, [] { return select_rvc_cuda_device(); });
 }
 
 int App::run_realtime_selftest() const {
@@ -136,10 +109,12 @@ void App::poll_realtime() {
             return;
         starting_realtime_ = false;
         if (!done->first.value_or(false)) {
+            // RealtimeHost::start 的同步失败原因（例如显式 CUDA 的 GPU 插件缺失/启动失败）保存在宿主统计中。
+            const audio::RealtimeHostStats stats = realtime_host.stats();
             realtime = {};
             realtime.failed = true;
             realtime.phase = "失败";
-            realtime.error = "实时主机启动失败";
+            realtime.error = stats.error.empty() ? std::string("实时主机启动失败") : stats.error;
             toast(realtime.error);
             return;
         }
@@ -194,17 +169,7 @@ void App::poll_realtime() {
 
     // 可热更新参数（官方事件循环的 hot update：pitch/formant/index_rate/rms_mix/threshold/f0/降噪/模式）
     if (realtime.ready) {
-        audio::RealtimeLiveParams live;
-        live.pitch = cfg.rt_pitch;
-        live.formant = cfg.rt_formant;
-        live.index_rate = cfg.rt_index_rate;
-        live.rms_mix = cfg.rt_rms_mix;
-        live.threshold = cfg.rt_threshold;
-        live.f0_method = cfg.rt_f0_method;
-        live.input_denoise = cfg.rt_i_noise_reduce;
-        live.output_denoise = cfg.rt_o_noise_reduce;
-        live.mode = cfg.rt_mode;
-        realtime_host.update_live(live);
+        realtime_host.update_live(workflows::conversion::make_realtime_live_params(cfg));
     }
     if (realtime.failed && !realtime_failure_logged_) {
         realtime_failure_logged_ = true;

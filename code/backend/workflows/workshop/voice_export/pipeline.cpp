@@ -8,8 +8,7 @@
 #include <cstdint>
 import std;
 import voc.inference.service.asr_auxiliary;
-import voc.inference.service.runtime;
-import tvlib.profile;
+import voc.longcat.profile;
 import voc.audio.codec;
 import voc.inference.service.wav2vec2.ctc_align;
 import voc.inference.service.whisper.asr_cache;
@@ -18,6 +17,7 @@ import voc.workflows.workshop.voice_export;
 import voc.workshop.emotion;
 
 import voc.inference.whisper;
+import voc.foundation.gpu_adapter;
 import voc.foundation.paths;
 import voc.foundation.text;
 import voc.foundation.similarity;
@@ -561,6 +561,8 @@ Summary generate(const Options& options, const Events& events, std::stop_token s
     const bool use_asr = !options.whisper_model.empty() && whisper_backend_available();
     if (!options.whisper_model.empty() && !whisper_backend_available())
         emit(events, Level::Warning, "本构建未启用 whisper 后端，退回启发式分割");
+    // R20：--cpu 是全流程约束；各阶段是否允许 GPU 只由 stage_devices 一处决定。
+    const auto stages = stage_devices(options);
 
     int processed = 0;
     for (const auto& character : characters) {
@@ -609,7 +611,7 @@ Summary generate(const Options& options, const Events& events, std::stop_token s
 
             EnergyParams energy_params;
             energy_params.sample_rate = kSampleRate;
-            energy_params.prefer_cuda = options.use_cuda;
+            energy_params.prefer_cuda = stages.energy_gpu;
             const auto trace = analyze_energy(mono, energy_params);
 
             // 语音岛：优先 Silero VAD（神经，能区分音乐/呼吸），否则退回能量法
@@ -621,7 +623,9 @@ Summary generate(const Options& options, const Events& events, std::stop_token s
             std::vector<float> vad_probs;
             if (!options.vad_model.empty()) {
                 std::string vad_error;
-                if (inference::speech_probabilities(options.vad_model, audio16.mono, vad_probs, vad_error)) {
+                // R20：显式传入设备；--cpu 时 VAD 也不得先按 Auto 创建 GPU 会话。
+                if (inference::speech_probabilities(options.vad_model, audio16.mono, vad_probs, vad_error,
+                                                    stages.vad_gpu ? "auto" : "cpu")) {
                     islands = islands_from_probs(vad_probs, vad_options);
                     summary.used_vad = true;
                 } else {
@@ -641,7 +645,7 @@ Summary generate(const Options& options, const Events& events, std::stop_token s
             if (use_asr) {
                 std::string error;
                 auto asr = WhisperSession::open({.model_path = options.whisper_model,
-                    .device = options.asr_gpu ? WhisperDevice::Auto : WhisperDevice::Cpu}, error);
+                    .device = stages.asr_gpu ? WhisperDevice::Auto : WhisperDevice::Cpu}, error);
                 if (!asr) throw std::runtime_error("whisper 初始化失败：" + error);
                 WhisperDecodeOptions decode;
                 decode.stop = stop;
@@ -774,6 +778,7 @@ Summary generate(const Options& options, const Events& events, std::stop_token s
                         CtcAlignOptions ctc_options;
                         ctc_options.model_path = options.ctc_model;
                         ctc_options.vocab_path = options.ctc_vocab;
+                        ctc_options.allow_gpu = stages.ctc_gpu;   // R20：--cpu 时不得先试 GPU
                         std::string ctc_error;
                         aligner = CtcAligner::load(ctc_options, ctc_error);
                         if (!aligner) {
@@ -1127,7 +1132,7 @@ Summary generate(const Options& options, const Events& events, std::stop_token s
 
                 voc::ensure_directory(voice_dir);
 
-                const auto info = tvlib::profile::write_profile(chunk, options.hop, options.offset, voc::path_join(voice_dir, "profile.pt"));
+const auto info = voc::longcat::profile::write_profile(chunk, options.hop, options.offset, voc::path_join(voice_dir, "profile.pt"));
                 write_wav(voc::path_join(voice_dir, "source.wav"), chunk, kSampleRate);
                 voc::write_text_file(voc::path_join(voice_dir, "source.txt"), segment.text + "\n");
                 voc::write_text_file(voc::path_join(voice_dir, "from.txt"),
@@ -1136,7 +1141,7 @@ Summary generate(const Options& options, const Events& events, std::stop_token s
                                      std::format("valid_samples={}\npadding_samples={}\n", chunk.size(), info.padding_samples));
 
                 std::string verify_error;
-                if (!tvlib::profile::verify_profile(voc::path_join(voice_dir, "profile.pt"), info.frames, verify_error)) {
+    if (!voc::longcat::profile::verify_profile(voc::path_join(voice_dir, "profile.pt"), info.frames, verify_error)) {
                     ++summary.failed;
                     summary.errors.push_back(name + "：" + verify_error);
                     emit(events, Level::Error, "  profile 校验失败：" + name + " (" + verify_error + ")");

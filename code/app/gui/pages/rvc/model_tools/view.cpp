@@ -9,6 +9,7 @@ import voc.audio.buffer.audio_clip;
 import voc.gui.components;
 import voc.gui.platform;
 import voc.gui.theme;
+import voc.inference.service.rvc.model_tools;
 
 
 import voc.foundation.paths;
@@ -16,6 +17,7 @@ import voc.foundation.text;
 
 extern "C++" {
 namespace voc::ui {
+using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;
 
@@ -77,36 +79,40 @@ std::string default_tool_output(const std::string& output_dir, const std::string
 
 }
 
-void RvcPage::setup_model_tools(ToolCol& tools) {
+void RvcPage::setup_model_tools() {
+	auto& tools = root["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcParamsCol"_id]["rvcTabTools"_id]["rvcToolTabWrap"_id]["rvcToolScroll"_id]["rvcToolCol"_id];
 	auto& a = *app;
-	auto& merge_group = tools.at<Id("rvcMergeGroup")>();
-	auto& extract_group = tools.at<Id("rvcExtractGroup")>();
-	auto& info_group = tools.at<Id("rvcInfoGroup")>();
-	const auto min_row = [](auto& control) { sizeOf(control).minHEm = 2.0f; };
-	min_row(merge_group.child.at<Id("rvcToolAlpha")>());
-	min_row(merge_group.child.at<Id("rvcToolMergeSr")>());
-	min_row(merge_group.child.at<Id("rvcToolMergeF0")>());
-	min_row(merge_group.child.at<Id("rvcToolMergeVersion")>());
-	min_row(merge_group.child.at<Id("rvcToolMergeInfo")>());
-	min_row(merge_group.child.at<Id("rvcToolMergeOut")>());
-	min_row(merge_group.child.at<Id("rvcToolForce")>());
-	min_row(extract_group.child.at<Id("rvcToolSr")>());
-	min_row(extract_group.child.at<Id("rvcToolF0")>());
-	min_row(extract_group.child.at<Id("rvcToolVersion")>());
-	min_row(extract_group.child.at<Id("rvcToolExtractInfo")>());
-	min_row(extract_group.child.at<Id("rvcToolExtractOut")>());
-	min_row(extract_group.child.at<Id("rvcToolExtractNoHalf")>());
-	min_row(info_group.child.at<Id("rvcToolInfo")>());
-	min_row(info_group.child.at<Id("rvcToolInfoOut")>());
+	auto& merge_group = tools["rvcMergeGroup"_id];
+	auto& merge_body = merge_group["rvcMergeToolBody"_id];
+	auto& extract_group = tools["rvcExtractGroup"_id];
+	auto& extract_body = extract_group["rvcExtractToolBody"_id];
+	auto& info_group = tools["rvcInfoGroup"_id];
+	auto& info_body = info_group["rvcInfoToolBody"_id];
+	const auto min_row = [](auto& control) { setSizeOverrides(control, {.minHEm = 2.0f}); };
+	min_row(merge_body["rvcToolAlpha"_id]);
+	min_row(merge_body["rvcToolMergeSr"_id]);
+	min_row(merge_body["rvcToolMergeF0"_id]);
+	min_row(merge_body["rvcToolMergeVersion"_id]);
+	min_row(merge_body["rvcToolMergeInfo"_id]);
+	min_row(merge_body["rvcToolMergeOut"_id]);
+	min_row(merge_body["rvcToolForce"_id]);
+	min_row(extract_body["rvcToolSr"_id]);
+	min_row(extract_body["rvcToolF0"_id]);
+	min_row(extract_body["rvcToolVersion"_id]);
+	min_row(extract_body["rvcToolExtractInfo"_id]);
+	min_row(extract_body["rvcToolExtractOut"_id]);
+	min_row(extract_body["rvcToolExtractNoHalf"_id]);
+	min_row(info_body["rvcToolInfo"_id]);
+	min_row(info_body["rvcToolInfoOut"_id]);
 	merge_group.title = "融合模型";
 	extract_group.title = "提取小模型";
 	info_group.title = "模型信息";
 	merge_group.defaultOpen = true;
 	extract_group.defaultOpen = true;
 	info_group.defaultOpen = false;
-	auto& title = tools.at<Id("rvcToolTitle")>();
+	auto& title = tools["rvcToolTitle"_id];
 	title.title = "RVC 模型工具";
-	setStretch(tools.at<Id("rvcToolFill")>(), 1.0f);
+	setStretch(tools["rvcToolFill"_id], 1.0f);
 	const auto select_extract_source = [this, &a](const std::string& path) {
 		tool_extract_model_ = path;
 		if (tool_extract_out_.empty())
@@ -121,14 +127,14 @@ void RvcPage::setup_model_tools(ToolCol& tools) {
 		return hints.has_value();
 	};
 
-	auto& tool_a = merge_group.child.at<Id("rvcToolA")>();
+	auto& tool_a = merge_body["rvcToolA"_id];
 	tool_a.label = "模型 A（融合 / 提取 / 模型信息，.pth）";
 	tool_a.valueFn = [this] {
 		return tool_model_a_.empty() ? std::string("（未选择）") : tool_model_a_;
 	};
 	tool_a.showOpen = false;
 	tool_a.onBrowse = [this, &a, select_extract_source] {
-		dialogs().pick_file(
+		a.files.pick_file(
 			[this, &a, select_extract_source](const std::string& path) {
 				if (path.empty()) return;
 				if (path_extension(path) != ".pth") {
@@ -148,14 +154,14 @@ void RvcPage::setup_model_tools(ToolCol& tools) {
 			"选择模型 A（.pth）", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
 	};
 
-	auto& tool_b = merge_group.child.at<Id("rvcToolB")>();
+	auto& tool_b = merge_body["rvcToolB"_id];
 	tool_b.label = "模型 B（融合输入，可选，.pth）";
 	tool_b.valueFn = [this] {
 		return tool_model_b_.empty() ? std::string("（未选择）") : tool_model_b_;
 	};
 	tool_b.showOpen = false;
 	tool_b.onBrowse = [this, &a] {
-		dialogs().pick_file(
+		a.files.pick_file(
 			[this, &a](const std::string& path) {
 				if (path.empty()) return;
 				if (path_extension(path) != ".pth") {
@@ -170,15 +176,14 @@ void RvcPage::setup_model_tools(ToolCol& tools) {
 			"选择模型 B（.pth）", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
 	};
 
-	auto& alpha_head = merge_group.child.at<Id("rvcToolAlphaHead")>();
-	alpha_head.at<Id("rvcToolAlphaLabel")>().text = "融合比例 alpha（A 的权重）";
-	alpha_head.at<Id("rvcToolAlphaLabel")>().textColor = mk::ColorSlot::TextDisabled;
-	alpha_head.at<Id("rvcToolAlphaValue")>().textFn = [this] {
+	auto& alpha_head = merge_body["rvcToolAlphaHead"_id];
+	alpha_head["rvcToolAlphaLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+	alpha_head["rvcToolAlphaValue"_id].textFn = [this] {
 		char buf[16];
 		std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(tool_alpha_));
 		return std::string(buf);
 	};
-	auto& alpha = merge_group.child.at<Id("rvcToolAlpha")>();
+	auto& alpha = merge_body["rvcToolAlpha"_id];
 	alpha.name = "";
 	alpha.hideValue = true;
 	alpha.value = &tool_alpha_;
@@ -188,58 +193,53 @@ void RvcPage::setup_model_tools(ToolCol& tools) {
 
 	// merge 完整参数（官方 process_ckpt.merge / webui.py:2677-2720）：sr / f0 / version / info
 	{
-		auto& label = merge_group.child.at<Id("rvcToolMergeSrHead")>().at<Id("rvcToolMergeSrLabel")>();
-		label.text = "融合目标采样率";
+		auto& label = merge_body["rvcToolMergeSrHead"_id]["rvcToolMergeSrLabel"_id];
 		label.textColor = mk::ColorSlot::TextDisabled;
-		auto& combo = merge_group.child.at<Id("rvcToolMergeSr")>();
+		auto& combo = merge_body["rvcToolMergeSr"_id];
 		combo.name = "";
 		combo.current = &tool_merge_sr_index_;
 		combo.items = kToolSrItems;
 		combo.count = 4;
 	}
 	{
-		auto& label = merge_group.child.at<Id("rvcToolMergeF0Head")>().at<Id("rvcToolMergeF0Label")>();
-		label.text = "融合 f0 结构";
+		auto& label = merge_body["rvcToolMergeF0Head"_id]["rvcToolMergeF0Label"_id];
 		label.textColor = mk::ColorSlot::TextDisabled;
-		auto& combo = merge_group.child.at<Id("rvcToolMergeF0")>();
+		auto& combo = merge_body["rvcToolMergeF0"_id];
 		combo.name = "";
 		combo.current = &tool_merge_f0_index_;
 		combo.items = kToolF0Items;
 		combo.count = 3;
 	}
 	{
-		auto& label = merge_group.child.at<Id("rvcToolMergeVersionHead")>().at<Id("rvcToolMergeVersionLabel")>();
-		label.text = "融合版本";
+		auto& label = merge_body["rvcToolMergeVersionHead"_id]["rvcToolMergeVersionLabel"_id];
 		label.textColor = mk::ColorSlot::TextDisabled;
-		auto& combo = merge_group.child.at<Id("rvcToolMergeVersion")>();
+		auto& combo = merge_body["rvcToolMergeVersion"_id];
 		combo.name = "";
 		combo.current = &tool_merge_version_index_;
 		combo.items = kToolVersionItems;
 		combo.count = 3;
 	}
 	{
-		auto& label = merge_group.child.at<Id("rvcToolMergeInfoLabel")>();
-		label.text = "融合模型说明 info（写入产物；可空 = 沿用默认文案）";
+		auto& label = merge_body["rvcToolMergeInfoLabel"_id];
 		label.textColor = mk::ColorSlot::TextDisabled;
-		auto& info_edit = merge_group.child.at<Id("rvcToolMergeInfo")>();
+		auto& info_edit = merge_body["rvcToolMergeInfo"_id];
 		info_edit.name = "";
 		info_edit.placeholder = "例如：alpha 0.5 融合模型";
 		info_edit.onChange = [this](const std::string& text) { tool_merge_info_ = text; };
 	}
 
-	auto& merge_out_label = merge_group.child.at<Id("rvcToolMergeOutLabel")>();
-	merge_out_label.text = "融合输出（.pth，可直接编辑路径）";
+	auto& merge_out_label = merge_body["rvcToolMergeOutLabel"_id];
 	merge_out_label.textColor = mk::ColorSlot::TextDisabled;
-	auto& merge_out = merge_group.child.at<Id("rvcToolMergeOut")>();
+	auto& merge_out = merge_body["rvcToolMergeOut"_id];
 	merge_out.name = "";
 	merge_out.placeholder = "融合输出 .pth 路径";
 	merge_out.onChange = [this](const std::string& text) { tool_merge_out_ = text; };
 
-	auto& force = merge_group.child.at<Id("rvcToolForce")>();
+	auto& force = merge_body["rvcToolForce"_id];
 	force.name = "覆盖已存在文件（默认拒绝，与 CLI 一致）";
 	force.checked = &tool_force_;
 
-	auto& extract_model = extract_group.child.at<Id("rvcToolExtractModel")>();
+	auto& extract_model = extract_body["rvcToolExtractModel"_id];
 	extract_model.label = "提取源模型（.pth；默认同模型 A）";
 	extract_model.valueFn = [this] {
 		const std::string& value =
@@ -248,7 +248,7 @@ void RvcPage::setup_model_tools(ToolCol& tools) {
 	};
 	extract_model.showOpen = false;
 	extract_model.onBrowse = [&a, select_extract_source] {
-		dialogs().pick_file(
+		a.files.pick_file(
 			[&a, select_extract_source](const std::string& path) {
 				if (path.empty()) return;
 				if (path_extension(path) != ".pth") {
@@ -260,28 +260,25 @@ void RvcPage::setup_model_tools(ToolCol& tools) {
 			"选择提取源模型（.pth）", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
 	};
 
-	auto& sr_head = extract_group.child.at<Id("rvcToolSrHead")>();
-	sr_head.at<Id("rvcToolSrLabel")>().text = "目标采样率";
-	sr_head.at<Id("rvcToolSrLabel")>().textColor = mk::ColorSlot::TextDisabled;
-	auto& sr = extract_group.child.at<Id("rvcToolSr")>();
+	auto& sr_head = extract_body["rvcToolSrHead"_id];
+	sr_head["rvcToolSrLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+	auto& sr = extract_body["rvcToolSr"_id];
 	sr.name = "";
 	sr.current = &tool_sr_index_;
 	sr.items = kToolSrItems;
 	sr.count = 4;
 
-	auto& f0_head = extract_group.child.at<Id("rvcToolF0Head")>();
-	f0_head.at<Id("rvcToolF0Label")>().text = "f0 结构";
-	f0_head.at<Id("rvcToolF0Label")>().textColor = mk::ColorSlot::TextDisabled;
-	auto& f0 = extract_group.child.at<Id("rvcToolF0")>();
+	auto& f0_head = extract_body["rvcToolF0Head"_id];
+	f0_head["rvcToolF0Label"_id].textColor = mk::ColorSlot::TextDisabled;
+	auto& f0 = extract_body["rvcToolF0"_id];
 	f0.name = "";
 	f0.current = &tool_f0_index_;
 	f0.items = kToolF0Items;
 	f0.count = 3;
 
-	auto& version_head = extract_group.child.at<Id("rvcToolVersionHead")>();
-	version_head.at<Id("rvcToolVersionLabel")>().text = "版本";
-	version_head.at<Id("rvcToolVersionLabel")>().textColor = mk::ColorSlot::TextDisabled;
-	auto& version = extract_group.child.at<Id("rvcToolVersion")>();
+	auto& version_head = extract_body["rvcToolVersionHead"_id];
+	version_head["rvcToolVersionLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+	auto& version = extract_body["rvcToolVersion"_id];
 	version.name = "";
 	version.current = &tool_version_index_;
 	version.items = kToolVersionItems;
@@ -289,35 +286,32 @@ void RvcPage::setup_model_tools(ToolCol& tools) {
 
 	// extract-small 的 info / no-half（官方 process_ckpt.extract_small_model）
 	{
-		auto& label = extract_group.child.at<Id("rvcToolExtractInfoLabel")>();
-		label.text = "提取模型说明 info（空 = 官方默认文案）";
+		auto& label = extract_body["rvcToolExtractInfoLabel"_id];
 		label.textColor = mk::ColorSlot::TextDisabled;
-		auto& info_edit = extract_group.child.at<Id("rvcToolExtractInfo")>();
+		auto& info_edit = extract_body["rvcToolExtractInfo"_id];
 		info_edit.name = "";
 		info_edit.placeholder = "从训练检查点提取的模型";
 		info_edit.onChange = [this](const std::string& text) { tool_extract_info_ = text; };
-		auto& no_half = extract_group.child.at<Id("rvcToolExtractNoHalf")>();
+		auto& no_half = extract_body["rvcToolExtractNoHalf"_id];
 		no_half.name = "保留 fp32 权重（调试用，默认 half）";
 		no_half.checked = &tool_extract_no_half_;
 	}
 
-	auto& extract_out_label = extract_group.child.at<Id("rvcToolExtractOutLabel")>();
-	extract_out_label.text = "提取输出（.pth，可直接编辑路径）";
+	auto& extract_out_label = extract_body["rvcToolExtractOutLabel"_id];
 	extract_out_label.textColor = mk::ColorSlot::TextDisabled;
-	auto& extract_out = extract_group.child.at<Id("rvcToolExtractOut")>();
+	auto& extract_out = extract_body["rvcToolExtractOut"_id];
 	extract_out.name = "";
 	extract_out.placeholder = "提取输出 .pth 路径";
 	extract_out.onChange = [this](const std::string& text) { tool_extract_out_ = text; };
 
-	auto& tool_hint = tools.at<Id("rvcToolHint")>();
+	auto& tool_hint = tools["rvcToolHint"_id];
 	tool_hint.text = "融合：weight = alpha × A + (1-alpha) × B（half 存储，config 取 A）。"
 		"提取：默认 half、info 用官方中文文案。两者都在后台线程执行，进度/日志见右侧；"
 		"输出已存在时默认拒绝（勾选「覆盖已存在文件」才覆盖）。";
 	tool_hint.textColor = mk::ColorSlot::TextDisabled;
 
-	auto& tool_actions = tools.at<Id("rvcToolActions")>();
-	tool_actions.at<Id("rvcToolMergeRun")>().label = "执行融合（merge）";
-	tool_actions.at<Id("rvcToolMergeRun")>().onClick = [this, &a] {
+	auto& tool_actions = root["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcToolActions"_id];
+	tool_actions["rvcToolMergeRun"_id].onClick([this, &a] {
 		RvcModelToolOptions options;
 		options.kind = RvcModelToolKind::Merge;
 		options.model_a = tool_model_a_;
@@ -331,9 +325,8 @@ void RvcPage::setup_model_tools(ToolCol& tools) {
 		options.info = tool_merge_info_;
 		options.force = tool_force_;
 		a.start_rvc_model_tool(std::move(options));
-	};
-	tool_actions.at<Id("rvcToolExtractRun")>().label = "提取小模型（extract-small）";
-	tool_actions.at<Id("rvcToolExtractRun")>().onClick = [this, &a] {
+	});
+	tool_actions["rvcToolExtractRun"_id].onClick([this, &a] {
 		RvcModelToolOptions options;
 		options.kind = RvcModelToolKind::ExtractSmall;
 		options.model_a =
@@ -346,26 +339,23 @@ void RvcPage::setup_model_tools(ToolCol& tools) {
 		options.half = !tool_extract_no_half_;   // 官方固定 half；no-half 仅调试
 		options.force = tool_force_;
 		a.start_rvc_model_tool(std::move(options));
-	};
-	tool_actions.at<Id("rvcToolCancel")>().label = "取消";
-	tool_actions.at<Id("rvcToolCancel")>().onClick = [&a] { a.cancel_rvc_model_tool(); };
+	});
+	tool_actions["rvcToolCancel"_id].onClick([&a] { a.cancel_rvc_model_tool(); });
 
-	auto& description = info_group.child.at<Id("rvcToolInfo")>();
+	auto& description = info_body["rvcToolInfo"_id];
 	description.placeholder = "新的模型说明";
 	description.onChange = [this](const std::string& text) { tool_info_ = text; };
-	auto& info_out = info_group.child.at<Id("rvcToolInfoOut")>();
+	auto& info_out = info_body["rvcToolInfoOut"_id];
 	info_out.placeholder = "输出 .pth 路径";
 	info_out.onChange = [this](const std::string& text) { tool_info_out_ = text; };
-	auto& info_actions = info_group.child.at<Id("rvcToolInfoActions")>();
-	info_actions.at<Id("rvcToolShowInfo")>().label = "查看模型信息";
-	info_actions.at<Id("rvcToolShowInfo")>().onClick = [this, &a] {
+	auto& info_actions = info_body["rvcToolInfoActions"_id];
+	info_actions["rvcToolShowInfo"_id].onClick([this, &a] {
 		RvcModelToolOptions options;
 		options.kind = RvcModelToolKind::ShowInfo;
 		options.model_a = tool_model_a_;
 		a.start_rvc_model_tool(std::move(options));
-	};
-	info_actions.at<Id("rvcToolChangeInfo")>().label = "保存模型说明";
-	info_actions.at<Id("rvcToolChangeInfo")>().onClick = [this, &a] {
+	});
+	info_actions["rvcToolChangeInfo"_id].onClick([this, &a] {
 		RvcModelToolOptions options;
 		options.kind = RvcModelToolKind::ChangeInfo;
 		options.model_a = tool_model_a_;
@@ -375,7 +365,7 @@ void RvcPage::setup_model_tools(ToolCol& tools) {
 		options.info = tool_info_;
 		options.force = tool_force_ || tool_info_out_.empty();
 		a.start_rvc_model_tool(std::move(options));
-	};
+	});
 }
 
 } // namespace voc::ui

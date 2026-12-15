@@ -2,17 +2,17 @@ export module voc.gui.shared_page_layout_templates.form_with_results;
 import std;
 import mkui;
 
-export extern "C++" {
+export namespace voc::ui::forms {
+using namespace Mk::ui;
 
-namespace voc::ui {
-
-template<Mk::wg2::FixedString CardId, Mk::wg2::FixedString ScrollId, class Form>
-using ScrollableFormCard = Mk::wg2::Card<CardId, Mk::wg2::ScrollArea<ScrollId, Form>>;
-
-template<Mk::wg2::FixedString BodyId, Mk::wg2::FixedString ScrollId,
-         class Form, class... Footer>
-using FormWithResults = Mk::wg2::VBox<BodyId, Mk::wg2::ScrollArea<ScrollId, Form>, Footer...>;
-
+template<Mk::wg2::FixedString Card, Mk::wg2::FixedString Scroll, Spec Form>
+auto formCard(IdTag<Card> outer, IdTag<Scroll> viewport, Form content) {
+    return card(outer).child(scroll(viewport, std::move(content)));
 }
 
+template<Mk::wg2::FixedString Body, Mk::wg2::FixedString Scroll, Spec Form, Spec... Actions>
+auto formWithResults(IdTag<Body> body, IdTag<Scroll> viewport, Form content, Actions... footer) {
+    return column(body).children(scroll(viewport, std::move(content)), std::move(footer)...);
 }
+
+} // namespace voc::ui::forms

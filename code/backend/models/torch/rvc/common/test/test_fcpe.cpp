@@ -23,6 +23,7 @@ import rvc.core.api;
 import rvc.models.dml;
 import rvc.models.fcpe;
 import rvc.testing;
+import voc.foundation.gpu_adapter;
 
 namespace {
 
@@ -205,7 +206,7 @@ int main(int argc, char** argv) {
         auto result = rvc::models::dml::DmlBackend::load_features(options, true, false);
         if (!result) { std::printf("[FATAL] %s\n", result.error().c_str()); return 1; }
         backend = std::move(*result);
-        std::printf("[fcpe] DXGI %d: %s\n", *adapter, rvc::models::dml::adapter_name(*adapter).c_str());
+        std::printf("[fcpe] DXGI %d: %s\n", *adapter, voc::gpu::adapter_name(*adapter).c_str());
     }
     auto loaded = rvc::models::Fcpe::load(model_path, backend);
     if (!loaded) {

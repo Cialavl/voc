@@ -1,6 +1,6 @@
 module voc.workflows.workshop.data_job;
 import std;
-import gsv;
+import gsv.training.annotation;
 import voc.training.service;
 
 import voc.foundation.text;
@@ -8,8 +8,8 @@ import voc.foundation.paths;
 
 extern "C++" {
 namespace voc {
-using gsv::i18n::gsv_caption;
-using gsv::i18n::gsv_format;
+// gsv_caption/gsv_format 由 voc.training.service 提供（转调 gsv::i18n），
+// 本工作流只依赖训练领域合同与服务接口，不导入 gsv 运行时模块。
 
 std::string review_annotations(const std::string& input, const std::string& output, bool in_place,
                                std::stop_token stop, const gsv::train::AnnotationView& view) {
@@ -34,45 +34,82 @@ DataProgress DataJob::snapshot() const {
     return status_;
 }
 
+DataJob::DataJob() {
+    // running/cancelling mirror the Job slot: cleared by the completion signal
+    // after Job publishes its terminal state, not by the work items themselves.
+    job_.set_completion_signal([this]() noexcept {
+        std::lock_guard lock(mutex_);
+        status_.running = false;
+        status_.cancelling = false;
+    });
+}
+
+DataJob::~DataJob() = default;
+
 void DataJob::cancel() {
     std::lock_guard lock(mutex_);
     if (!status_.running)
         return;
     status_.cancelling = true;
-    lane_.cancel();
+    job_.cancel();
 }
 
 void DataJob::fail(std::string message) {
     std::lock_guard lock(mutex_);
     status_.running = false;
+    status_.cancelling = false;
     status_.message = gsv_caption("处理失败");
     status_.last_error = std::move(message);
 }
 
 void DataJob::launch(std::function<void(std::stop_token)> work, bool uvr) {
-    {
-        std::lock_guard lock(mutex_);
-        if (status_.running)
-            return;
-        auto previous = std::move(status_);
-        status_ = {.running = true,
-                   .uvr = uvr,
-                   .message = gsv_caption("正在扫描输入"),
-                   .manifest = std::move(previous.manifest),
-                   .dataset = std::move(previous.dataset)};
-    }
+    std::lock_guard lock(mutex_);
+    if (status_.running || job_.running())
+        return;
+    auto previous = std::move(status_);
+    status_ = {.running = true,
+               .uvr = uvr,
+               .message = gsv_caption("正在扫描输入"),
+               .manifest = std::move(previous.manifest),
+               .dataset = std::move(previous.dataset)};
     try {
-        lane_.submit([this, work = std::move(work)](std::stop_token token) {
+        const bool started = job_.start([this, work = std::move(work)](tasks::JobContext context) -> std::monostate {
             try {
-                work(token);
+                if (!work)
+                    throw std::runtime_error(gsv_caption("任务失败"));
+                work(context.stop);
             } catch (const std::exception &ex) {
-                fail(ex.what());
+                // Record the domain failure but keep running() true until Job
+                // publishes the terminal state and the completion signal clears it.
+                std::lock_guard status_lock(mutex_);
+                status_.message = gsv_caption("处理失败");
+                status_.last_error = ex.what();
+                throw;
             } catch (...) {
-                fail(gsv_caption("任务失败"));
+                std::lock_guard status_lock(mutex_);
+                status_.message = gsv_caption("处理失败");
+                status_.last_error = gsv_caption("任务失败");
+                throw;
             }
+            return {};
         });
+        if (!started) {
+            const auto error = job_.snapshot().error;
+            status_.running = false;
+            status_.cancelling = false;
+            status_.message = gsv_caption("处理失败");
+            status_.last_error = error.empty() ? gsv_caption("任务失败") : error;
+        }
     } catch (const std::exception &ex) {
-        fail(ex.what());
+        status_.running = false;
+        status_.cancelling = false;
+        status_.message = gsv_caption("处理失败");
+        status_.last_error = ex.what();
+    } catch (...) {
+        status_.running = false;
+        status_.cancelling = false;
+        status_.message = gsv_caption("处理失败");
+        status_.last_error = gsv_caption("任务失败");
     }
 }
 
@@ -89,7 +126,6 @@ void DataJob::start(gsv::train::SliceOptions request) {
                 }
             });
         std::scoped_lock lock(mutex_);
-        status_.running = false;
         status_.message = gsv_format("{} · 成功 {} 个文件 · 输出 {} 段 · 失败 {} 个文件",
                                      result.cancelled ? gsv_caption("已取消") : gsv_caption("切片结束"),
                                      result.files, result.slices, result.failed);
@@ -115,7 +151,6 @@ void DataJob::start(vocsp::GsvAsrOptions request) {
                 status_.last_error = update.file + "  " + update.note;
         });
         std::scoped_lock lock(mutex_);
-        status_.running = false;
         status_.message = gsv_format(
             "{} · 成功 {} 个文件 · 失败 {} 个文件",
             result.cancelled ? gsv_caption("已取消")
@@ -138,7 +173,6 @@ void DataJob::start(gsv::train::PrepareDatasetOptions request) {
                     status_.last_error = gsv_format("清单第 {} 行  {}", update.line, update.error);
             });
         std::scoped_lock lock(mutex_);
-        status_.running = false;
         if (result.reused)
             status_.finished = result.succeeded;
         status_.message = gsv_format("{} · 成功 {} 条 · 失败 {} 条",

@@ -12,7 +12,7 @@ module;
 
 module rvc.core.api;
 import std;
-import rvc.models.dml.torchgate_graph;
+#include "backend/models/onnxruntime/torchgate/torchgate_graph.h"
 
 extern "C++" {
 namespace rvc::core {

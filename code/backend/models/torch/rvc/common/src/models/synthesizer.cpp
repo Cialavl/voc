@@ -2,12 +2,12 @@ module;
 #include <torch/utils.h>
 
 #include <c10/core/ScalarType.h>
+#include "backend/models/torch/rvc/common/src/models/weight_utils.h"
 
 module rvc.models.synthesizer;
 import std;
 import rvc.models.detail.netg;
 import rvc.models.dml;
-import rvc.models.weight_utils;
 
 extern "C++" {
 namespace rvc::models {

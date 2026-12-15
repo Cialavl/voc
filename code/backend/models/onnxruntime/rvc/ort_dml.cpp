@@ -22,13 +22,10 @@ module rvc.models.dml;
 import std;
 import rvc.models.synthesizer_config;
 import voc.inference.backends.onnxruntime;
-import voc.inference.service.runtime;
-import voc.models.onnxruntime.features;
+#include "backend/models/onnxruntime/detail/features.h"
 
 extern "C++" {
 namespace rvc::models::dml {
-
-std::string adapter_name(int index) { return voc::gpu::adapter_name(index); }
 
 std::expected<std::shared_ptr<DmlBackend>, std::string> DmlBackend::load(
     const DmlOptions& options, const SynthesizerConfig& config) {
@@ -54,17 +51,31 @@ using voc::onnxruntime::Provider;
 using voc::onnxruntime::Value;
 using voc::onnxruntime::TensorInput;
 
-std::shared_ptr<Runtime> load_runtime(const DmlOptions& options, std::vector<std::string>& warnings) {
+struct RuntimeChoice {
+    std::shared_ptr<Runtime> runtime;
+    bool cpu_fallback = false;  ///< DirectML 运行库不可用，已按调用方注入的策略改用 CPU EP
+};
+
+/// 注入的回退策略是唯一允许改用 CPU EP 的入口；未注入或返回 false 时把失败上报，不静默降级。
+bool fallback_to_cpu_allowed(const DmlOptions& options, const std::string& reason,
+                             std::vector<std::string>& warnings) {
+    if (!options.allow_cpu_fallback || !options.allow_cpu_fallback(reason)) return false;
+    warnings.push_back(reason + "，本次回退 CPU EP（调用方策略允许）");
+    return true;
+}
+
+RuntimeChoice load_runtime(const DmlOptions& options, std::vector<std::string>& warnings) {
     auto requested = options.ort_dll;
     if (requested.empty()) {
         if (const auto* path = _wgetenv(L"RVC_DML_ORT_DLL"); path && *path) requested = path;
     }
-    if (!requested.empty()) return Runtime::load(requested, "rvc_dml");
+    if (!requested.empty()) return {Runtime::load(requested, "rvc_dml"), false};
     try {
-        return Runtime::directml("rvc_dml");
+        return {Runtime::directml("rvc_dml"), false};
     } catch (const std::exception& e) {
-        warnings.push_back(std::format("DirectML 模块不可用，改用 CPU：{}", e.what()));
-        return Runtime::cpu("rvc_cpu");
+        const std::string reason = std::format("DirectML 运行库不可用：{}", e.what());
+        if (!fallback_to_cpu_allowed(options, reason, warnings)) throw std::runtime_error(reason);
+        return {Runtime::cpu("rvc_cpu"), true};
     }
 }
 
@@ -213,21 +224,33 @@ SessionSet create_all_sessions(const std::shared_ptr<Runtime>& runtime, const Dm
     return set;
 }
 
-CreatedSessions create_sessions_with_fallback(std::shared_ptr<Runtime>& runtime, const DmlAssetPaths& paths,
-                                              int adapter, bool if_f0, std::vector<std::string>& warnings) {
-    if (runtime->supports_directml()) {
-        try {
-            CreatedSessions result{create_all_sessions(runtime, paths, {Provider::DirectMl, adapter}), "dml"};
-            validate_sessions(result, if_f0);
-            return result;
-        } catch (const std::exception& error) {
-            runtime = Runtime::cpu("rvc_cpu");
-            warnings.push_back(std::format("DirectML 会话创建失败（{}），本次回退 CPU EP", error.what()));
-        }
-    }
-    CreatedSessions result{create_all_sessions(runtime, paths, {Provider::Cpu}), "cpu"};
+CreatedSessions create_sessions(const std::shared_ptr<Runtime>& runtime, const DmlAssetPaths& paths,
+                                bool directml, int adapter, bool if_f0) {
+    const Options options = directml ? Options{Provider::DirectMl, adapter} : Options{Provider::Cpu};
+    CreatedSessions result{create_all_sessions(runtime, paths, options), directml ? "dml" : "cpu"};
     validate_sessions(result, if_f0);
     return result;
+}
+
+CreatedSessions create_sessions_with_policy(std::shared_ptr<Runtime>& runtime, const DmlOptions& options,
+                                            const DmlAssetPaths& paths, bool if_f0,
+                                            std::vector<std::string>& warnings, bool cpu_runtime_fallback) {
+    if (cpu_runtime_fallback) {
+        return create_sessions(runtime, paths, false, options.adapter_index, if_f0);
+    }
+    if (!runtime->supports_directml()) {
+        const std::string reason = "所加载的 ONNX Runtime 不支持 DirectML";
+        if (!fallback_to_cpu_allowed(options, reason, warnings)) throw std::runtime_error(reason);
+        return create_sessions(runtime, paths, false, options.adapter_index, if_f0);
+    }
+    try {
+        return create_sessions(runtime, paths, true, options.adapter_index, if_f0);
+    } catch (const std::exception& error) {
+        const std::string reason = std::format("DirectML 会话创建失败（{}）", error.what());
+        if (!fallback_to_cpu_allowed(options, reason, warnings)) throw std::runtime_error(reason);
+        runtime = Runtime::cpu("rvc_cpu");
+        return create_sessions(runtime, paths, false, options.adapter_index, if_f0);
+    }
 }
 
 std::vector<Value> run_graph(SessionGraph& graph, std::span<const char* const> input_names,
@@ -326,16 +349,16 @@ std::expected<std::shared_ptr<DmlBackend>, std::string> DmlBackend::load_graphs(
     try {
         std::vector<std::string> warnings;
         auto impl = std::make_unique<Impl>();
-        impl->runtime_ = load_runtime(options, warnings);
+        const auto choice = load_runtime(options, warnings);
+        impl->runtime_ = choice.runtime;
         impl->adapter_index = options.adapter_index;
         impl->info_.onnx_root = paths.onnx_root;
         impl->info_.model_dir = paths.model_dir;
         impl->info_.signature = signature;
-        impl->info_.warnings = std::move(warnings);
 
-        CreatedSessions created = create_sessions_with_fallback(
-            impl->runtime_, paths, options.adapter_index,
-            impl->if_f0(), impl->info_.warnings);
+        CreatedSessions created = create_sessions_with_policy(
+            impl->runtime_, options, paths, impl->if_f0(), warnings, choice.cpu_fallback);
+        impl->info_.warnings = std::move(warnings);
         impl->info_.ort_version = impl->runtime_->version();
         const auto library_path = impl->runtime_->path().u8string();
         impl->info_.ort_dll_path.assign(library_path.begin(), library_path.end());

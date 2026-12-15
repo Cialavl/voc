@@ -1,4 +1,5 @@
 module;
+#include <windows.h>
 #include "bindings.h"
 
 module voc.inference.backends.onnxruntime.native;
@@ -7,10 +8,23 @@ import voc.inference.backends.onnxruntime;
 
 namespace voc::onnxruntime::native {
 namespace {
+using Module = std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)>;
+
 static_assert(static_cast<int>(ElementType::Float32) == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT);
 static_assert(static_cast<int>(ElementType::Float16) == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16);
 static_assert(static_cast<int>(ElementType::Int32) == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32);
 static_assert(static_cast<int>(ElementType::Int64) == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64);
+
+bool external_runtime_disabled() {
+    wchar_t value[2]{};
+    const DWORD n = GetEnvironmentVariableW(L"VOC_DISABLE_GPU_MODULE", value, 2);
+    return n && !(n == 1 && value[0] == L'0');
+}
+
+template<class Function>
+Function external_symbol(HMODULE module, const char* name) {
+    return reinterpret_cast<Function>(reinterpret_cast<void*>(GetProcAddress(module, name)));
+}
 
 void check(const OrtApi& api, OrtStatus* status) {
     if (status) {
@@ -35,6 +49,8 @@ TensorInfo describe(const OrtApi& api, const OrtTensorTypeAndShapeInfo* info, bo
 } // namespace
 
 struct Runtime::State {
+    // Keep an explicitly loaded ORT DLL alive until its environment/API are released.
+    Module module{nullptr, &FreeLibrary};
     const OrtApi* api = nullptr;
     using AppendCpu = decltype(&OrtSessionOptionsAppendExecutionProvider_CPU);
     AppendCpu cpu = nullptr;
@@ -53,17 +69,47 @@ struct Runtime::State {
 Runtime::Runtime(std::unique_ptr<State> state) : state_(std::move(state)) {}
 Runtime::~Runtime() = default;
 
-std::shared_ptr<Runtime> Runtime::create(const Bindings& bindings, std::string_view log_id) {
-    const auto* base = bindings.base ? bindings.base() : nullptr;
-    if (!base || !base->GetApi || !base->GetVersionString) throw std::runtime_error("OrtApiBase 不可用");
+std::shared_ptr<Runtime> Runtime::create_bound(void* module, void* base, void* cpu, void* dml, std::string_view log_id) {
     auto state = std::make_unique<State>();
-    state->version = base->GetVersionString();
-    state->api = base->GetApi(ORT_API_VERSION);
+    state->module.reset(static_cast<HMODULE>(module));
+    Bindings bindings;
+    bindings.base = reinterpret_cast<decltype(bindings.base)>(base);
+    bindings.cpu = reinterpret_cast<decltype(bindings.cpu)>(cpu);
+    bindings.dml = reinterpret_cast<decltype(bindings.dml)>(dml);
+    const auto* api_base = bindings.base ? bindings.base() : nullptr;
+    if (!api_base || !api_base->GetApi || !api_base->GetVersionString) throw std::runtime_error("OrtApiBase 不可用");
+    state->version = api_base->GetVersionString();
+    state->api = api_base->GetApi(ORT_API_VERSION);
     if (!state->api) throw std::runtime_error("ONNX Runtime API 版本不匹配");
     state->cpu = bindings.cpu;
     state->native_directml = bindings.dml;
     state->create_environment(log_id);
     return std::shared_ptr<Runtime>(new Runtime(std::move(state)));
+}
+
+std::shared_ptr<Runtime> Runtime::create(std::string_view log_id) {
+#if defined(VOC_ORT_HAS_DML)
+    return create_bound(nullptr, reinterpret_cast<void*>(&OrtGetApiBase),
+                        reinterpret_cast<void*>(&OrtSessionOptionsAppendExecutionProvider_CPU),
+                        reinterpret_cast<void*>(&OrtSessionOptionsAppendExecutionProvider_DML), log_id);
+#else
+    return create_bound(nullptr, reinterpret_cast<void*>(&OrtGetApiBase),
+                        reinterpret_cast<void*>(&OrtSessionOptionsAppendExecutionProvider_CPU), nullptr, log_id);
+#endif
+}
+
+std::shared_ptr<Runtime> Runtime::create_external(const std::filesystem::path& file, std::string_view log_id) {
+    if (external_runtime_disabled() || file.empty()) throw std::runtime_error("外部 ONNX Runtime 未启用");
+    Module module{LoadLibraryExW(std::filesystem::absolute(file).c_str(), nullptr,
+                                 LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32), &FreeLibrary};
+    if (!module) throw std::system_error(GetLastError(), std::system_category(), "加载外部 ONNX Runtime");
+    using AppendDml = decltype(Bindings::dml);
+    auto* base = external_symbol<decltype(&OrtGetApiBase)>(module.get(), "OrtGetApiBase");
+    auto* cpu = external_symbol<decltype(&OrtSessionOptionsAppendExecutionProvider_CPU)>(
+        module.get(), "OrtSessionOptionsAppendExecutionProvider_CPU");
+    auto* dml = external_symbol<AppendDml>(module.get(), "OrtSessionOptionsAppendExecutionProvider_DML");
+    return create_bound(module.release(), reinterpret_cast<void*>(base), reinterpret_cast<void*>(cpu),
+                        reinterpret_cast<void*>(dml), log_id);
 }
 const std::string& Runtime::version() const { return state_->version; }
 bool Runtime::supports_directml() const { return state_->native_directml != nullptr; }

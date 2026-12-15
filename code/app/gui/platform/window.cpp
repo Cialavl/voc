@@ -1,25 +1,29 @@
 module;
-#define GLFW_INCLUDE_NONE
-#define GLFW_EXPOSE_NATIVE_WIN32
-#include <GLFW/glfw3.h>
-#include <GLFW/glfw3native.h>
+#include <windows.h>
 #include <dwmapi.h>
 
 module voc.gui.platform;
 import std;
-import voc.foundation.text;
 
 extern "C++" {
 namespace voc::ui {
 namespace {
 HWND g_native_window = nullptr;
+HICON g_icon = nullptr;
 
 COLORREF to_colorref(unsigned r, unsigned g, unsigned b) {
 	return static_cast<COLORREF>(r | (g << 8) | (b << 16));
 }
 } // namespace
 
-void set_native_window(std::uintptr_t handle) { g_native_window = reinterpret_cast<HWND>(handle); }
+void set_native_window(std::uintptr_t handle) {
+	if (g_icon) {
+		SendMessageW(g_native_window, WM_SETICON, ICON_SMALL, 0);
+		SendMessageW(g_native_window, WM_SETICON, ICON_BIG, 0);
+		DestroyIcon(std::exchange(g_icon, nullptr));
+	}
+	g_native_window = reinterpret_cast<HWND>(handle);
+}
 
 bool main_window_has_pointer() {
 	POINT cursor{};
@@ -29,17 +33,13 @@ bool main_window_has_pointer() {
 		GetClientRect(g_native_window, &bounds) && PtInRect(&bounds, cursor);
 }
 
-void set_native_window_title(const char* utf8_title) {
-	if (g_native_window != nullptr && utf8_title != nullptr) SetWindowTextW(g_native_window, utf8_to_wide(utf8_title).c_str());
-}
-
 void apply_native_window_theme(bool light_theme) {
 	const HWND hwnd = g_native_window;
 	if (hwnd == nullptr) return;
 	// Windows 11：标题栏/边框/文字跟随应用主题；旧系统忽略这些属性（返回失败无副作用）
 	const BOOL dark = light_theme ? FALSE : TRUE;
 	DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
-	const COLORREF caption = light_theme ? to_colorref(0xF8, 0xFA, 0xF7) : to_colorref(0x16, 0x22, 0x26);
+	const COLORREF caption = light_theme ? to_colorref(0xFA, 0xFB, 0xFF) : to_colorref(0x15, 0x18, 0x24);
 	DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof(caption));
 	const COLORREF border = light_theme ? to_colorref(0xDC, 0xDC, 0xE4) : to_colorref(0x2A, 0x2A, 0x33);
 	DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &border, sizeof(border));
@@ -51,17 +51,25 @@ void apply_native_window_theme(bool light_theme) {
 
 // 程序化窗口图标：圆角渐变方块 + 五根波形柱（不依赖外部图片资源）
 void apply_window_icon() {
-	// GLFW 负责图标缩放和 HICON 生命周期。只操作与 MKUI 主窗口对应的上下文。
-	auto* handle = glfwGetCurrentContext();
-	if (!handle || glfwGetWin32Window(handle) != g_native_window) return;
+	if (!g_native_window || g_icon) return;
 	constexpr int N = 64;
-	std::vector<unsigned char> px(static_cast<std::size_t>(N) * N * 4);
-	auto put = [&](int x, int y, float r, float g, float b, float a) {
-		unsigned char* p = &px[(static_cast<std::size_t>(y) * N + x) * 4];
-		p[0] = static_cast<unsigned char>(std::clamp(r, 0.0f, 1.0f) * 255.0f);
-		p[1] = static_cast<unsigned char>(std::clamp(g, 0.0f, 1.0f) * 255.0f);
-		p[2] = static_cast<unsigned char>(std::clamp(b, 0.0f, 1.0f) * 255.0f);
-		p[3] = static_cast<unsigned char>(std::clamp(a, 0.0f, 1.0f) * 255.0f);
+	// Win32 图标使用自上而下的预乘 BGRA，独立于 MKUI 的渲染上下文。
+	BITMAPINFO info{};
+	info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+	info.bmiHeader.biWidth = N;
+	info.bmiHeader.biHeight = -N;
+	info.bmiHeader.biPlanes = 1;
+	info.bmiHeader.biBitCount = 32;
+	info.bmiHeader.biCompression = BI_RGB;
+	void* pixels = nullptr;
+	const auto color = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+	if (!color) return;
+	auto put = [pixels](int x, int y, float r, float g, float b, float a) {
+		auto* p = static_cast<unsigned char*>(pixels) + (y * N + x) * 4;
+		p[0] = static_cast<unsigned char>(b * a * 255.0f);
+		p[1] = static_cast<unsigned char>(g * a * 255.0f);
+		p[2] = static_cast<unsigned char>(r * a * 255.0f);
+		p[3] = static_cast<unsigned char>(a * 255.0f);
 	};
 	const float radius = 15.0f;
 	for (int y = 0; y < N; ++y) {
@@ -77,9 +85,9 @@ void apply_window_icon() {
 				cover = std::clamp(radius - d + 0.5f, 0.0f, 1.0f);
 			}
 			const float t = cy / N;
-			const float r = 0.03f;
-            const float g = 0.51f - 0.11f * t;
-            const float b = 0.44f - 0.10f * t;
+			const float r = 0.49f - 0.17f * t;
+			const float g = 0.37f - 0.15f * t;
+			const float b = 0.96f - 0.18f * t;
 			// 顶部高光
 			const float gloss = std::clamp(1.0f - cy / (N * 0.55f), 0.0f, 1.0f) * 0.10f;
 			put(x, y, r + gloss, g + gloss, b, cover);
@@ -99,11 +107,18 @@ void apply_window_icon() {
 			}
 		}
 	}
-	GLFWimage image{};
-	image.width = N;
-	image.height = N;
-	image.pixels = px.data();
-	glfwSetWindowIcon(handle, 1, &image);
+	const std::array<unsigned char, N * N / 8> mask_bits{};
+	const auto mask = CreateBitmap(N, N, 1, 1, mask_bits.data());
+	if (mask) {
+		ICONINFO icon{TRUE, 0, 0, mask, color};
+		g_icon = CreateIconIndirect(&icon);
+		DeleteObject(mask);
+	}
+	DeleteObject(color);
+	if (g_icon) {
+		SendMessageW(g_native_window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(g_icon));
+		SendMessageW(g_native_window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(g_icon));
+	}
 }
 
 } // namespace voc::ui

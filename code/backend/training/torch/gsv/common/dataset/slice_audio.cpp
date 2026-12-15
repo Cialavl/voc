@@ -8,7 +8,8 @@ import gsv;
 import gsv.core;
 import voc.compute.gsv.audio;
 import gsv.training.api;
-import gsv.utf8.paths;
+import voc.foundation.paths;
+import voc.foundation.text;
 
 extern "C++" {
 namespace gsv::train {
@@ -16,6 +17,10 @@ namespace {
 
 namespace fs = std::filesystem;
 constexpr int kSampleRate = 32000;
+
+// 切片数据工具属于训练业务层：UTF-8/路径转换走 foundation，不 import 模型运行时。
+fs::path to_path(std::string_view value) { return voc::to_path(value); }
+std::string to_utf8(const fs::path& path) { return voc::wide_to_utf8(path.wstring()); }
 
 struct Range {
     std::int64_t begin;
@@ -135,7 +140,7 @@ bool slice_file(const fs::path& path, const SliceOptions& options,
     }
     const auto slices = find_slices(samples, options, stop);
     if (stop.stop_requested()) return false;
-    const auto name = utf8::to_utf8(path.filename());
+    const auto name = to_utf8(path.filename());
     const auto normalized_gain = static_cast<float>(options.peak * options.alpha);
     const auto original_gain = static_cast<float>(1.0 - options.alpha);
     for (const auto [begin, end] : slices) {
@@ -143,11 +148,11 @@ bool slice_file(const fs::path& path, const SliceOptions& options,
         const auto last = std::min(end, static_cast<std::int64_t>(samples.size()));
         const auto chunk = std::span(samples).subspan(static_cast<std::size_t>(begin),
                                                       static_cast<std::size_t>(last - begin));
-        const auto target = options.output / utf8::to_path(std::format("{}_{:010}_{:010}.wav", name, begin, end));
+        const auto target = options.output / to_path(std::format("{}_{:010}_{:010}.wav", name, begin, end));
         if (fs::exists(target) && std::ranges::any_of(inputs, [&](const fs::path& source) {
                 return fs::equivalent(target, source);
             })) {
-            throw std::runtime_error("输出与输入文件冲突: " + utf8::to_utf8(target));
+            throw std::runtime_error("输出与输入文件冲突: " + to_utf8(target));
         }
         float max_sample = 0;
         for (const float sample : chunk) max_sample = std::max(max_sample, std::abs(sample));
@@ -191,7 +196,7 @@ SliceResult run_slice_audio(const SliceOptions& options, std::stop_token stop,
             if (stop.stop_requested()) return {.cancelled = true};
             if (file.is_regular_file()) inputs.push_back(file.path());
         }
-        std::ranges::sort(inputs, {}, [](const fs::path& path) { return utf8::to_utf8(path.filename()); });
+        std::ranges::sort(inputs, {}, [](const fs::path& path) { return to_utf8(path.filename()); });
     } else {
         throw std::invalid_argument("输入路径必须是音频文件或目录");
     }
@@ -267,8 +272,8 @@ int run_slice_audio_cli(std::span<char*> args) {
             }
             if (++i == args.size()) throw std::invalid_argument(std::format("{} 需要一个值", flag));
             const std::string_view value = args[i];
-            if (flag == "--input") options.input = utf8::to_path(value);
-            else if (flag == "--out") options.output = utf8::to_path(value);
+            if (flag == "--input") options.input = to_path(value);
+            else if (flag == "--out") options.output = to_path(value);
             else if (flag == "--threshold") options.threshold_db = parse_number<int>(value, flag);
             else if (flag == "--min-length") options.min_length_ms = parse_number<int>(value, flag);
             else if (flag == "--min-interval") options.min_interval_ms = parse_number<int>(value, flag);
@@ -285,9 +290,9 @@ int run_slice_audio_cli(std::span<char*> args) {
             if (update.file.empty()) {
                 log::info("切片并行：{} 个文件，最多 {} 线程", update.total, std::clamp(options.n_process, 1, 32));
             } else if (update.error.empty()) {
-                log::info("{}: {} 段", utf8::to_utf8(update.file.filename()), update.slices);
+                log::info("{}: {} 段", to_utf8(update.file.filename()), update.slices);
             } else {
-                log::error("{}: {}", utf8::to_utf8(update.file), update.error);
+                log::error("{}: {}", to_utf8(update.file), update.error);
             }
         });
         log::info("切片完成: {} 个文件 / {} 段 / {} 个失败", result.files, result.slices, result.failed);

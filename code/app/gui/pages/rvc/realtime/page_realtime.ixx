@@ -9,7 +9,7 @@ export extern "C++" {
 
 // RVC「实时变声」页（mkui/wg2 控件树）
 //
-// 顶栏/侧栏注册在 pages_all.h + shell.cpp；本页对齐官方 realtime_gui.py：
+// 实时变声页面提供设备、模型和推理参数。
 //   · 「音频设备」：hostapi 下拉（WASAPI）、WASAPI 独占勾选、输入/输出设备下拉、
 //     重载设备列表、采样率类型（模型 / 设备）+ 采样率显示；
 //   · 「常规设置」：响应阈值 / 音高 / 性别因子（formant）/ Index Rate / 响度因子 / f0 算法；
@@ -21,8 +21,143 @@ export extern "C++" {
 
 namespace voc::ui {
 
+namespace realtime_ui {
+using namespace Mk::ui;
+using Mk::ui::button;
+using Mk::ui::card;
+
+inline auto thresholdHeadUI() {
+    return row("rtThresholdHead"_id).children(
+        label("rtThresholdLabel"_id, "响应阈值（官方 threhold）"),
+        spacer("rtThresholdGrow"_id),
+        label("rtThresholdValue"_id, ""));
+}
+
+inline auto pitchHeadUI() {
+    return row("rtPitchHead"_id).children(
+        label("rtPitchLabel"_id, "音高（半音）"),
+        spacer("rtPitchGrow"_id),
+        label("rtPitchValue"_id, ""));
+}
+
+inline auto formantHeadUI() {
+    return row("rtFormantHead"_id).children(
+        label("rtFormantLabel"_id, "性别因子 / 声线粗细（formant）"),
+        spacer("rtFormantGrow"_id),
+        label("rtFormantValue"_id, ""));
+}
+
+inline auto indexRateHeadUI() {
+    return row("rtIndexRateHead"_id).children(
+        label("rtIndexRateLabel"_id, "Index Rate（索引混合率）"),
+        spacer("rtIndexRateGrow"_id),
+        label("rtIndexRateValue"_id, ""));
+}
+
+inline auto rmsHeadUI() {
+    return row("rtRmsHead"_id).children(
+        label("rtRmsLabel"_id, "响度因子（rms_mix_rate）"),
+        spacer("rtRmsGrow"_id),
+        label("rtRmsValue"_id, ""));
+}
+
+inline auto blockHeadUI() {
+    return row("rtBlockHead"_id).children(
+        label("rtBlockLabel"_id, "采样长度（block_time，秒）"),
+        spacer("rtBlockGrow"_id),
+        label("rtBlockValue"_id, ""));
+}
+
+inline auto crossfadeHeadUI() {
+    return row("rtCrossfadeHead"_id).children(
+        label("rtCrossfadeLabel"_id, "淡入淡出长度（crossfade_length，秒）"),
+        spacer("rtCrossfadeGrow"_id),
+        label("rtCrossfadeValue"_id, ""));
+}
+
+inline auto extraHeadUI() {
+    return row("rtExtraHead"_id).children(
+        label("rtExtraLabel"_id, "额外推理时长（extra_time，秒）"),
+        spacer("rtExtraGrow"_id),
+        label("rtExtraValue"_id, ""));
+}
+
+inline auto actionsUI() {
+    return row("rtActions"_id).children(button("rtStart"_id, "开始实时变声"), button("rtStop"_id, "停止"));
+}
+
+inline auto paramsColUI() {
+    return column("rtParamsCol"_id).children(
+        customWidget("rtTitle"_id, [] { return SectionTitle{}; }),
+        customWidget("rtModelTitle"_id, [] { return SectionTitle{}; }),
+        customWidget("rtModel"_id, [] { return PathRow{}; }),
+        customWidget("rtIndex"_id, [] { return PathRow{}; }),
+        customWidget("rtAudioTitle"_id, [] { return SectionTitle{}; }),
+        label("rtHostapiLabel"_id, "设备类型（hostapi）"),
+        combo("rtHostapi"_id),
+        checkBox("rtExclusive"_id),
+        label("rtInputLabel"_id, "输入设备（录音）"),
+        combo("rtInput"_id),
+        label("rtOutputLabel"_id, "输出设备（播放）"),
+        combo("rtOutput"_id),
+        row("rtDeviceActions"_id).children(
+            button("rtReloadDevices"_id, "重载设备列表"),
+            spacer("rtDeviceActionsGrow"_id)),
+        label("rtSrLabel"_id, "采样率类型"),
+        combo("rtSrMode"_id),
+        label("rtSrInfo"_id, ""),
+        customWidget("rtGeneralTitle"_id, [] { return SectionTitle{}; }),
+        thresholdHeadUI(),
+        sliderF("rtThreshold"_id),
+        pitchHeadUI(),
+        sliderInt("rtPitch"_id),
+        formantHeadUI(),
+        sliderF("rtFormant"_id),
+        indexRateHeadUI(),
+        sliderF("rtIndexRate"_id),
+        rmsHeadUI(),
+        sliderF("rtRmsMix"_id),
+        label("rtF0Label"_id, "音高算法（f0）"),
+        combo("rtF0"_id),
+        customWidget("rtPerfTitle"_id, [] { return SectionTitle{}; }),
+        blockHeadUI(),
+        sliderF("rtBlock"_id),
+        crossfadeHeadUI(),
+        sliderF("rtCrossfade"_id),
+        extraHeadUI(),
+        sliderF("rtExtra"_id),
+        row("rtDenoiseRow"_id).children(
+            checkBox("rtIDenoise"_id),
+            checkBox("rtODenoise"_id),
+            spacer("rtDenoiseGrow"_id)),
+        customWidget("rtRunTitle"_id, [] { return SectionTitle{}; }),
+        label("rtModeLabel"_id, "功能（官方 function）"),
+        combo("rtMode"_id),
+        colored("rtHintColor"_id, textWrapped("rtHint"_id)),
+        spacer("rtParamsFill"_id));
+}
+
+inline auto paramsRootUI() {
+    return column("rtParamsRoot"_id).children(scroll("rtParamsScroll"_id, paramsColUI()));
+}
+
+inline auto paramsBodyUI() {
+    return column("rtParamsBody"_id).children(paramsRootUI(), actionsUI());
+}
+
+inline auto layout() {
+    return row("rtRoot"_id).children(card("rtParamsCard"_id).child(paramsBodyUI()));
+}
+
+} // namespace realtime_ui
+
 struct RealtimePage {
-	static constexpr auto id = mk::Id("realtimePage");
+    static constexpr int destination = screen::Realtime;
+
+    RealtimePage();
+    RealtimePage(const RealtimePage&) = delete;
+    RealtimePage& operator=(const RealtimePage&) = delete;
+    ~RealtimePage();
 
 	DesktopApp* app = nullptr;
 
@@ -58,103 +193,10 @@ struct RealtimePage {
 	float extra_time_ = 2.5f;
 	bool applied_exclusive_ = false;
 
-	// ============================ 参数卡 ============================
-	using ThresholdHead = mk::HBox<mk::Id("rtThresholdHead"),
-		mk::Label<mk::Id("rtThresholdLabel")>,
-		mk::Spacer<mk::Id("rtThresholdGrow")>,
-		mk::Label<mk::Id("rtThresholdValue")>>;
-	using PitchHead = mk::HBox<mk::Id("rtPitchHead"),
-		mk::Label<mk::Id("rtPitchLabel")>,
-		mk::Spacer<mk::Id("rtPitchGrow")>,
-		mk::Label<mk::Id("rtPitchValue")>>;
-	using FormantHead = mk::HBox<mk::Id("rtFormantHead"),
-		mk::Label<mk::Id("rtFormantLabel")>,
-		mk::Spacer<mk::Id("rtFormantGrow")>,
-		mk::Label<mk::Id("rtFormantValue")>>;
-	using IndexRateHead = mk::HBox<mk::Id("rtIndexRateHead"),
-		mk::Label<mk::Id("rtIndexRateLabel")>,
-		mk::Spacer<mk::Id("rtIndexRateGrow")>,
-		mk::Label<mk::Id("rtIndexRateValue")>>;
-	using RmsHead = mk::HBox<mk::Id("rtRmsHead"),
-		mk::Label<mk::Id("rtRmsLabel")>,
-		mk::Spacer<mk::Id("rtRmsGrow")>,
-		mk::Label<mk::Id("rtRmsValue")>>;
-	using BlockHead = mk::HBox<mk::Id("rtBlockHead"),
-		mk::Label<mk::Id("rtBlockLabel")>,
-		mk::Spacer<mk::Id("rtBlockGrow")>,
-		mk::Label<mk::Id("rtBlockValue")>>;
-	using CrossfadeHead = mk::HBox<mk::Id("rtCrossfadeHead"),
-		mk::Label<mk::Id("rtCrossfadeLabel")>,
-		mk::Spacer<mk::Id("rtCrossfadeGrow")>,
-		mk::Label<mk::Id("rtCrossfadeValue")>>;
-	using ExtraHead = mk::HBox<mk::Id("rtExtraHead"),
-		mk::Label<mk::Id("rtExtraLabel")>,
-		mk::Spacer<mk::Id("rtExtraGrow")>,
-		mk::Label<mk::Id("rtExtraValue")>>;
-	using Actions = mk::HBox<mk::Id("rtActions"),
-		mk::Button<mk::Id("rtStart")>,
-		mk::Button<mk::Id("rtStop")>>;
+	decltype(Mk::ui::part(realtime_ui::layout())) root{realtime_ui::layout()};
+	Mk::wg2::ChromeSlot chromeSlot{};
 
-	using ParamsCol = mk::VBox<mk::Id("rtParamsCol"),
-		SectionTitle<mk::Id("rtTitle")>,
-		SectionTitle<mk::Id("rtModelTitle")>,
-		PathRow<mk::Id("rtModel")>,
-		PathRow<mk::Id("rtIndex")>,
-		SectionTitle<mk::Id("rtAudioTitle")>,
-		mk::Label<mk::Id("rtHostapiLabel")>,
-		mk::Combo<mk::Id("rtHostapi")>,
-		mk::CheckBox<mk::Id("rtExclusive")>,
-		mk::Label<mk::Id("rtInputLabel")>,
-		mk::Combo<mk::Id("rtInput")>,
-		mk::Label<mk::Id("rtOutputLabel")>,
-		mk::Combo<mk::Id("rtOutput")>,
-		mk::HBox<mk::Id("rtDeviceActions"),
-			mk::Button<mk::Id("rtReloadDevices")>,
-			mk::Spacer<mk::Id("rtDeviceActionsGrow")>>,
-		mk::Label<mk::Id("rtSrLabel")>,
-		mk::Combo<mk::Id("rtSrMode")>,
-		mk::Label<mk::Id("rtSrInfo")>,
-		SectionTitle<mk::Id("rtGeneralTitle")>,
-		ThresholdHead,
-		mk::SliderF<mk::Id("rtThreshold")>,
-		PitchHead,
-		mk::SliderInt<mk::Id("rtPitch")>,
-		FormantHead,
-		mk::SliderF<mk::Id("rtFormant")>,
-		IndexRateHead,
-		mk::SliderF<mk::Id("rtIndexRate")>,
-		RmsHead,
-		mk::SliderF<mk::Id("rtRmsMix")>,
-		mk::Label<mk::Id("rtF0Label")>,
-		mk::Combo<mk::Id("rtF0")>,
-		SectionTitle<mk::Id("rtPerfTitle")>,
-		BlockHead,
-		mk::SliderF<mk::Id("rtBlock")>,
-		CrossfadeHead,
-		mk::SliderF<mk::Id("rtCrossfade")>,
-		ExtraHead,
-		mk::SliderF<mk::Id("rtExtra")>,
-		mk::HBox<mk::Id("rtDenoiseRow"),
-			mk::CheckBox<mk::Id("rtIDenoise")>,
-			mk::CheckBox<mk::Id("rtODenoise")>,
-			mk::Spacer<mk::Id("rtDenoiseGrow")>>,
-		SectionTitle<mk::Id("rtRunTitle")>,
-		mk::Label<mk::Id("rtModeLabel")>,
-		mk::Combo<mk::Id("rtMode")>,
-		mk::Colored<mk::Id("rtHintColor"), mk::TextWrapped<mk::Id("rtHint")>>,
-		mk::Spacer<mk::Id("rtParamsFill")>>;
-
-	using ParamsRoot = mk::VBox<mk::Id("rtParamsRoot"),
-		mk::ScrollArea<mk::Id("rtParamsScroll"), ParamsCol>>;
-	using ParamsBody = mk::VBox<mk::Id("rtParamsBody"), ParamsRoot, Actions>;
-
-	using Root = mk::HBox<mk::Id("rtRoot"),
-		mk::Card<mk::Id("rtParamsCard"), ParamsBody>>;
-
-	Root root;
-	Mk::wg2::ChromeSlot chromeSlot{};   // 内嵌状态槽（方案 A）
-
-	explicit RealtimePage(DesktopApp& a);
+	void bind(DesktopApp& a);
 	void draw(const Rect& r);
 
 private:

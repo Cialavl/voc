@@ -4,6 +4,7 @@
 module voc.gui.desktop_state;
 import std;
 import voc.workflows;
+import voc.inference.service.rvc.model_tools;
 
 import voc.foundation.paths;
 import voc.foundation.text;

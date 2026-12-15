@@ -1,3 +1,5 @@
+#include "token_capacity.h"
+
 import std;
 import voc.inference.service.runtime.gpu_abi;
 import voc.inference.service.runtime;
@@ -10,7 +12,8 @@ import voc.foundation.text;
 namespace voc::whisper::client {
 namespace {
 
-constexpr int kMaxTokens = 8192;
+namespace capacity = detail;
+
 constexpr std::size_t kTextBufferSize = 1 << 20;   // 1 MB，足够整段转写
 
 struct GpuApi {
@@ -45,7 +48,7 @@ void try_load() {
     g_state.module = gpu::RuntimeLibrary::open_engine(VOC_INFERENCE_WHISPER);
     if (!g_state.module) {
         g_state.status = gpu::disabled() ? "GPU 模块已禁用（VOC_DISABLE_GPU_MODULE）" :
-            "无法加载 Whisper GPU 服务，请检查 voc_ggml_gpu.dll、ABI 和 CUDA 运行库";
+            "无法加载 Whisper GPU 服务：" + voc::inference::describe(gpu::last_load_diagnostic());
         return;
     }
     const auto path = voc::wide_to_utf8(g_state.module.path().wstring());
@@ -141,47 +144,105 @@ bool GpuWhisper::transcribe(std::span<const float> mono_16k, const std::string& 
         error = gpu_whisper_status();
         return false;
     }
+    if (mono_16k.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        error = "待转写音频超过长度上限";
+        return false;
+    }
+    const bool extended = a->whisper_transcribe_ex != nullptr;
+    // The legacy ABI always returns token timestamps; the extended ABI only does
+    // so when asked. Tokens are accumulated locally and committed with text and
+    // language only after a complete successful attempt.
+    const bool want_tokens = options.token_timestamps || !extended;
     std::string buffer(kTextBufferSize, '\0');
-    // Legacy ABI always returns token timestamps.
-    std::vector<VocGpuToken> raw(options.token_timestamps || !a->whisper_transcribe_ex ? kMaxTokens : 0);
-    const auto token_capacity = static_cast<int>(raw.size());
-    char err[512] = {};
-    int text_len = 0;
-    int token_count = 0;
+    std::vector<VocGpuToken> raw(want_tokens ? static_cast<std::size_t>(capacity::kInitialTokenCapacity) : 0);
+    int token_capacity = want_tokens ? capacity::kInitialTokenCapacity : 0;
+    int retries_done = 0;
     const int samples = static_cast<int>(mono_16k.size());
-    int rc;
-    if (a->whisper_transcribe_ex) {
-        auto stop = options.stop;
-        const VocGpuWhisperDecodeOptions decode{
-            options.beam_size, options.token_timestamps ? 1 : 0,
-            [](void* context) -> int { return static_cast<std::stop_token*>(context)->stop_requested(); }, &stop};
-        char code[16]{};
-        rc = a->whisper_transcribe_ex(handle_, mono_16k.data(), samples, language.c_str(), &decode,
-                                     code, sizeof(code), buffer.data(), buffer.size(), &text_len,
-                                     raw.data(), token_capacity, &token_count, err, sizeof(err));
-        result.language = code;
-    } else {
-        rc = a->whisper_transcribe(handle_, mono_16k.data(), samples,
-                                   language.c_str(), buffer.data(), buffer.size(), &text_len,
-                                   raw.data(), token_capacity, &token_count, err, sizeof(err));
-        result.language = language;
+    for (;;) {
+        // Nothing written by a failed or superseded attempt may reach result.
+        std::fill(buffer.begin(), buffer.end(), '\0');
+        if (want_tokens) std::fill(raw.begin(), raw.end(), VocGpuToken{});
+        VocGpuToken* const token_out = want_tokens && !raw.empty() ? raw.data() : nullptr;
+        const int token_arg_capacity = token_out != nullptr ? token_capacity : 0;
+        char err[512] = {};
+        char code[16] = {};
+        int text_len = 0;
+        int token_count = 0;
+        int rc;
+        if (extended) {
+            auto stop = options.stop;
+            const VocGpuWhisperDecodeOptions decode{
+                options.beam_size, options.token_timestamps ? 1 : 0,
+                [](void* context) -> int { return static_cast<std::stop_token*>(context)->stop_requested(); }, &stop};
+            rc = a->whisper_transcribe_ex(handle_, mono_16k.data(), samples, language.c_str(), &decode,
+                                         code, sizeof(code), buffer.data(), buffer.size(), &text_len,
+                                         token_out, token_arg_capacity, &token_count, err, sizeof(err));
+        } else {
+            rc = a->whisper_transcribe(handle_, mono_16k.data(), samples,
+                                       language.c_str(), buffer.data(), buffer.size(), &text_len,
+                                       token_out, token_arg_capacity, &token_count, err, sizeof(err));
+        }
+        if (rc == capacity::kAbiTokenBufferTooSmall) {
+            // Only the dedicated token-shortage code is retryable. -4 means the
+            // text or language buffer was too small and is reported as an error
+            // below, never mistaken for token growth.
+            if (!want_tokens) {
+                error = "Whisper GPU 模块在未请求 token 时报告了 token 输出缓冲不足";
+                return false;
+            }
+            if (options.stop.stop_requested()) {
+                error = "已取消";
+                return false;
+            }
+            const auto plan = capacity::plan_token_capacity_retry(token_capacity, token_count, retries_done);
+            if (!plan.retry) {
+                error = plan.error;
+                return false;
+            }
+            token_capacity = plan.next_capacity;
+            raw.assign(static_cast<std::size_t>(token_capacity), VocGpuToken{});
+            ++retries_done;
+            continue;
+        }
+        if (rc != 0) {
+            if (rc == capacity::kAbiTextBufferTooSmall) {
+                error = err[0] != '\0' ? err : "Whisper GPU 文本或语言输出缓冲不足";
+            } else {
+                error = err[0] != '\0' ? err : "voc_gpu: 转写失败";
+            }
+            return false;
+        }
+        if (text_len < 0 || static_cast<std::size_t>(text_len) >= buffer.size() ||
+            token_count < 0 || token_count > token_arg_capacity ||
+            (!want_tokens && token_count != 0)) {
+            error = "Whisper GPU 模块返回了无效的结果长度";
+            return false;
+        }
+        // Stage every output, including bounded token text copies, before touching
+        // result. Its other fields (for example seconds) stay untouched.
+        std::string staged_text(buffer.data(), static_cast<std::size_t>(text_len));
+        std::vector<AsrToken> staged_tokens;
+        if (want_tokens) {
+            staged_tokens.reserve(static_cast<std::size_t>(token_count));
+            for (int i = 0; i < token_count; ++i) {
+                const auto& token = raw[static_cast<std::size_t>(i)];
+                const auto* const end = std::find(token.text, token.text + VOC_GPU_TOKEN_TEXT_MAX, '\0');
+                staged_tokens.push_back({std::string(token.text, static_cast<std::size_t>(end - token.text)),
+                                         token.start, token.end});
+            }
+        }
+        std::string staged_language;
+        if (extended) {
+            const auto* const end = std::find(code, code + sizeof(code), '\0');
+            staged_language.assign(code, static_cast<std::size_t>(end - code));
+        } else {
+            staged_language = language;
+        }
+        result.text = std::move(staged_text);
+        result.tokens = std::move(staged_tokens);
+        result.language = std::move(staged_language);
+        return true;
     }
-    if (rc != 0) {
-        error = err[0] != '\0' ? err : "voc_gpu: 转写失败";
-        return false;
-    }
-    if (text_len < 0 || static_cast<std::size_t>(text_len) >= buffer.size() ||
-        token_count < 0 || token_count > token_capacity) {
-        error = "Whisper GPU 模块返回了无效的结果长度";
-        return false;
-    }
-    result.text.assign(buffer.data(), static_cast<std::size_t>(text_len));
-    result.tokens.reserve(static_cast<std::size_t>(token_count));
-    for (int i = 0; i < token_count; ++i) {
-        const auto& token = raw[static_cast<std::size_t>(i)];
-        result.tokens.push_back({token.text, token.start, token.end});
-    }
-    return true;
 }
 
 } // namespace voc::whisper::client

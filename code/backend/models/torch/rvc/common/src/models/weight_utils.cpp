@@ -1,7 +1,4 @@
-module;
-#include <torch/types.h>
-
-module rvc.models.weight_utils;
+#include "weight_utils.h"
 import std;
 
 extern "C++" {

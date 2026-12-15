@@ -5,7 +5,7 @@ import std;
 import gsv.core;
 import rvc.io;
 import voc.audio.resample.tensor;
-import voc.models.detail.audio_batch;
+import voc.audio.batch.detail;
 import voc.models.frcrn.speech_frcrn_ans_cirm_16k.denoise;
 import gsv.utf8.paths;
 import gsv.torch_environment;
@@ -245,6 +245,10 @@ void denoise_file(const Frcrn& model, const fs::path& input, const fs::path& out
 
 AudioBatchResult run_denoise(const DenoiseOptions& options, std::stop_token stop,
                              const AudioBatchProgressFn& progress) try {
+    if (options.device == "auto") {
+        // R10：FRCRN 只支持 CPU/CUDA；自动模式必须由增强服务解析成具体设备，模型不接受 auto。
+        throw std::invalid_argument("降噪自动设备必须由增强服务解析为 cpu 或 cuda，模型不再接受 auto");
+    }
     if (options.inputs.empty() || options.output.empty() || options.weights.empty() ||
         (options.device != "cpu" && options.device != "cuda")) {
         throw std::invalid_argument("--denoise 需要 --input、--out、--weights，设备为 cpu 或 cuda");

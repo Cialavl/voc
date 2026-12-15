@@ -180,6 +180,11 @@ struct PreprocessRequest {
     bool do_uvr, do_denoise;
     std::string uvr_weight, uvr_name, uvr_device_value, denoise_device_value;
 };
+// R18：后台准备/分析结果按请求代次应用——expected 为页面当前代次，submitted 为结果携带代次；
+// 不相等（或为 0）时结果已过期（目录/角色/请求已切换），必须丢弃，不能把旧状态写回界面。
+inline bool accept_analysis_generation(std::uint64_t expected, std::uint64_t submitted) {
+    return expected != 0 && expected == submitted;
+}
 std::string preprocess(const PreprocessRequest &request, std::stop_token token, const Progress &set_phase);
 std::vector<SliceCut> segment_transcript(const SliceSamples& pcm, const whisper::AsrResult& result,
                                          std::span<const float> speech_probabilities);

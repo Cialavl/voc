@@ -136,7 +136,7 @@ void SliceWorkbenchPage::select_script(int block) {
 }
 
 void SliceWorkbenchPage::start_analysis() {
-    if (app->slice.running || preprocess_running.load() || asr_running.load()) return;
+    if (app->slice.running || preprocess_running.load() || asr_running.load() || preparing_analysis) return;
     if (draft.row >= 0 || importing || audio_loading) return;
     draft_cuts.clear();
     draft_done = 0;
@@ -146,43 +146,159 @@ void SliceWorkbenchPage::start_analysis() {
         last_error = "原始素材目录不存在";
         return;
     }
-    if (characters.empty()) rescan_characters();
+    // R18：角色/媒体扫描、原稿读取与分析前快照写入都移到后台任务（大目录/慢存储不再阻塞 UI）。
+    // 提交时冻结本次请求的输入（目录、角色、开关、工程快照），返回时按代次决定是否应用。
+    const std::uint64_t generation = ++analysis_generation;
+    preparing_analysis = true;
+    last_error.clear();
+    const std::string raw = raw_dir;
+    const std::string out = output_dir;
+    const std::string current_character = character;
+    const int current_index = character_index;
+    const bool force = force_asr;
+    const bool use_preprocess = use_uvr || use_denoise;
+    const bool project_valid = project.valid();
+    const FileIdentity identity = source_identity;
+    const auto snapshot = project;   // 只读快照：pcm 是 shared_ptr，拷贝很轻
+    const bool snapshot_needed = !history.empty() || std::ranges::any_of(project.cuts, &SliceCut::confirmed);
+    prepare_job.submit([generation, raw, out, current_character, current_index, force, use_preprocess,
+                        project_valid, identity, snapshot, snapshot_needed](std::stop_token) {
+        AnalysisPrep prep;
+        prep.generation = generation;
+        prep.raw_dir = raw;
+        prep.output_dir = out;
+        prep.force_asr = force;
+        prep.use_preprocess = use_preprocess;
+        try {
+            if (is_directory(raw)) {
+                for (const auto& entry : list_directory(raw))
+                    if (entry.directory) prep.characters.push_back(entry.name);
+            }
+            std::sort(prep.characters.begin(), prep.characters.end());
+            if (prep.characters.empty()) {
+                prep.script_error = "目录下没有角色子文件夹";
+                return prep;
+            }
+            if (!current_character.empty() &&
+                std::ranges::find(prep.characters, current_character) != prep.characters.end())
+                prep.character = current_character;
+            else
+                prep.character = prep.characters[static_cast<std::size_t>(
+                    std::clamp(current_index, 0, static_cast<int>(prep.characters.size()) - 1))];
+            ensure_directory(out);
+            const std::string role_dir = path_join(raw, prep.character);
+            prep.media_path = find_media(role_dir);
+            if (prep.media_path.empty()) {
+                prep.script_error = "该角色目录下没有可解码的媒体文件";
+                return prep;
+            }
+            // 与 load_script 相同的原稿查找规则（优先媒体旁同名 TXT，再角色目录），只是在后台读文件。
+            const auto script_dir = path_join(snapshot.raw_dir.empty() ? raw : snapshot.raw_dir, prep.character);
+            std::string script_error;
+            if (!prep.media_path.empty() && is_directory(path_parent(prep.media_path)))
+                prep.script_path = slice_analysis::find_transcript(path_parent(prep.media_path), prep.media_path,
+                                                                   prep.character, script_error);
+            if (prep.script_path.empty() && script_error.empty() && is_directory(script_dir))
+                prep.script_path = slice_analysis::find_transcript(script_dir, find_media(script_dir),
+                                                                   prep.character, script_error);
+            prep.script_error = script_error;
+            if (!prep.script_path.empty()) {
+                prep.script_blocks = vocsp::split_blocks(read_text_file(prep.script_path));
+                if (prep.script_blocks.empty()) prep.script_error = "原文为空或无法读取，请检查 TXT 文件";
+            }
+            if (!force && !prep.script_error.empty()) return prep;
+            prep.text_path = force ? std::string{} : prep.script_path;
+            if (snapshot_needed) {
+                const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
+                const std::string path = path_join(out, std::format("before-analysis-{}.json", stamp));
+                std::string save_error;
+                if (!snapshot.save_json(path, save_error)) {
+                    prep.snapshot_error = save_error.empty() ? std::string("保存精修快照失败") : save_error;
+                    return prep;
+                }
+                prep.snapshot_path = path;
+            }
+            if (prep.use_preprocess) return prep;
+            prep.source_identity = file_identity(prep.media_path);
+            prep.action = project_valid && prep.source_identity.bytes && prep.source_identity == identity
+                ? (prep.text_path.empty() ? 1 : 2)
+                : 0;
+        } catch (const std::exception& error) {
+            prep.exception = error.what();
+        }
+        return prep;
+    });
+}
+
+void SliceWorkbenchPage::poll_analysis_prepare() {
+    if (!preparing_analysis) return;
+    auto update = prepare_job.poll();
+    if (!update) return;
+    preparing_analysis = false;
+    if (!update->first) {
+        try {
+            std::rethrow_exception(update->second);
+        } catch (const std::exception& error) {
+            last_error = std::string("分析准备失败：") + error.what();
+        } catch (...) {
+            last_error = "分析准备失败：未知错误";
+        }
+        return;
+    }
+    auto prep = std::move(*update->first);
+    if (!prep.exception.empty()) {
+        last_error = "分析准备失败：" + prep.exception;
+        return;
+    }
+    // 过期结果（目录/输出目录已切换，或提交了更新的请求）直接丢弃，不写回界面。
+    if (!slice_analysis::accept_analysis_generation(analysis_generation, prep.generation) ||
+        prep.raw_dir != raw_dir || prep.output_dir != output_dir)
+        return;
+    apply_analysis_prep(std::move(prep));
+}
+
+void SliceWorkbenchPage::apply_analysis_prep(AnalysisPrep prep) {
+    characters = std::move(prep.characters);
+    character_items.clear();
+    for (const auto& name : characters) character_items.push_back(name.c_str());
     if (characters.empty()) {
         last_error = "目录下没有角色子文件夹";
         return;
     }
-    character = characters[static_cast<std::size_t>(std::clamp(character_index, 0, static_cast<int>(characters.size()) - 1))];
-    ensure_directory(output_dir);
-    processed_media.clear();
-    const std::string role_dir = path_join(raw_dir, character);
-    const std::string media_path = find_media(role_dir);
-    if (media_path.empty()) {
-        last_error = "该角色目录下没有可解码的媒体文件";
+    if (!prep.character.empty()) {
+        const auto it = std::ranges::find(characters, prep.character);
+        character = prep.character;
+        character_index = it == characters.end() ? 0 : static_cast<int>(it - characters.begin());
+    }
+    // 后台已读好原稿：直接替换脚本状态（不再在 UI 线程读文件/扫目录）。
+    script_path = prep.script_path;
+    script_error = prep.script_error;
+    script_blocks = std::move(prep.script_blocks);
+    rebuild_links();
+    center_text_selection = true;
+    if (!prep.force_asr && !script_error.empty()) {
+        last_error = script_error;
         return;
     }
-    load_script(media_path);
-    if (!force_asr && !script_error.empty()) { last_error = script_error; return; }
-    const std::string text_path = force_asr ? std::string{} : script_path;
-    if (!history.empty() || std::ranges::any_of(project.cuts, &SliceCut::confirmed)) {
-        const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
-        const auto path = path_join(output_dir, std::format("before-analysis-{}.json", stamp));
-        if (!project.save_json(path, last_error)) return;
-        app->toast("已保留精修快照：" + path);
+    if (!prep.snapshot_error.empty()) {
+        last_error = "保存精修快照失败：" + prep.snapshot_error;
+        return;
     }
+    if (!prep.snapshot_path.empty()) app->toast("已保留精修快照：" + prep.snapshot_path);
+    processed_media.clear();
     stop_preview();
     last_error.clear();
-    preprocess_text_path = text_path;
-    if (use_uvr || use_denoise) {
-        start_preprocess(media_path, preprocess_text_path);
+    preprocess_text_path = prep.text_path;
+    if (prep.use_preprocess) {
+        start_preprocess(prep.media_path, prep.text_path);
         return;
     }
-    const auto identity = file_identity(media_path);
-    if (project.valid() && identity.bytes && identity == source_identity) {
-        if (preprocess_text_path.empty()) start_asr_analysis();
+    if (prep.action != 0 && project.valid() && prep.source_identity == source_identity) {
+        if (prep.text_path.empty()) start_asr_analysis();
         else start_alignment();
     } else {
         reset_loaded_audio_state();
-        begin_audio_load(media_path, preprocess_text_path.empty() ? 1 : 2);
+        begin_audio_load(prep.media_path, prep.text_path.empty() ? 1 : 2);
     }
 }
 
@@ -559,6 +675,9 @@ void SliceWorkbenchPage::reset_loaded_audio_state() {
 }
 
 void SliceWorkbenchPage::clear_loaded_audio() {
+    // R18：目录/角色已切换，后台准备结果不再有效，先取消（代次校验仍会兜底丢弃迟到结果）。
+    prepare_job.cancel();
+    preparing_analysis = false;
     if (audio_loading.load()) {
         // 旧音频还在后台解码：等它结束后再清，不能从 UI 线程并发改 project。
         audio_next_reset_project = true;

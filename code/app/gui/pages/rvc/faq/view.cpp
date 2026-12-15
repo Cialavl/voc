@@ -19,13 +19,13 @@ namespace voc::ui {
 
 using namespace Mk::wg2;
 
-void RvcPage::setup_faq(mk::TextWrapped<mk::Id("rvcFaqText")>& label) {
+std::string RvcPage::faq_text() const {
 	auto& a = *app;
 	auto faq = read_text_file(path_join(a.cfg.rvc_root, "docs/cn/faq.md"));
 	if (faq.empty()) faq = bundled_rvc_faq;
 	faq = std::regex_replace(faq, std::regex(R"(<br\s*/?>)"), "");
 	faq = std::regex_replace(faq, std::regex(R"((^|\n)##\s+)"), "$1");
-	label.text = std::move(faq);
+	return faq;
 }
 
 } // namespace voc::ui

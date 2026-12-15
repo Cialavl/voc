@@ -1,17 +1,12 @@
 # ============================================================================
-# GSV engine integrated into voc
-# 构建合成引擎使用的静态库：
-#   gsv_core / gsv_frontend / gsv_engine / gsv_model_features / rvc_checkpoint_io
-# gsv_cpp 原工程不修改；Open JTalk / fastText 仍作为第三方源码/预编译依赖。
-#
-# 设备相关单元分别链接到 CPU 主程序和 Torch GPU DLL。
+# GSV 引擎（gsv_core / gsv_frontend / gsv_engine / gsv_model_runtime / gsv_model_features / gsv_device）
+# 原 cmake/embed_bytes.cmake 改为下方配置期函数；原 cmake/open_jtalk.cmake 已合并到此。
 # ============================================================================
 cmake_minimum_required(VERSION 4.5)
 
 if (NOT TARGET voc_torch)
     message(FATAL_ERROR "GSV integrated: 必须在 voc_torch 定义之后 add_subdirectory(backend/models/torch/gsv/common)")
 endif ()
-
 
 get_filename_component(_GSV_ROOT_DEFAULT "${PROJECT_SOURCE_DIR}/../../voc/gsv_cpp" ABSOLUTE)
 set(GSV_ROOT "${_GSV_ROOT_DEFAULT}" CACHE PATH "gsv_cpp 工程根（运行期模型兼容路径；源码不从这里编）")
@@ -35,6 +30,70 @@ if (DEFINED VOC_GSV_DEPS_ROOT AND VOC_GSV_DEPS_ROOT)
     endif ()
 endif ()
 
+# ---- 内嵌资源头：配置期生成（CPU / CUDA 两份引擎共用；原 cmake/embed_bytes.cmake）----
+function(voc_embed_bytes input output)
+    file(READ "${input}" bytes HEX)
+    string(REPEAT "[0-9a-f]" 32 row)
+    string(REGEX REPLACE "(${row})" "\\1\n" bytes "${bytes}")
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${bytes}")
+    file(CONFIGURE OUTPUT "${output}" CONTENT "@bytes@\n" @ONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${input}")
+endfunction()
+set(GSV_JYUTPING_TRIE "${CPP_LIBS_ROOT}/tojyutping/data/trie.txt")
+set(GSV_JYUTPING_HEADER "${CMAKE_CURRENT_BINARY_DIR}/jyutping_trie.inc")
+voc_embed_bytes("${GSV_JYUTPING_TRIE}" "${GSV_JYUTPING_HEADER}")
+set(GSV_EMBEDDED_HEADERS "${GSV_JYUTPING_HEADER}")
+foreach (resource IN ITEMS table.csv idioms.txt)
+    set(source "${CPP_LIBS_ROOT}/g2pk2/data/${resource}")
+    set(header "${CMAKE_CURRENT_BINARY_DIR}/ko_${resource}.inc")
+    voc_embed_bytes("${source}" "${header}")
+    list(APPEND GSV_EMBEDDED_HEADERS "${header}")
+endforeach ()
+
+# ---- 第三方：Open JTalk：优先预编译静态包，否则从本地源码构建（原 cmake/open_jtalk.cmake）----
+set(GSV_OPENJTALK_SDK "${CPP_LIBS_ROOT}/openjtalk" CACHE PATH
+    "预编译 Open JTalk 静态包（openjtalk.lib + hts_engine_API.lib + include）")
+set(GSV_OPENJTALK_PREBUILT FALSE)
+if (EXISTS "${GSV_OPENJTALK_SDK}/include/text2mecab.h" AND EXISTS "${GSV_OPENJTALK_SDK}/lib/openjtalk.lib"
+    AND EXISTS "${GSV_OPENJTALK_SDK}/lib/hts_engine_API.lib")
+    add_library(openjtalk INTERFACE)
+    target_include_directories(openjtalk INTERFACE "${GSV_OPENJTALK_SDK}/include")
+    target_link_libraries(openjtalk INTERFACE
+        "${GSV_OPENJTALK_SDK}/lib/openjtalk.lib"
+        "${GSV_OPENJTALK_SDK}/lib/hts_engine_API.lib"
+        winmm)
+    set(GSV_OPENJTALK_PREBUILT TRUE)
+    message(STATUS "openjtalk: 使用预编译包 ${GSV_OPENJTALK_SDK}")
+else ()
+    set(GSV_OPENJTALK_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/out/deps/pyopenjtalk-0.4.1/lib/open_jtalk/src"
+        CACHE PATH "Open JTalk 1.11 native frontend source directory")
+    if (NOT EXISTS "${GSV_OPENJTALK_SOURCE}/CMakeLists.txt")
+        message(FATAL_ERROR "缺少本地 Open JTalk。请设置 GSV_OPENJTALK_SDK 或 GSV_OPENJTALK_SOURCE。")
+    endif ()
+    # The upstream CMake writes mecab/src/config.h beside its sources.
+    # Give each build tree its own copy so CPU and CUDA can configure in parallel.
+    file(COPY "${GSV_OPENJTALK_SOURCE}/" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/open_jtalk_sources"
+        PATTERN "config.h" EXCLUDE)
+    set(GSV_OPENJTALK_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/open_jtalk_sources")
+    add_subdirectory("${GSV_OPENJTALK_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/open_jtalk" EXCLUDE_FROM_ALL)
+    set_target_properties(openjtalk PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(openjtalk PRIVATE NOMINMAX)
+    target_compile_options(openjtalk PRIVATE /wd4267 /wd4244 /wd4305)
+    message(STATUS "openjtalk: 从源码构建（${GSV_OPENJTALK_SOURCE}）")
+endif ()
+
+# 把 Open JTalk 挂到某个 gsv_frontend 变体（CPU 版和 CUDA 版共用同一个静态库）
+function(gsv_attach_openjtalk target)
+    if (NOT GSV_OPENJTALK_PREBUILT)
+        foreach (module jpcommon mecab/src mecab2njd njd njd2jpcommon njd_set_accent_phrase
+                njd_set_accent_type njd_set_digit njd_set_long_vowel njd_set_pronunciation
+                njd_set_unvoiced_vowel text2mecab)
+            target_include_directories(${target} PRIVATE "${GSV_OPENJTALK_SOURCE}/${module}")
+        endforeach ()
+    endif ()
+    target_link_libraries(${target} PUBLIC openjtalk)
+endfunction()
+
 set(GSV_CORE_SOURCES
     src/model/encoder_source.cpp
     src/model/model_set.cpp
@@ -55,7 +114,6 @@ set(GSV_CORE_SOURCES
     t2s/semantic_decoder.cpp
     t2s/t2s_flash_cache.cpp
     reference_audio/features.cpp)
-
 
 set(GSV_FRONTEND_SOURCES
     src/frontend/bert_input.cpp
@@ -93,30 +151,6 @@ set(GSV_API_SOURCES
     src/api/engine.cpp
     src/api/runner.cpp
     src/api/tts.cpp)
-
-# ---- 内嵌资源头：只生成一次，CPU / CUDA 两份引擎共用同一份生成结果 ----
-set(GSV_JYUTPING_TRIE "${CPP_LIBS_ROOT}/tojyutping/data/trie.txt")
-set(GSV_JYUTPING_HEADER "${CMAKE_CURRENT_BINARY_DIR}/jyutping_trie.inc")
-add_custom_command(OUTPUT "${GSV_JYUTPING_HEADER}"
-    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${GSV_JYUTPING_TRIE}" "-DOUTPUT=${GSV_JYUTPING_HEADER}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_bytes.cmake"
-    DEPENDS "${GSV_JYUTPING_TRIE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_bytes.cmake"
-    VERBATIM)
-set(GSV_EMBEDDED_HEADERS "${GSV_JYUTPING_HEADER}")
-foreach (resource IN ITEMS table.csv idioms.txt)
-    set(source "${CPP_LIBS_ROOT}/g2pk2/data/${resource}")
-    set(header "${CMAKE_CURRENT_BINARY_DIR}/ko_${resource}.inc")
-    add_custom_command(OUTPUT "${header}"
-        COMMAND "${CMAKE_COMMAND}" "-DINPUT=${source}" "-DOUTPUT=${header}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_bytes.cmake"
-        DEPENDS "${source}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_bytes.cmake"
-        VERBATIM)
-    list(APPEND GSV_EMBEDDED_HEADERS "${header}")
-endforeach ()
-
-# ---- 第三方：Open JTalk / fastText（各建一次，CPU 与 CUDA 变体共用）----
-include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/open_jtalk.cmake")
-
 
 voc_library(gsv_model_runtime
     src/core/audio_decode.cpp
@@ -182,5 +216,5 @@ target_include_directories(gsv_engine PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}")
 target_link_libraries(gsv_engine PUBLIC gsv_core gsv_frontend)
 target_link_libraries(gsv_engine
-    PRIVATE voc_torch voc_gsv_contracts voc_gsv_modules)
+    PRIVATE voc_torch voc_tasks voc_gsv_contracts voc_gsv_modules)
 target_compile_definitions(gsv_engine PUBLIC UNICODE _UNICODE)

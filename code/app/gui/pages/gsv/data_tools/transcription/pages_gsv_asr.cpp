@@ -13,6 +13,7 @@ import voc.inference.whisper;
 import voc.foundation.paths;
 
 namespace voc::ui {
+using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;
 
@@ -30,89 +31,86 @@ void folder_row(auto& row, DesktopApp& app, const char* title, std::string& path
     row.valueFn = [&path] { return path; };
     row.showOpen = open;
     row.onOpen = [&app, &path] { open_path(app, path); };
-    row.onBrowse = [title, &path] {
-        dialogs().pick_folder([&path](const std::string& value) { if (!value.empty()) path = value; }, title);
+    row.onBrowse = [&app, title, &path] {
+        app.files.pick_folder([&path](const std::string& value) { if (!value.empty()) path = value; }, title);
     };
 }
 
-void model_row(auto& row, const char* title, std::string& path, const char* pattern) {
+void model_row(DesktopApp& app, auto& row, const char* title, std::string& path, const char* pattern) {
     row.label = title;
     row.valueFn = [&path] { return path; };
     row.showOpen = false;
-    row.onBrowse = [title, pattern, &path] {
-        dialogs().pick_file([&path](const std::string& value) { if (!value.empty()) path = value; },
+    row.onBrowse = [&app, title, pattern, &path] {
+        app.files.pick_file([&path](const std::string& value) { if (!value.empty()) path = value; },
                             title, {{title, pattern}, {gsv_caption("所有文件"), "*.*"}});
     };
 }
 
 } // namespace
 
-GsvAsrPanel::GsvAsrPanel(DesktopApp& app) : app_(app), model_(app.cfg.whisper_model),
-    funasr_models_(vocsp::default_gsv_asr_options().funasr_models),
-    output_(path_join(path_join(app.cfg.output_dir, "gsv"), "asr")), vad_(app.cfg.vad_model),
-    languages_(vocsp::whisper_languages()), use_vad_(!vad_.empty()) {
-    auto& form = panel_.child.at<Id("asrForm")>();
-    auto& title = form.at<Id("title")>();
+void GsvAsrPanel::bind(DesktopApp& app) {
+    app_ = &app;
+    model_ = app.cfg.whisper_model;
+    funasr_models_ = vocsp::default_gsv_asr_options().funasr_models;
+    output_ = path_join(path_join(app.cfg.output_dir, "gsv"), "asr");
+    vad_ = app.cfg.vad_model;
+    languages_ = vocsp::whisper_languages();
+    use_vad_ = !vad_.empty();
+    auto& form = panel_["asrScroll"_id]["asrForm"_id];
+    auto& title = form["title"_id];
     title.title = gsv_caption("语音识别", "语音识别");
     title.subtitle = gsv_caption("转写目录中的音频并生成 GPT-SoVITS .list 标注清单。");
-    folder_row(form.at<Id("input")>(), app_, gsv_caption("输入音频目录", "输入待处理音频文件夹路径"), input_, false);
-    folder_row(form.at<Id("output")>(), app_, gsv_caption("清单输出目录", "输出文件夹路径"), output_, true);
-    folder_row(form.at<Id("funasrModel")>(), app_, gsv_caption("FunASR GGUF 权重目录"), funasr_models_, false);
-    model_row(form.at<Id("model")>(), gsv_caption("Whisper GGML 权重"), model_, "*.bin");
-    auto& ct2 = form.at<Id("ct2Model")>();
+    folder_row(form["input"_id], *app_, gsv_caption("输入音频目录", "输入待处理音频文件夹路径"), input_, false);
+    folder_row(form["output"_id], *app_, gsv_caption("清单输出目录", "输出文件夹路径"), output_, true);
+    folder_row(form["funasrModel"_id], *app_, gsv_caption("FunASR GGUF 权重目录"), funasr_models_, false);
+    model_row(*app_, form["model"_id], gsv_caption("Whisper GGML 权重"), model_, "*.bin");
+    auto& ct2 = form["ct2Model"_id];
     ct2.label = gsv_caption("CTranslate2 权重目录");
     ct2.valueFn = [this] { return ct2_path(); };
     ct2.showOpen = false;
     ct2.onBrowse = [this] {
-        dialogs().pick_folder([this](const std::string& value) {
+        app_->files.pick_folder([this](const std::string& value) {
             if (value.empty()) return;
             ct2_model_ = value;
             size_ = 0;
         }, gsv_caption("选择 CTranslate2 权重目录"));
     };
-    auto& backends = form.at<Id("asrBackends")>();
-    backends.at<Id("backendLabel")>().text = gsv_caption("引擎", "ASR 模型");
-    backends.at<Id("sizeLabel")>().text = gsv_caption("模型", "ASR 模型尺寸");
-    backends.at<Id("precisionLabel")>().text = gsv_caption("精度", "数据类型精度");
+    auto& backends = form["asrBackends"_id];
     auto assign_combo = [](auto& combo, const auto& names, int& selected) {
         combo.items = names;
         combo.count = static_cast<int>(std::size(names));
         combo.current = &selected;
         setStretch(combo, 1.0f);
     };
-    assign_combo(backends.at<Id("backend")>(), kBackendLabels, backend_);
-    assign_combo(backends.at<Id("size")>(), kSizeLabels, size_);
-    assign_combo(backends.at<Id("precision")>(), kPrecisionLabels, precision_);
-    model_row(form.at<Id("vad")>(), gsv_caption("Silero VAD 权重"), vad_, "*.jit;*.pt");
-    auto& params = form.at<Id("asrParameters")>();
-    params.at<Id("languageLabel")>().text = gsv_caption("语言", "ASR 语言设置");
+    assign_combo(backends["backend"_id], kBackendLabels, backend_);
+    assign_combo(backends["size"_id], kSizeLabels, size_);
+    assign_combo(backends["precision"_id], kPrecisionLabels, precision_);
+    model_row(*app_, form["vad"_id], gsv_caption("Silero VAD 权重"), vad_, "*.jit;*.pt");
+    auto& params = form["asrParameters"_id];
     language_labels_.reserve(languages_.size());
     for (const auto& code : languages_) language_labels_.push_back(code == "auto" ? gsv_caption("自动识别") : code.c_str());
     for (const auto code : vocsp::funasr_nano_languages()) {
         nano_language_labels_.push_back(code == "auto" ? gsv_caption("自动识别") : code.data());
     }
-    auto& language = params.at<Id("language")>();
+    auto& language = params["language"_id];
     language.popupMaxHeightInItems = 12;
     setStretch(language, 1.0f);
-    params.at<Id("deviceLabel")>().text = gsv_caption("设备");
-    auto& device = params.at<Id("device")>();
+    auto& device = params["device"_id];
     device.items = kDeviceLabels;
     device.count = static_cast<int>(std::size(kDeviceLabels));
     device.current = &device_;
     setStretch(device, 1.0f);
-    auto& use_vad = params.at<Id("vadEnabled")>();
+    auto& use_vad = params["vadEnabled"_id];
     use_vad.name = gsv_caption("过滤静音");
     use_vad.checked = &use_vad_;
-    auto& actions = form.at<Id("asrActions")>();
-    actions.at<Id("run")>().label = gsv_caption("开始识别", "语音识别");
-    actions.at<Id("run")>().onClick = [this] { start(); };
-    actions.at<Id("cancel")>().label = gsv_caption("取消");
-    actions.at<Id("cancel")>().onClick = [this] { cancel(); };
-    auto& manifest = form.at<Id("manifest")>();
+    auto& actions = form["asrActions"_id];
+    actions["run"_id].onClick([this] { start(); });
+    actions["cancel"_id].onClick([this] { cancel(); });
+    auto& manifest = form["manifest"_id];
     manifest.label = gsv_caption("最近生成的清单");
     manifest.valueFn = [this] { return last_manifest(); };
     manifest.showBrowse = false;
-    manifest.onOpen = [this] { open_path(app_, path_parent(last_manifest())); };
+    manifest.onOpen = [this] { open_path(*app_, path_parent(last_manifest())); };
 }
 
 std::string GsvAsrPanel::last_manifest() const {
@@ -145,57 +143,58 @@ void GsvAsrPanel::draw(const Rect& rect) {
     if (state.running) requestFrame();
     const float fs = metrics::fontSize();
     style_card(panel_, fs);
-    auto& scroll = panel_.child;
+    auto& scroll = panel_["asrScroll"_id];
     scroll.height = std::max(0.0f, rect.h - 2.0f * fs);
     scroll.border = false;   // 外层已有 Card，避免卡片里再套一圈边框
     scroll.padding = {fs * 0.6f, fs * 0.4f};
-    auto& form = scroll.at<Id("asrForm")>();
+    auto& form = scroll["asrForm"_id];
     form.spacing = fs * 0.45f;
-    setEnabled(form.at<Id("input")>(), !state.running);
-    setEnabled(form.at<Id("output")>(), !state.running);
-    setEnabled(form.at<Id("model")>(), !state.running);
-    setEnabled(form.at<Id("ct2Model")>(), !state.running);
-    setEnabled(form.at<Id("funasrModel")>(), !state.running);
-    auto& backends = form.at<Id("asrBackends")>();
+    setEnabled(form["input"_id], !state.running);
+    setEnabled(form["output"_id], !state.running);
+    setEnabled(form["model"_id], !state.running);
+    setEnabled(form["ct2Model"_id], !state.running);
+    setEnabled(form["funasrModel"_id], !state.running);
+    auto& backends = form["asrBackends"_id];
     setEnabled(backends, !state.running);
     const bool use_ct2 = backend_ == 1;
     const bool use_funasr = backend_ >= 2;
-    setVisible(backends.at<Id("sizeLabel")>(), use_ct2);
-    setVisible(backends.at<Id("size")>(), use_ct2);
-    setVisible(backends.at<Id("precisionLabel")>(), use_ct2);
-    setVisible(backends.at<Id("precision")>(), use_ct2);
-    setVisible(form.at<Id("model")>(), backend_ == 0);
-    setVisible(form.at<Id("ct2Model")>(), use_ct2);
-    setVisible(form.at<Id("funasrModel")>(), use_funasr);
-    auto& params = form.at<Id("asrParameters")>();
+    setVisible(backends["sizeLabel"_id], use_ct2);
+    setVisible(backends["size"_id], use_ct2);
+    setVisible(backends["precisionLabel"_id], use_ct2);
+    setVisible(backends["precision"_id], use_ct2);
+    setVisible(form["model"_id], backend_ == 0);
+    setVisible(form["ct2Model"_id], use_ct2);
+    setVisible(form["funasrModel"_id], use_funasr);
+    auto& params = form["asrParameters"_id];
     setEnabled(params, !state.running);
     setVisible(params, true);
-    setVisible(params.at<Id("languageLabel")>(), backend_ != 3);
-    setVisible(params.at<Id("language")>(), backend_ != 3);
-    auto& language = params.at<Id("language")>();
+    setVisible(params["languageLabel"_id], backend_ != 3);
+    setVisible(params["language"_id], backend_ != 3);
+    auto& language = params["language"_id];
     auto& labels = backend_ == 2 ? nano_language_labels_ : language_labels_;
     language.items = labels.data();
     language.count = static_cast<int>(labels.size());
     language.current = backend_ == 2 ? &nano_language_ : &language_;
-    setVisible(params.at<Id("vadEnabled")>(), !use_funasr);
-    setEnabled(form.at<Id("vad")>(), !state.running);
-    setVisible(form.at<Id("vad")>(), !use_funasr && use_vad_);
-    auto& actions = form.at<Id("asrActions")>();
+    setVisible(params["vadEnabled"_id], !use_funasr);
+    setEnabled(form["vad"_id], !state.running);
+    setVisible(form["vad"_id], !use_funasr && use_vad_);
+    auto& actions = form["asrActions"_id];
     const bool model_ready = use_funasr ? !funasr_models_.empty()
         : !(use_ct2 ? ct2_path() : model_).empty() && (!use_vad_ || !vad_.empty());
     const bool ready = !input_.empty() && !output_.empty() && model_ready;
-    setEnabled(actions.at<Id("run")>(), ready && !state.running);
-    setEnabled(actions.at<Id("cancel")>(), state.running && !state.cancelling);
-    auto& progress = form.at<Id("progress")>();
+    setEnabled(actions["run"_id], ready && !state.running);
+    setEnabled(actions["cancel"_id], state.running && !state.cancelling);
+    auto& progress = form["progress"_id];
     const float fraction = state.total ? static_cast<float>(state.finished) / static_cast<float>(state.total) : 0;
     progress.fractionFn = [fraction] { return fraction; };
     progress.overlay = std::format("{} / {}", state.finished, state.total);
     setVisible(progress, state.total != 0);
-    auto& status = form.at<Id("status")>();
-    status.text = state.running && state.cancelling ? gsv_caption("正在取消") : state.message;
-    if (!state.backend.empty()) status.text += "  ·  " + state.backend;
-    if (!state.last_error.empty()) status.text += "\n" + state.last_error;
-    setVisible(form.at<Id("manifest")>(), !state.manifest.empty());
+    auto& status = form["status"_id];
+    std::string message = state.running && state.cancelling ? gsv_caption("正在取消") : state.message;
+    if (!state.backend.empty()) message += "  ·  " + state.backend;
+    if (!state.last_error.empty()) message += "\n" + state.last_error;
+    status.text = std::move(message);
+    setVisible(form["manifest"_id], !state.manifest.empty());
     layout(panel_, rect);
 }
 

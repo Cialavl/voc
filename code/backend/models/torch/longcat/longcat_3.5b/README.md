@@ -1,12 +1,12 @@
 # LongCat 3.5B 合成库
 
-`tvlib` 将台词和音色包合成为 24 kHz、16 位、单声道 WAV。公开接口在 [tvlib.ixx](tvlib.ixx)，调用方导入 `tvlib.runtime`。工作台通过[合成业务](../../../../workflows/synthesis/longcat/)和[推理服务](../../../../inference/service/inference/longcat/)使用该模型。
+`tvlib` 将台词和音色包合成为 24 kHz、16 位、单声道 WAV。公开接口在 [tvlib.ixx](tvlib.ixx)，调用方导入 `tvlib.runtime`。本库只提供同步计算能力（加载、生成、卸载）；工作台和命令行通过[合成业务](../../../../workflows/synthesis/longcat/)与[推理服务](../../../../inference/service/inference/longcat/)使用该模型，后台线程、事件队列和会话生命周期归推理服务所有。
 
 ## 从请求到音频
 
 | 位置 | 职责 |
 | --- | --- |
-| [src/tts.cpp](src/tts.cpp)、[src/engine.cpp](src/engine.cpp)、[src/runner.cpp](src/runner.cpp) | 阻塞接口、模型生命周期、后台任务和事件 |
+| [src/tts.cpp](src/tts.cpp)、[src/engine.cpp](src/engine.cpp) | 阻塞接口与模型生命周期 |
 | [src/detail](src/detail/) | 文本规范化、分块、时长估计、音频拼接与写出 |
 | [src/model](src/model/) | 组合模型、参考音色与采样过程 |
 | [text_encoder](text_encoder/) | SentencePiece 分词、掩码和文本嵌入 |
@@ -64,23 +64,21 @@ engine.unload();
 
 此片段假定 `req` 和 `events` 已初始化，使用默认编码器。可用 `matches(req)` 检查是否能复用状态。
 
-### 后台任务
+### 后台任务与事件
 
-`Runner` 持有独立的 `Engine`。先调用 `load(request)`，在主线程通过 `drain()` 消费事件。收到成功的 `Loaded` 后再对匹配的请求调用 `start(request)`。忙碌时两种提交都可能返回 `false`。
-
-- `Log` 和 `Stage` 报告日志与阶段。`Plan`、`Chunk` 和 `Step` 提供总段数、当前段与采样进度。
-- `Saved` 报告输出文件，`Finished` 标明成功或取消。`result()` 获取最终结果。
-- `cancel()` 请求协作式取消。`release_async()` 异步释放，`reset()` 会等待在途任务结束后清理模型。
+`tvlib` 不再导出后台线程或事件队列。需要异步加载、取消、进度/日志事件和常驻会话时，使用推理服务模块 `voc.inference.longcat` 的 `LongCatSession`：它在内部持有一个 `tvlib::Engine`，并在服务层管理任务和事件。`Engine` 本身仍是非线程安全的同步接口，由调用方保证同一时刻只有一个线程访问。
 
 ## 构建与链接
 
-[工作台构建](../../../../../README.md)使用 `tvlib::tvlib`，Release 库输出为 `out/lib/tvlib.lib`。单独生成示例时，从项目根目录运行以下命令，输出位置由 `TVLIB_OUTPUT_DIR` 指定。
+工作台通过 `tvlib::tvlib` 链接。使用主工程时，在 `code/` 下执行 `cmake --preset backend` 和 `cmake --build --preset sdk`。后者构建 `tvlib_install`，将 `TvlibSDK` 组件安装到 `C:/Cpp_Libs/mt/lib/Release/tvlib/`。可用 `-DTVLIB_INSTALL_PREFIX=...` 设置 SDK 位置。主应用 `install` 只发布运行文件。独立配置本目录时，标准 `install` 仍安装 SDK，路径由该独立工程的 `CMAKE_INSTALL_PREFIX` 决定。
+
+单独生成示例时，从仓库根目录运行以下命令，输出位置由 `TVLIB_OUTPUT_DIR` 指定。
 
 ~~~powershell
 $src = 'code/backend/models/torch/longcat/longcat_3.5b'
 $dest = Join-Path $PWD 'build/tvlib/artifacts'
 cmake -S $src -B build/tvlib -G Ninja -DCMAKE_BUILD_TYPE=Release "-DTVLIB_OUTPUT_DIR=$dest" -DTVLIB_BUILD_TOOLS=ON
-cmake --build build/tvlib --target tv_demo --parallel 16
+cmake --build build/tvlib --target tv_demo --parallel 4
 .\build\tvlib\artifacts\bin\tv_demo.exe --selftest
 ~~~
 

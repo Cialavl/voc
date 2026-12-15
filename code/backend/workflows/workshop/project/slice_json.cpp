@@ -54,7 +54,7 @@ double json_number(const json::value& value, std::string_view key, double fallba
 
 } // namespace
 
-bool SliceProject::save_json(const std::string& path, std::string& error) const {
+std::string SliceProject::to_json_text(std::string& error) const {
     json::object root;
     root["version"] = kVersion;
     root["edit_rate"] = kEditRate;
@@ -74,15 +74,21 @@ bool SliceProject::save_json(const std::string& path, std::string& error) const 
     json::array cut_array;
     for (const SliceCut& cut : cuts) cut_array.push_back(cut_to_json(cut));
     root["cuts"] = std::move(cut_array);
-    std::ofstream file(to_path(path), std::ios::binary);
-    if (!file) {
-        error = "无法写入切点文件：" + path;
-        return false;
+    try {
+        return json::serialize(root);
+    } catch (const std::exception& e) {
+        error = std::string("切点文件序列化失败：") + e.what();
+        return {};
     }
-    file << json::serialize(root);
-    file.close();
-    if (!file) { error = "切点文件写入失败：" + path; return false; }
-    return true;
+}
+
+bool SliceProject::save_json(const std::string& path, std::string& error) const {
+    const std::string text = to_json_text(error);
+    if (text.empty()) return false;
+    // 独立保存工程同样走“临时文件 + 替换”：写入中断时不能截断上一完整版本。
+    StagedOutput staged;
+    if (!staged.stage_text(path, text, error)) return false;
+    return staged.commit(error);
 }
 
 bool SliceProject::load_json(const std::string& path, std::string& error) {

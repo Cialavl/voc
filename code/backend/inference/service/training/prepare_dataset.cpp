@@ -1,5 +1,6 @@
 module voc.training.service;
 import std;
+import gsv.training.annotation;
 import gsv.training.dataset;
 import voc.training.synthesis.gsv.dataset_gpu;
 import voc.inference.service.runtime;
@@ -25,7 +26,8 @@ gsv::train::PrepareDatasetResult prepare_gsv_dataset(const gsv::train::PrepareDa
         return gsv::train::run_prepare_dataset(options, stop, progress);
 
     const auto run = gpu::entry<DatasetGpuAbi>();
-    if (!run) throw std::runtime_error("无法加载支持 CUDA 训练数据准备的 voc_torch_gpu.dll");
+    if (!run) throw std::runtime_error("无法加载支持 CUDA 训练数据准备的 voc_torch_gpu.dll：" +
+        voc::inference::describe(gpu::last_load_diagnostic()));
     const GsvDatasetRequest request{
         options.input.c_str(), options.output.c_str(), options.audio_root.c_str(), options.models.c_str(),
         options.data.c_str(), options.device.c_str(), options.shard_devices.c_str(),

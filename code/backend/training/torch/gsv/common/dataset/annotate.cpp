@@ -10,14 +10,20 @@ import gsv;
 import gsv.core;
 import voc.compute.gsv.audio;
 import gsv.training.api;
+import gsv.training.annotation;
 import voc.data.annotation;
-import gsv.utf8.paths;
+import voc.foundation.paths;
+import voc.foundation.text;
 
 extern "C++" {
 namespace gsv::train {
 namespace {
 
 namespace fs = std::filesystem;
+
+// 标注数据工具属于训练业务层：UTF-8/路径转换走 foundation，不 import 模型运行时。
+fs::path to_path(std::string_view value) { return voc::to_path(value); }
+std::string to_utf8(const fs::path& path) { return voc::wide_to_utf8(path.wstring()); }
 
 struct FileVersion {
     fs::file_time_type modified;
@@ -72,10 +78,10 @@ public:
     }
 
     std::string write(std::string_view name, std::span<const float> samples, int rate) {
-        const auto path = directory_ / utf8::to_path(name);
+        const auto path = directory_ / to_path(name);
         files_.push_back(path);
         core::write_wav_pcm16(path, samples, samples.size(), {rate, 1});
-        return utf8::to_utf8(path);
+        return to_utf8(path);
     }
 
     bool committed = false;
@@ -151,7 +157,7 @@ std::string serialize_row(const Row& row, const Options& options) {
 }
 
 fs::path resolve_audio(const std::string& value, const Options& options) {
-    const auto path = utf8::to_path(value);
+    const auto path = to_path(value);
     if (!options.audio_root.empty()) return fs::absolute(options.audio_root / path.filename());
     if (path.is_absolute() || fs::is_regular_file(path)) return fs::absolute(path);
     return fs::absolute(options.input.parent_path() / path);
@@ -165,7 +171,7 @@ fs::path next_split_path(const fs::path& source, const std::vector<Row>& rows) {
     for (std::size_t i = 0;; ++i) {
         const auto candidate = source.parent_path() / std::format(L"{}_{:02}.wav", source.stem().wstring(), i);
         if (!fs::exists(candidate) && std::ranges::none_of(rows, [&](const Row& row) {
-                return _wcsicmp(utf8::to_path(row.audio).c_str(), candidate.c_str()) == 0;
+                return _wcsicmp(to_path(row.audio).c_str(), candidate.c_str()) == 0;
             })) return candidate;
     }
 }
@@ -213,10 +219,10 @@ void split_row(std::vector<Row>& rows, const Options& options, AudioEdits& edite
     auto first = edited.write("split_01.wav", samples.first(at), sound.sample_rate);
     auto second = edited.write("split_02.wav", samples.subspan(at), sound.sample_rate);
     if (options.in_place) {
-        right.audio = utf8::to_utf8(next_split_path(utf8::to_path(right.audio), rows));
-        right.draft_audio = utf8::to_path(second);
+        right.audio = to_utf8(next_split_path(to_path(right.audio), rows));
+        right.draft_audio = to_path(second);
         right.audio_version.reset();
-        rows[index].draft_audio = utf8::to_path(first);
+        rows[index].draft_audio = to_path(first);
     } else {
         rows[index].audio = std::move(first);
         right.audio = std::move(second);
@@ -240,14 +246,14 @@ void merge_rows(std::vector<Row>& rows, const Options& options, AudioEdits& edit
         text += row.text;
     }
     auto clip = edited.write("merged.wav", combined, rate);
-    if (options.in_place) merged.draft_audio = utf8::to_path(clip);
+    if (options.in_place) merged.draft_audio = to_path(clip);
     else merged.audio = std::move(clip);
     merged.text = std::move(text);
     for (auto i = options.rows.size(); i > 1; --i) rows.erase(rows.begin() + options.rows[i - 1]);
 }
 
 void resolve_row_paths(std::vector<Row>& rows, Options& options) {
-    for (auto& row : rows) row.audio = utf8::to_utf8(resolve_audio(row.audio, options));
+    for (auto& row : rows) row.audio = to_utf8(resolve_audio(row.audio, options));
     options.audio_root.clear();
 }
 
@@ -259,13 +265,13 @@ public:
             if (item.installed && !committed_) {
                 if (item.previous) {
                     if (!MoveFileExW(item.backup.c_str(), item.target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-                        log::error("恢复源文件失败，原件在 {}", utf8::to_utf8(item.backup));
+                        log::error("恢复源文件失败，原件在 {}", to_utf8(item.backup));
                         continue;
                     }
                 } else {
                     std::error_code error;
                     fs::remove(item.target, error);
-                    if (error) log::error("移除未发布的分段失败: {}", utf8::to_utf8(item.target));
+                    if (error) log::error("移除未发布的分段失败: {}", to_utf8(item.target));
                 }
             }
             std::error_code ignored;
@@ -282,7 +288,7 @@ public:
         }
         const auto directory = target.parent_path() / (target.filename().wstring() + L".voc-writeback");
         const auto staged = directory / (L"draft" + target.extension().wstring());
-        if (!fs::create_directory(directory)) throw std::runtime_error(gsv::i18n::gsv_caption("该文件的标注写回目录已存在: ") + utf8::to_utf8(directory));
+        if (!fs::create_directory(directory)) throw std::runtime_error(gsv::i18n::gsv_caption("该文件的标注写回目录已存在: ") + to_utf8(directory));
         items_.push_back({target, directory, staged, directory / L"previous", previous});
         if (previous) {
             check_version(items_.back());
@@ -311,7 +317,7 @@ private:
     };
     static void check_version(const Item& item) {
         const auto current = fs::exists(item.target) ? std::optional{file_version(item.target)} : std::nullopt;
-        if (current != item.previous) throw std::runtime_error(gsv::i18n::gsv_caption("文件已被其他程序修改: ") + utf8::to_utf8(item.target));
+        if (current != item.previous) throw std::runtime_error(gsv::i18n::gsv_caption("文件已被其他程序修改: ") + to_utf8(item.target));
     }
     std::vector<Item> items_;
     bool committed_ = false;
@@ -321,12 +327,12 @@ void write_in_place(const std::vector<Row>& rows, const Options& options) {
     SourceWriteback changes;
     for (const auto& row : rows) {
         if (row.draft_audio.empty()) continue;
-        const auto target = utf8::to_path(row.audio);
+        const auto target = to_path(row.audio);
         auto draft = changes.stage(target, row.audio_version);
         if (core::is_wav_path(target)) {
             fs::copy_file(row.draft_audio, draft);
         } else {
-            auto extension = utf8::to_utf8(target.extension());
+            auto extension = to_utf8(target.extension());
             if (!extension.empty()) extension.erase(0, 1);
             voc::compute::encode_annotation(row.draft_audio, draft, extension);
         }
@@ -573,10 +579,10 @@ int run_annotate_cli(std::span<char*> args, const AnnotationView& view) {
             }
             if (++i == args.size()) throw std::invalid_argument(std::format("{} 需要一个值", flag));
             const std::string_view value = args[i];
-            if (flag == "--input") options.input = utf8::to_path(value);
-            else if (flag == "--out") options.output = utf8::to_path(value);
-            else if (flag == "--audio-root") options.audio_root = utf8::to_path(value);
-            else if (flag == "--audio-out") options.audio_out = utf8::to_path(value);
+            if (flag == "--input") options.input = to_path(value);
+            else if (flag == "--out") options.output = to_path(value);
+            else if (flag == "--audio-root") options.audio_root = to_path(value);
+            else if (flag == "--audio-out") options.audio_out = to_path(value);
             else if (flag == "--op") options.operation = value;
             else if (flag == "--text") options.text = value;
             else if (flag == "--text-key") options.text_key = value;

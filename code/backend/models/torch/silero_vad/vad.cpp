@@ -1,11 +1,11 @@
 module;
 #include <torch/script.h>
+#include "../../../inference/backends/torch/script.h"
 
 #include <cmath>
 #include <cstdlib>
 module voc.models.silero_vad.vad;
 import std;
-import voc.inference.backends.torch.script;
 
 import voc.foundation.paths;
 

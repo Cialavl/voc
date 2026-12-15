@@ -2,8 +2,7 @@
 //   - 结构（两张 Card / 标题行 / 搜索框 / 试听进度行 / 详情行）全部走 mkui 控件；
 //   - 动态内容（角色 chips / 音色列表行 / 头像 / 波形 / 台词）只放在 ChildRegion.body 回调里自绘，
 //     复用 widgets.h 的绘制函数；
-//   - 列表滚动沿用 widgets.h 的 ScrollList（app.voice_scroll 持久化，离开页面再回来不丢位置）。
-// 迁移前实现见 out/backup/ui-pre-mkui-20261115/pages_library.cpp
+//   - 列表滚动沿用 页面内的 ScrollList（app.voice_scroll 持久化，离开页面再回来不丢位置）。
 import std;
 import mkui;
 import voc.gui.desktop_state;
@@ -16,6 +15,7 @@ import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc::ui {
+using Mk::ui::operator""_id;
 namespace {
 
 using namespace Mk::wg2;
@@ -79,32 +79,11 @@ std::string format_mmss(double seconds) {
 // ============ 按钮 / 搜索框 / 进度条样式（每帧取主题色，换肤即时生效）============
 
 void apply_secondary_style(auto& button, float fs) {
-	const Palette& p = pal();
-	const bool light = is_light_theme();
-	WidgetStyle style;
-	style.rounding = fs * 0.45f;
-	style.borderSize = 1.0f;
-	// 暗色主题用白色提亮，亮色主题用深色压低——两种皮肤下都保持"次级按钮"的层次
-	style.background = light ? Vec4(0.10f, 0.12f, 0.18f, 0.055f) : Vec4(1.0f, 1.0f, 1.0f, 0.045f);
-	style.hovered = light ? Vec4(0.10f, 0.12f, 0.18f, 0.10f) : Vec4(1.0f, 1.0f, 1.0f, 0.10f);
-	style.active = light ? Vec4(0.10f, 0.12f, 0.18f, 0.14f) : Vec4(1.0f, 1.0f, 1.0f, 0.14f);
-	style.border = p.border;
-	style.text = p.text;
-	apply_button_style(button, style, fs);
+	apply_button_style(button, style_secondary(pal(), fs), fs);
 }
 
 void apply_primary_style(auto& button, float fs) {
-	const Palette& p = pal();
-	WidgetStyle style;
-	style.rounding = fs * 0.45f;
-	style.borderSize = 1.0f;
-	style.background = p.accent;
-	style.hovered = Vec4(std::min(1.0f, p.accent.x * 1.12f), std::min(1.0f, p.accent.y * 1.10f),
-		std::min(1.0f, p.accent.z * 1.02f), 1.0f);
-	style.active = Vec4(p.accent.x * 0.84f, p.accent.y * 0.84f, p.accent.z * 0.94f, 1.0f);
-	style.border = Vec4(p.accent.x, p.accent.y, p.accent.z, 0.0f);
-	style.text = Vec4(1.0f, 1.0f, 1.0f, 1.0f);
-	apply_button_style(button, style, fs);
+	apply_button_style(button, style_primary(pal(), fs), fs);
 }
 
 // 搜索框：铺满整行、边框/圆角随主题；内边距把行高定到与 chips 行一致
@@ -116,8 +95,8 @@ void apply_search_style(auto& input, float fs) {
 	style.border = p.border;
 	style.text = p.text;
 	style.padding = Vec2(fs * 0.85f, fs * kInputPadY);
-	styleOf(input) = style;
-	sizeOf(input).fixedHEm = kSearchRowH;
+	setStyle(input, style);
+	setSizeOverrides(input, {.fixedHEm = kSearchRowH});
 }
 
 // 试听进度条：胶囊、轨道用卡片内次级底色（亮/暗主题都有一点层次）
@@ -126,13 +105,13 @@ void apply_progress_style(auto& bar, float fs) {
 	WidgetStyle style;
 	style.rounding = fs * kBarH * 0.5f;
 	style.background = p.card_alt;
-	styleOf(bar) = style;
+	setStyle(bar, style);
 }
 
 // ============ ChildRegion 渲染回调（自绘集中在这里）============
 
 void draw_chips(DesktopApp& app);
-void draw_voice_list(DesktopApp& app);
+void draw_voice_list(DesktopApp& app, ScrollList& list);
 void draw_detail_empty(DesktopApp& app);
 void draw_detail_head(DesktopApp& app);
 void draw_detail_wave(DesktopApp& app);
@@ -142,82 +121,77 @@ void draw_detail_text(DesktopApp& app);
 
 // ============ 构造：一次性搭好静态控件树 + 绑定回调 ============
 
-LibraryPage::LibraryPage(DesktopApp& a) : app(&a) {
-	const float fs = metrics::fontSize();
-	const int regionFlags = mk::WinNoBackground | mk::WinNoScrollbar | mk::WinNoScrollWithMouse;
+LibraryPage::LibraryPage() = default;
+LibraryPage::~LibraryPage() = default;
+
+void LibraryPage::bind(DesktopApp& a) {
+	app = &a;
+	const int regionFlags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 
 	// —— 外层两列：卡片样式统一走 style_card（内外边距 / 圆角 / 底色）——
 	root.marginX = 0.0f;
 	root.marginY = 0.0f;
-	root.spacing = fs * 0.9f;
-	setStretch(root.at<Id("libListCard")>(), 1.28f);
-	setStretch(root.at<Id("libDetailCard")>(), 1.0f);
+	setStretch(root["libListCard"_id], 1.28f);
+	setStretch(root["libDetailCard"_id], 1.0f);
 
 	// —— 左：音色列表卡片 ——
-	auto& listCard = root.at<Id("libListCard")>();
-	style_card(listCard, fs);
+	auto& listCard = root["libListCard"_id];
 
-	auto& listCol = listCard.child;
-	listCol.spacing = fs * 0.55f;
+	auto& listCol = listCard["libCol"_id];
 
-	auto& head = listCol.at<Id("libHead")>();
-	head.spacing = fs * 0.45f;
-	head.at<Id("libTitle")>().title = "音色库";
-	setStretch(head.at<Id("libHeadGrow")>(), 1.0f);
+	auto& head = listCol["libHead"_id];
+	head["libTitle"_id].title = "音色库";
+	setStretch(head["libHeadGrow"_id], 1.0f);
 
-	auto& rescan = head.at<Id("libRescan")>();
-	rescan.label = "重新扫描";
-	rescan.onClick = [&a] {
+	auto& rescan = head["libRescan"_id];
+	rescan.onClick([&a] {
 		a.rescan_library();
 		a.toast("音色库已重新扫描 · " + std::to_string(a.library.voices.size()) + " 个音色");
-	};
+	});
 
 	// 搜索行：去掉左侧「搜索」标签，输入框铺满卡片宽度（placeholder 自解释）
 	// margin 归零 → 行内不再叠加 WindowPadding，输入框正好铺满卡片内容宽度与行高
-	auto& searchRow = listCol.at<Id("libSearchRow")>();
+	auto& searchRow = listCol["libSearchRow"_id];
 	searchRow.marginX = 0.0f;
 	searchRow.marginY = 0.0f;
 	searchRow.spacing = 0.0f;
-	sizeOf(searchRow).fixedHEm = kSearchRowH;
+	setSizeOverrides(searchRow, {.fixedHEm = kSearchRowH});
 
 	// InputText 持内部缓冲：用户编辑经 onChange 事件式写回 app.search_buf，
 	// 外部改动则在 draw 里反向 setName（不再每帧比对内部缓冲）
-	auto& search = listCol.at<Id("libSearchRow"), Id("libSearch")>();
+	auto& search = listCol["libSearchRow"_id]["libSearch"_id];
 	search.placeholder = "搜索音色 / 台词";
 	search.setName(a.search_buf);
 	search.onChange = [&a](const std::string& text) {
 		std::snprintf(a.search_buf, sizeof(a.search_buf), "%s", text.c_str());
 	};
 	setStretch(search, 1.0f);
-	apply_search_style(search, fs);
 
 	// 角色筛选 chips：角色列表是动态数据，无法编译期建模 → ChildRegion 里自绘（含命中）
-	auto& chips = listCol.at<Id("libChips")>();
+	auto& chips = listCol["libChips"_id];
 	chips.idname = "vocLibChips";
 	chips.padding = Vec2(0.0f, 0.0f);
 	chips.border = false;
 	chips.flags = regionFlags;
 	chips.body = [&a](const Vec2&) { draw_chips(a); };
-	sizeOf(chips).fixedHEm = kChipsRowH;
+	setSizeOverrides(chips, {.fixedHEm = kChipsRowH});
 
 	// 音色列表：行是动态数据（头像 / 名称 / 状态 chip）→ ChildRegion 里自绘 + ScrollList 滚动
-	auto& list = listCol.at<Id("libList")>();
+	auto& list = listCol["libList"_id];
 	list.idname = "vocLibList";
 	list.padding = Vec2(0.0f, 0.0f);
 	list.border = false;
 	list.flags = regionFlags;
-	list.body = [&a](const Vec2&) { draw_voice_list(a); };
+	list.body = [&a, scroll = ScrollList{}](const Vec2&) mutable { draw_voice_list(a, scroll); };
 	setStretch(list, 1.0f);
 
 	// —— 右：详情卡片 ——
-	auto& detailCard = root.at<Id("libDetailCard")>();
-	style_card(detailCard, fs);
+	auto& detailCard = root["libDetailCard"_id];
 
-	auto& detailCol = detailCard.child;
-	detailCol.spacing = fs * 0.55f;
+	auto& detailCol = detailCard["libDetailCol"_id];
 
 	// 空状态：未选中音色时占满详情区
-	auto& empty = detailCol.at<Id("libEmpty")>();
+	auto& empty = detailCol["libEmpty"_id];
 	empty.idname = "vocLibEmpty";
 	empty.padding = Vec2(0.0f, 0.0f);
 	empty.border = false;
@@ -226,58 +200,56 @@ LibraryPage::LibraryPage(DesktopApp& a) : app(&a) {
 	setStretch(empty, 1.0f);
 
 	// 详情头：头像 + 名称 + 元信息（自绘）
-	auto& headInfo = detailCol.at<Id("libHeadInfo")>();
+	auto& headInfo = detailCol["libHeadInfo"_id];
 	headInfo.idname = "vocLibHeadInfo";
 	headInfo.padding = Vec2(0.0f, 0.0f);
 	headInfo.border = false;
 	headInfo.flags = regionFlags;
 	headInfo.body = [&a](const Vec2&) { draw_detail_head(a); };
-	sizeOf(headInfo).fixedHEm = 3.4f;
+	setSizeOverrides(headInfo, {.fixedHEm = 3.4f});
 
 	// 参考音波形（自绘）
-	auto& wave = detailCol.at<Id("libWave")>();
+	auto& wave = detailCol["libWave"_id];
 	wave.idname = "vocLibWave";
 	wave.padding = Vec2(0.0f, 0.0f);
 	wave.border = false;
 	wave.flags = regionFlags;
 	wave.body = [&a](const Vec2&) { draw_detail_wave(a); };
-	sizeOf(wave).fixedHEm = 4.2f;
+	setSizeOverrides(wave, {.fixedHEm = 4.2f});
 
 	// 试听进度行：播放中 = 左「00:03」+ ProgressBar + 右「00:09」；未播放 = 时长 / 采样率信息行
 	// margin 归零 → 进度行与上方波形同宽，左右时间贴齐卡片内容区
-	auto& player = detailCol.at<Id("libPlayer")>();
+	auto& player = detailCol["libPlayer"_id];
 	player.marginX = 0.0f;
 	player.marginY = 0.0f;
-	sizeOf(player).fixedHEm = kPlayerRowH;
+	setSizeOverrides(player, {.fixedHEm = kPlayerRowH});
 
-	auto& played = player.at<Id("libPlayed")>();
+	auto& played = player["libPlayed"_id];
 	played.textColor = mk::ColorSlot::TextDisabled;
-	sizeOf(played).fixedHEm = 1.0f;
+	setSizeOverrides(played, {.fixedHEm = 1.0f});
 
-	auto& total = player.at<Id("libTotal")>();
+	auto& total = player["libTotal"_id];
 	total.textColor = mk::ColorSlot::TextDisabled;
-	sizeOf(total).fixedHEm = 1.0f;
+	setSizeOverrides(total, {.fixedHEm = 1.0f});
 
-	auto& bar = player.at<Id("libProgress")>();
+	auto& bar = player["libProgress"_id];
 	bar.fractionFn = [&a] { return playback_progress(); };
 	setStretch(bar, 1.0f);
-	sizeOf(bar).fixedHEm = kBarH;
+	setSizeOverrides(bar, {.fixedHEm = kBarH});
 	// 细条（0.64em）放不下 ImGui 自带的百分比文字（上下会被裁掉）；左右已有「00:03 / 00:09」时间标签，
 	// 用一个空格覆盖 overlay 把默认文字顶掉（不能传空串：mkui 把空串当 nullptr，反而画默认百分比）。
 	bar.overlay = " ";
 
-	auto& audioInfo = player.at<Id("libAudioInfo")>();
+	auto& audioInfo = player["libAudioInfo"_id];
 	audioInfo.textColor = mk::ColorSlot::TextDisabled;
-	sizeOf(audioInfo).fixedHEm = 1.0f;
+	setSizeOverrides(audioInfo, {.fixedHEm = 1.0f});
 
 	// 试听 / 设为当前音色
-	auto& actions = detailCol.at<Id("libActions")>();
-	actions.spacing = fs * 0.55f;
-	setStretch(actions.at<Id("libActionsGrow")>(), 1.0f);
+	auto& actions = detailCol["libActions"_id];
+	setStretch(actions["libActionsGrow"_id], 1.0f);
 
-	auto& play = actions.at<Id("libPlay")>();
-	play.label = "试听参考";
-	play.onClick = [&a] {
+	auto& play = actions["libPlay"_id];
+	play.onClick([&a] {
 		const VoiceProfile* v = a.voice();
 		if (!v) return;
 		const std::string src = path_join(v->dir, "source.wav");
@@ -291,20 +263,19 @@ LibraryPage::LibraryPage(DesktopApp& a) : app(&a) {
 		} else {
 			a.toast("无法播放参考音频");
 		}
-	};
+	});
 
-	auto& use = actions.at<Id("libUse")>();
-	use.label = "设为当前音色";
-	use.onClick = [&a] {
+	auto& use = actions["libUse"_id];
+	use.onClick([&a] {
 		const VoiceProfile* v = a.voice();
 		if (!v) return;
 		a.select_voice(v->dir);
-		a.page = 0;
+		a.page = screen::Studio;
 		a.toast("已设为当前音色 · " + v->name);
-	};
+	});
 
 	// 台词 / 来源（自绘，高度吃掉详情卡剩余空间）
-	auto& detailText = detailCol.at<Id("libText")>();
+	auto& detailText = detailCol["libText"_id];
 	detailText.idname = "vocLibText";
 	detailText.padding = Vec2(0.0f, 0.0f);
 	detailText.border = false;
@@ -313,24 +284,22 @@ LibraryPage::LibraryPage(DesktopApp& a) : app(&a) {
 	setStretch(detailText, 1.0f);
 
 	// 底部：音色目录（省略号 + 悬停提示）+ 打开所在目录
-	auto& bottom = detailCol.at<Id("libBottom")>();
-	bottom.spacing = fs * 0.55f;
-	setStretch(bottom.at<Id("libBottomGrow")>(), 1.0f);
+	auto& bottom = detailCol["libBottom"_id];
+	setStretch(bottom["libBottomGrow"_id], 1.0f);
 
-	auto& dirTip = bottom.at<Id("libDirTip")>();
-	dirTip.at<Id("libDir")>().valueFn = [&a] {
+	auto& dirTip = bottom["libDirTip"_id];
+	dirTip["libDir"_id].valueFn = [&a] {
 		const VoiceProfile* v = a.voice();
 		return v ? v->dir : std::string();
 	};
 
-	auto& openDir = bottom.at<Id("libOpenDir")>();
-	openDir.label = "打开所在目录";
-	openDir.onClick = [&a] {
+	auto& openDir = bottom["libOpenDir"_id];
+	openDir.onClick([&a] {
 		const VoiceProfile* v = a.voice();
 		if (!v) return;
 		open_path(a, v->dir);
-	};
-	sizeOf(openDir).fixedWEm = 7.6f;
+	});
+	setSizeOverrides(openDir, {.fixedWEm = 7.6f});
 }
 
 // ============ 每帧：同步状态 → 布局 ============
@@ -343,19 +312,19 @@ void LibraryPage::draw(const Rect& r) {
 	// —— 逐帧同步：字号相关几何（字体缩放后跟随）；卡片内外边距统一走 style_card ——
 	root.spacing = fs * 0.9f;
 
-	auto& listCard = root.at<Id("libListCard")>();
+	auto& listCard = root["libListCard"_id];
 	style_card(listCard, fs);
-	listCard.child.spacing = fs * 0.55f;
+	listCard["libCol"_id].spacing = fs * 0.55f;
 
-	auto& detailCard = root.at<Id("libDetailCard")>();
+	auto& detailCard = root["libDetailCard"_id];
 	style_card(detailCard, fs);
-	detailCard.child.spacing = fs * 0.55f;
+	detailCard["libDetailCol"_id].spacing = fs * 0.55f;
 
-	auto& listCol = listCard.child;
-	auto& detailCol = detailCard.child;
-	listCol.at<Id("libHead")>().spacing = fs * 0.45f;
-	detailCol.at<Id("libActions")>().spacing = fs * 0.55f;
-	detailCol.at<Id("libBottom")>().spacing = fs * 0.55f;
+	auto& listCol = listCard["libCol"_id];
+	auto& detailCol = detailCard["libDetailCol"_id];
+	listCol["libHead"_id].spacing = fs * 0.45f;
+	detailCol["libActions"_id].spacing = fs * 0.55f;
+	detailCol["libBottom"_id].spacing = fs * 0.55f;
 
 	// —— 标题行：音色数量随扫描结果变化 ——
 	int usable = 0;
@@ -363,40 +332,40 @@ void LibraryPage::draw(const Rect& r) {
 		if (v.usable()) ++usable;
 	// 标题行宽度有限：只放总数/可用数；缺参考音的数量在列表里用徽章体现
 	std::string lib_subtitle = std::to_string(a.library.voices.size()) + " 个音色 · 可用 " + std::to_string(usable);
-	listCol.at<Id("libHead"), Id("libTitle")>().subtitle = lib_subtitle;
-	apply_secondary_style(listCol.at<Id("libHead"), Id("libRescan")>(), fs);
+	listCol["libHead"_id]["libTitle"_id].subtitle = lib_subtitle;
+	apply_secondary_style(listCol["libHead"_id]["libRescan"_id], fs);
 
 	// —— 搜索框：控件编辑已由 onChange 写回 app.search_buf；这里只把外部改动反向灌回控件 ——
 	{
-		auto& search = listCol.at<Id("libSearchRow"), Id("libSearch")>();
+		auto& search = listCol["libSearchRow"_id]["libSearch"_id];
 		apply_search_style(search, fs);
 		if (std::strcmp(search.c_str(), a.search_buf) != 0) search.setName(a.search_buf);
 	}
 
 	// —— 角色筛选行：库里有角色才显示 ——
-	setVisible(listCol.at<Id("libChips")>(), !characters(a.library).empty());
+	setVisible(listCol["libChips"_id], !characters(a.library).empty());
 
 	// —— 右侧详情：有选中音色才显示详情区，否则显示空状态 ——
 	const VoiceProfile* v = a.voice();
 	const bool hasVoice = v != nullptr;
-	setVisible(detailCol.at<Id("libEmpty")>(), !hasVoice);
-	setVisible(detailCol.at<Id("libHeadInfo")>(), hasVoice);
-	setVisible(detailCol.at<Id("libWave")>(), hasVoice);
-	setVisible(detailCol.at<Id("libPlayer")>(), hasVoice);
-	setVisible(detailCol.at<Id("libActions")>(), hasVoice);
-	setVisible(detailCol.at<Id("libText")>(), hasVoice);
-	setVisible(detailCol.at<Id("libBottom")>(), hasVoice);
+	setVisible(detailCol["libEmpty"_id], !hasVoice);
+	setVisible(detailCol["libHeadInfo"_id], hasVoice);
+	setVisible(detailCol["libWave"_id], hasVoice);
+	setVisible(detailCol["libPlayer"_id], hasVoice);
+	setVisible(detailCol["libActions"_id], hasVoice);
+	setVisible(detailCol["libText"_id], hasVoice);
+	setVisible(detailCol["libBottom"_id], hasVoice);
 
 	// 试听按钮：文案随播放状态切换；「设为当前音色」在音色不可用时禁用
 	const std::string src = hasVoice ? path_join(v->dir, "source.wav") : std::string();
 	const bool playing = hasVoice && a.clip_playing && a.clip_path == src;
 
 	// —— 试听进度行：播放中显示进度条 + 左右时间；未播放显示时长 / 采样率信息行 ——
-	auto& player = detailCol.at<Id("libPlayer")>();
-	auto& played = player.at<Id("libPlayed")>();
-	auto& total = player.at<Id("libTotal")>();
-	auto& bar = player.at<Id("libProgress")>();
-	auto& audioInfo = player.at<Id("libAudioInfo")>();
+	auto& player = detailCol["libPlayer"_id];
+	auto& played = player["libPlayed"_id];
+	auto& total = player["libTotal"_id];
+	auto& bar = player["libProgress"_id];
+	auto& audioInfo = player["libAudioInfo"_id];
 	setVisible(played, playing);
 	setVisible(bar, playing);
 	setVisible(total, playing);
@@ -406,8 +375,8 @@ void LibraryPage::draw(const Rect& r) {
 			// 左右时间标签等宽，进度数字变化时进度条宽度不抖
 			const float clock_w = std::max(mk::metrics::textSizeAt(fs, "88:88").x,
 				mk::metrics::textSizeAt(fs, "00:00").x) + fs * 0.25f;
-			sizeOf(played).fixedW = clock_w;
-			sizeOf(total).fixedW = clock_w;
+			setSizeOverrides(played, {.fixedW = clock_w, .fixedHEm = 1.0f});
+			setSizeOverrides(total, {.fixedW = clock_w, .fixedHEm = 1.0f});
 			played.text = format_mmss(static_cast<double>(playback_progress()) * v->seconds);
 			total.text = format_mmss(v->seconds);
 			apply_progress_style(bar, fs);
@@ -419,19 +388,26 @@ void LibraryPage::draw(const Rect& r) {
 		}
 	}
 
-	auto& play = detailCol.at<Id("libActions"), Id("libPlay")>();
+	auto& play = detailCol["libActions"_id]["libPlay"_id];
 	play.label = playing ? "停止试听" : "试听参考";
 	apply_secondary_style(play, fs);
 
-	auto& use = detailCol.at<Id("libActions"), Id("libUse")>();
+	auto& use = detailCol["libActions"_id]["libUse"_id];
 	setEnabled(use, hasVoice && v->usable() && !a.run.active() && !a.engine.loading() &&
 		!a.runner.busy() && !a.factory.active());
 	apply_primary_style(use, fs);
 
-	detailCol.at<Id("libBottom"), Id("libDirTip")>().text = hasVoice ? v->dir : std::string();
-	apply_secondary_style(detailCol.at<Id("libBottom"), Id("libOpenDir")>(), fs);
+	detailCol["libBottom"_id]["libDirTip"_id].text = hasVoice ? v->dir : std::string();
+	apply_secondary_style(detailCol["libBottom"_id]["libOpenDir"_id], fs);
 
-	layout(root, r);
+	if (a.library.voices.empty()) layout(listCard, r);
+	else {
+		Rect list = r;
+		auto detail = r.w < fs * 39.f ? cut_bottom(list, r.h * .52f, fs * .8f)
+			: cut_right(list, std::min(r.w * .43f, fs * 27.f), fs * .8f);
+		layout(listCard, list);
+		layout(detailCard, detail);
+	}
 }
 
 // ============ 角色筛选 chips（自绘 + 命中）============
@@ -487,7 +463,7 @@ void draw_chips(DesktopApp& app) {
 
 // ============ 音色列表（自绘行 + ScrollList 滚动）============
 
-void draw_voice_list(DesktopApp& app) {
+void draw_voice_list(DesktopApp& app, ScrollList& list) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -496,7 +472,7 @@ void draw_voice_list(DesktopApp& app) {
 	const std::vector<int> idx = filtered_indices(app);
 	if (idx.empty()) {
 		if (app.library.voices.empty())
-			empty_state(view, static_cast<int>(Icon::Mic), "音色库还是空的", "用「音色工厂」从 raw 音频生成音色包");
+			empty_state(view, static_cast<int>(Icon::Mic), "音色库还是空的", "在「批量音色包」中导入素材，生成音色包");
 		else
 			empty_state(view, static_cast<int>(Icon::Mic), "没有匹配的音色", "换个关键词，或清除筛选条件");
 		return;
@@ -504,7 +480,6 @@ void draw_voice_list(DesktopApp& app) {
 
 	const float row_h = fs * 3.60f;
 	const float total_h = row_h * static_cast<float>(idx.size());
-	static ScrollList list;   // 持久化：滚动条拖拽状态跨帧保持
 	list.scroll = app.voice_scroll;
 	const Rect content = scroll_begin("##voiceList", view, total_h, list, dl);
 

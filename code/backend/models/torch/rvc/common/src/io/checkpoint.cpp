@@ -88,20 +88,20 @@ static Value load_legacy_value(std::ifstream& file) {
     std::unordered_map<std::string, torch::Tensor> storages;
     size_t available = remaining;
     const detail::StorageLoader load_storage = [&](const std::string& type, const std::string& key,
-                                                  int64_t count, const std::string&) {
+                                                  int64_t count, const std::string&) -> Value {
         const auto dtype = storage_scalar_type(type);
         const auto item_size = c10::elementSize(dtype);
         if (auto found = storages.find(key); found != storages.end()) {
             if (found->second.numel() != count || found->second.scalar_type() != dtype)
                 throw std::runtime_error("conflicting legacy storage metadata");
-            return found->second;
+            return Value::tensor(found->second);
         }
         if (count < 0 || static_cast<uint64_t>(count) > available / item_size)
             throw std::runtime_error("invalid legacy storage size");
         available -= count * item_size;
         auto tensor = torch::empty({count}, torch::TensorOptions().dtype(dtype).device(torch::kCPU));
         storages.emplace(key, tensor);
-        return tensor;
+        return Value::tensor(tensor);
     };
     auto next_pickle = [&] {
         detail::PickleReader reader(file, remaining, load_storage);
@@ -170,7 +170,7 @@ static std::expected<Value, std::string> load_value(
         auto* reader_ptr = reader.get();
         detail::StorageLoader storage_loader =
             [reader_ptr](const std::string& storage_class, const std::string& key, int64_t numel,
-                         const std::string& location) -> torch::Tensor {
+                         const std::string& location) -> Value {
             // torch.save 总是把 storage 以 CPU 字节写入 zip，location 只是原始设备标记
             // （例如 "cuda:0"），这里忽略它，统一读成 CPU 张量。
             (void)location;
@@ -181,10 +181,10 @@ static std::expected<Value, std::string> load_value(
                 throw std::runtime_error("storage record is too small: data/" + key);
             }
             auto owner = std::make_shared<at::DataPtr>(std::move(data));
-            return torch::from_blob(
+            return Value::tensor(torch::from_blob(
                 owner->get(), {numel},
                 [owner](void*) mutable { owner.reset(); },
-                torch::TensorOptions().dtype(dtype).device(torch::kCPU));
+                torch::TensorOptions().dtype(dtype).device(torch::kCPU)));
         };
 
         detail::PickleReader unpickler(pickle_data, std::move(storage_loader));

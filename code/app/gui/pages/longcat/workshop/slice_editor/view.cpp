@@ -16,6 +16,7 @@ import voc.foundation.text;
 
 extern "C++" {
 namespace voc::ui {
+using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;
 
@@ -135,6 +136,12 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     if (!app) return;
     const float fs = metrics::fontSize();
     DesktopApp& a = *app;
+    // R18：配置改为后台加载后，页面可能在 cfg 就绪前完成 bind；目录仍为空时在首帧后补上
+    // （只补默认值，不覆盖用户已经选择/清空的路径）。
+    if (raw_dir.empty()) raw_dir = a.slice_input.empty() ? a.cfg.raw_dir : a.slice_input;
+    if (output_dir.empty())
+        output_dir = a.slice_output.empty() ? path_join(path_join(a.cfg.output_dir, "longcat"), "slices")
+                                            : a.slice_output;
     if (auto result = export_job.poll()) {
         exporting = false;
         if (result->first) {
@@ -187,19 +194,19 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     a.slice.partial_cuts.clear();
 
     root.height = rect.h;
-    auto& sheet = root.at<Id("swSheet")>();
-    auto& card = sheet.card;
+    auto& sheet = root["swSheet"_id];
+    auto& card = sheet.root;
     style_card(card, fs);
-    auto& controls = card.child;
+    auto& controls = card["swControls"_id];
     controls.marginX = controls.marginY = 0.f;
     controls.spacing = fs * .38f;
-    sizeOf(controls.at<Id("swTimeline")>()).minHEm = 5.5f;
-    auto& lists = controls.at<Id("swLists")>();
-    sizeOf(lists).minHEm = 4.3f;
+    setSizeOverrides(controls["swTimeline"_id], {.minHEm = 5.5f});
+    auto& lists = controls["swLists"_id];
+    setSizeOverrides(lists, {.minHEm = 4.3f});
     lists.spacing = fs * 0.55f;
     const Vec2 list_padding{fs * 0.35f, fs * 0.25f};
-    lists.at<Id("swIntervals")>().padding = list_padding;
-    lists.at<Id("swTexts")>().padding = list_padding;
+    lists["swIntervals"_id].padding = list_padding;
+    lists["swTexts"_id].padding = list_padding;
 
     if (!json_loaded) {
         json_loaded = true;
@@ -234,8 +241,8 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
         scanned_raw = raw_dir;
         rescan_characters();
     }
-    auto& role_row = controls.at<Id("swRoleRow")>();
-    auto& role = role_row.at<Id("swRole")>();
+    auto& role_row = controls["swRoleRow"_id];
+    auto& role = role_row["swRole"_id];
     role.items = character_items.empty() ? nullptr : character_items.data();
     role.count = static_cast<int>(character_items.size());
     role.current = &character_index;
@@ -245,23 +252,22 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
         character = characters[static_cast<std::size_t>(character_index)];
 
     refresh_uvr_presets();
-    auto& pre_cfg = controls.at<Id("swPreCfgRow")>();
-    auto& uvr_combo = pre_cfg.at<Id("swUvrPreset")>();
+    auto& pre_cfg = controls["swPreCfgRow"_id];
+    auto& uvr_combo = pre_cfg["swUvrPreset"_id];
     uvr_combo.items = uvr_preset_ptrs.empty() ? nullptr : uvr_preset_ptrs.data();
     uvr_combo.count = static_cast<int>(uvr_preset_ptrs.size());
     uvr_combo.current = &uvr_preset_index;
     if (!uvr_preset_names.empty())
         uvr_preset_index = std::clamp(uvr_preset_index, 0, static_cast<int>(uvr_preset_names.size()) - 1);
-    auto& raw = controls.at<Id("swRaw")>();
-    raw.valueFn = [this] { return raw_dir.empty() ? std::string("（未设置）") : raw_dir; };
-    auto& output = controls.at<Id("swOutput")>();
-    output.valueFn = [this] { return output_dir.empty() ? std::string("（未设置）") : output_dir; };
+    auto& raw = controls["swRaw"_id];
+    auto& output = controls["swOutput"_id];
 
     // 角色切换不自动解码大文件；点「分析」或加载工程时再加载音频
     if (!previous_character.empty() && character != previous_character && !importing && !audio_loading)
         clear_loaded_audio();
     if (previous_character != character || directory_changed) load_script();
 
+    poll_analysis_prepare();
     poll_audio_load();
     poll_preprocess();
     poll_asr();
@@ -306,49 +312,51 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     // 时间轴/列表高度
     const bool editing = draft.row >= 0;
     const bool settings = !editing && (!project.valid() || expand_settings);
-    auto& toggle = controls.at<Id("swPlayRow")>().at<Id("swSettings")>();
+    auto& toggle = controls["swPlayRow"_id]["swSettings"_id];
     toggle.label = settings ? "收起设置" : "素材设置";
     setVisible(toggle, project.valid() && !editing);
-    setVisible(controls.at<Id("swTitle")>(), settings);
+    setVisible(controls["swTitle"_id], settings);
     setVisible(raw, settings);
     setVisible(output, settings);
-    setVisible(controls.at<Id("swPreRow")>(), settings);
-    setVisible(controls.at<Id("swPreCfgRow")>(), settings && use_uvr);
-    setVisible(controls.at<Id("swDenoiseWeight")>(), settings && use_denoise);
+    setVisible(controls["swPreRow"_id], settings);
+    setVisible(controls["swPreCfgRow"_id], settings && use_uvr);
+    setVisible(controls["swDenoiseWeight"_id], settings && use_denoise);
     setVisible(role_row, !editing);
-    setVisible(controls.at<Id("swStatus")>(), settings);
+    setVisible(controls["swStatus"_id], settings);
     sheet.minimum_height = fs * (settings ? 35.f + (use_uvr ? 2.5f : 0.f) + (use_denoise ? 2.5f : 0.f)
                                           : editing ? 23.f : 21.f);
-    setVisible(controls.at<Id("swPreCfgRow")>().at<Id("swDeviceLabel")>(), false);
-    setVisible(controls.at<Id("swPreCfgRow")>().at<Id("swDevice")>(), false);
-    sizeOf(controls.at<Id("swPreRow")>().at<Id("swUvr")>()).fixedW = fs * 12.0f;
-    sizeOf(controls.at<Id("swPreRow")>().at<Id("swDenoise")>()).fixedW = fs * 12.0f;
-    sizeOf(controls.at<Id("swPreCfgRow")>().at<Id("swUvrPreset")>()).fixedW = fs * 22.0f;
-    sizeOf(controls.at<Id("swPreCfgRow")>().at<Id("swDevice")>()).fixedW = fs * 6.0f;
+    setVisible(controls["swPreCfgRow"_id]["swDeviceLabel"_id], false);
+    setVisible(controls["swPreCfgRow"_id]["swDevice"_id], false);
+    setSizeOverrides(controls["swPreRow"_id]["swUvr"_id], {.fixedW = fs * 12.0f});
+    setSizeOverrides(controls["swPreRow"_id]["swDenoise"_id], {.fixedW = fs * 12.0f});
+    setSizeOverrides(controls["swPreCfgRow"_id]["swUvrPreset"_id], {.fixedW = fs * 22.0f});
+    setSizeOverrides(controls["swPreCfgRow"_id]["swDevice"_id], {.fixedW = fs * 6.0f});
 
     // 按钮状态
-    auto& analyze = role_row.at<Id("swAnalyze")>();
-    auto& cancel = role_row.at<Id("swCancel")>();
-    const bool busy = a.slice.running || asr_running || preprocess_running || audio_loading;
+    auto& analyze = role_row["swAnalyze"_id];
+    auto& cancel = role_row["swCancel"_id];
+    const bool busy = a.slice.running || asr_running || preprocess_running || audio_loading || preparing_analysis;
     setVisible(cancel, busy);
     setVisible(analyze, !busy);
     analyze.label = force_asr || (script_blocks.empty() && script_error.empty()) ? "识别音频" : "按原文对齐";
-    sizeOf(controls.at<Id("swPlayRow")>().at<Id("swSpeed")>()).fixedW = fs * 5.2f;
-    auto& play = controls.at<Id("swPlayRow")>().at<Id("swPlay")>();
+    setSizeOverrides(controls["swPlayRow"_id]["swSpeed"_id], {.fixedW = fs * 5.2f});
+    auto& play = controls["swPlayRow"_id]["swPlay"_id];
     setEnabled(play, project.valid());
     play.label = preparing_preview ? "准备试听…" : playing ? "重新播放" : "播放区间";
-    auto& stop = controls.at<Id("swPlayRow")>().at<Id("swStop")>();
+    auto& stop = controls["swPlayRow"_id]["swStop"_id];
     setEnabled(stop, playing || preparing_preview);
-    auto& time = controls.at<Id("swPlayRow")>().at<Id("swTime")>();
+    auto& time = controls["swPlayRow"_id]["swTime"_id];
     time.text = "播放头 " + format_time(playhead) + " / " + format_time(project.duration()) +
         (project.valid() ? "" : " · 未加载音频");
 
     // 状态文本
-    auto& status = controls.at<Id("swStatus")>();
+    auto& status = controls["swStatus"_id];
     std::string line;
     if (preprocess_running.load()) {
         const std::scoped_lock lock(preprocess_mutex);
         line = preprocess_phase;
+    } else if (preparing_analysis) {
+        line = "正在准备分析（扫描角色/媒体、读取原稿、保存精修快照）…";
     } else if (asr_running.load()) {
         const std::scoped_lock lock(asr_mutex);
         line = asr_phase;
@@ -379,7 +387,8 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     status.text = line;
 
     a.slice_workbench_status = line;
-    a.slice_workbench_busy = preprocess_running.load() || asr_running.load() || a.slice.running || audio_loading.load();
+    a.slice_workbench_busy = preprocess_running.load() || asr_running.load() || a.slice.running || audio_loading.load() ||
+        preparing_analysis;
     a.slice_workbench_progress = a.slice.running && a.slice.total > 0 ? a.slice.progress() : -1.0f;
     a.slice_workbench_level = !last_error.empty() ? 3 : (a.slice_workbench_busy ? 0 : (project.valid() && !project.cuts.empty() ? 1 : 2));
 
@@ -388,42 +397,42 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     const bool idle = can_edit && !editing;
     const bool has_row = selected >= 0 && selected < static_cast<int>(project.cuts.size());
     setEnabled(analyze, idle && !characters.empty() && (force_asr || script_error.empty()));
-    setEnabled(role_row.at<Id("swReloadScript")>(), idle);
+    setEnabled(role_row["swReloadScript"_id], idle);
     setEnabled(role, idle);
     setEnabled(raw, idle);
     setEnabled(output, idle);
-    setEnabled(role_row.at<Id("swForceAsr")>(), idle);
-    setEnabled(controls.at<Id("swPreRow")>(), idle);
+    setEnabled(role_row["swForceAsr"_id], idle);
+    setEnabled(controls["swPreRow"_id], idle);
     setEnabled(pre_cfg, idle);
-    setEnabled(controls.at<Id("swDenoiseWeight")>(), idle);
-    auto& review = controls.at<Id("swReview")>();
-    auto& filter = review.at<Id("onlyIssues")>();
+    setEnabled(controls["swDenoiseWeight"_id], idle);
+    auto& review = controls["swReview"_id];
+    auto& filter = review["onlyIssues"_id];
     filter.name = std::format("只看待复核 ({})", project.review_rows.size());
     setEnabled(filter, idle && (review_only || !project.review_rows.empty()));
-    auto& excluded = review.at<Id("excluded")>();
+    auto& excluded = review["excluded"_id];
     excluded.name = std::format("未收录 ({})", project.excluded.size());
     setVisible(excluded, !project.excluded.empty() && !busy);
-    setEnabled(review.at<Id("listen")>(), idle && has_row && project.valid());
-    setEnabled(review.at<Id("adjust")>(), idle && has_row && project.valid());
-    setEnabled(review.at<Id("merge")>(), idle && selected > 0);
-    setEnabled(review.at<Id("undo")>(), idle && !history.empty());
-    setVisible(controls.at<Id("swFirst")>(), editing && !split);
-    setVisible(controls.at<Id("swLast")>(), editing && !split);
-    auto& edit = controls.at<Id("swEdit")>();
+    setEnabled(review["listen"_id], idle && has_row && project.valid());
+    setEnabled(review["adjust"_id], idle && has_row && project.valid());
+    setEnabled(review["merge"_id], idle && selected > 0);
+    setEnabled(review["undo"_id], idle && !history.empty());
+    setVisible(controls["swFirst"_id], editing && !split);
+    setVisible(controls["swLast"_id], editing && !split);
+    auto& edit = controls["swEdit"_id];
     setVisible(edit, editing);
     setVisible(review, !editing && !busy && (!project.cuts.empty() || !project.excluded.empty() || !history.empty()));
-    setVisible(edit.at<Id("link")>(), !split);
-    setVisible(edit.at<Id("right")>(), split);
-    auto& footer = controls.at<Id("swFooter")>();
+    setVisible(edit["link"_id], !split);
+    setVisible(edit["right"_id], split);
+    auto& footer = controls["swFooter"_id];
     setVisible(footer, !editing && !busy);
-    setVisible(footer.at<Id("swAddCut")>(), !project.cuts.empty());
-    setVisible(footer.at<Id("swDeleteCut")>(), !project.cuts.empty());
-    setEnabled(footer.at<Id("swExportLongcat")>(), idle && !exporting && project.valid() && !project.cuts.empty());
-    setEnabled(footer.at<Id("swExportGsv")>(), idle && !exporting && project.valid() && !project.cuts.empty());
-    setEnabled(footer.at<Id("swSaveJson")>(), idle && !exporting && (project.valid() || !project.cuts.empty()));
-    setEnabled(footer.at<Id("swAddCut")>(), idle && has_row && project.valid());
-    setEnabled(footer.at<Id("swLoadJson")>(), idle);
-    setEnabled(footer.at<Id("swDeleteCut")>(), idle && has_row);
+    setVisible(footer["swAddCut"_id], !project.cuts.empty());
+    setVisible(footer["swDeleteCut"_id], !project.cuts.empty());
+    setEnabled(footer["swExportLongcat"_id], idle && !exporting && project.valid() && !project.cuts.empty());
+    setEnabled(footer["swExportGsv"_id], idle && !exporting && project.valid() && !project.cuts.empty());
+    setEnabled(footer["swSaveJson"_id], idle && !exporting && (project.valid() || !project.cuts.empty()));
+    setEnabled(footer["swAddCut"_id], idle && has_row && project.valid());
+    setEnabled(footer["swLoadJson"_id], idle);
+    setEnabled(footer["swDeleteCut"_id], idle && has_row);
 
     if (!can_edit || exporting || preparing_preview) requestFrame();
     if (!autorun_started && std::getenv("VOC_SLICE_WORKBENCH_AUTORUN") != nullptr) {
@@ -579,7 +588,7 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
             const Rect lane{x0 + fs * 0.15f, body.y + fs * 0.10f, inner, lane_h - fs * 0.20f};
             if (active) dl.rectFilled(lane, rgba(p.accent_soft, 0.65f), fs * 0.22f);
             else if (draft) dl.rectFilled(lane, rgba(p.warning, 0.10f), fs * 0.22f);
-            const std::string shown = detail::ellipsize(cut.text, lane.w);
+            const std::string shown = fit_text(cut.text, lane.w);
             const float tw = metrics::textSizeAt(label_size, shown).x;
             const float tx = lane.x + std::max(0.0f, (lane.w - tw) * 0.5f);
             const float ty = lane.y + (lane.h - label_size) * 0.5f;
@@ -682,7 +691,7 @@ void list_scrollbar(Canvas& dl, const Rect& list, float row_h, int count, float 
 
 std::string row_text(std::string text, float width) {
     std::replace(text.begin(), text.end(), '\n', ' ');
-    return detail::ellipsize(text, std::max(1.f, width));
+    return fit_text(text, std::max(1.f, width));
 }
 }
 

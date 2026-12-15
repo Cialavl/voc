@@ -38,8 +38,146 @@ struct TimelineGesture {
     std::optional<Seek> update(const TimelineInput& input, double duration, double& start, double& span);
 };
 
+namespace slice_workbench_ui {
+using namespace Mk::ui;
+using Mk::ui::button;
+using Mk::ui::card;
+
+inline auto roleRowUI() {
+    return row("swRoleRow"_id).children(
+        label("swRoleLabel"_id, "角色"),
+        combo("swRole"_id),
+        checkBox("swForceAsr"_id),
+        button("swReloadScript"_id, "重读原文"),
+        button("swAnalyze"_id, "分析"),
+        button("swCancel"_id, "取消"));
+}
+
+inline auto preprocessRowUI() {
+    return row("swPreRow"_id).children(
+        label("swPreLabel"_id, "预处理"),
+        checkBox("swUvr"_id),
+        checkBox("swDenoise"_id),
+        spacer("swPreGrow"_id));
+}
+
+inline auto preprocessConfigRowUI() {
+    return row("swPreCfgRow"_id).children(
+        label("swUvrPresetLabel"_id, "UVR 预设"),
+        combo("swUvrPreset"_id),
+        label("swDeviceLabel"_id, "设备"),
+        combo("swDevice"_id),
+        spacer("swPreCfgGrow"_id));
+}
+
+inline auto playRowUI() {
+    return row("swPlayRow"_id).children(
+        button("swSettings"_id, ""),
+        button("swPlay"_id, "播放区间"),
+        button("swStop"_id, "停止"),
+        label("swSpeedLabel"_id, "倍速"),
+        combo("swSpeed"_id),
+        checkBox("swBoundaries"_id),
+        spacer("swPlayGrow"_id),
+        label("swTime"_id, ""));
+}
+
+inline auto listsRowUI() {
+    return row("swLists"_id).children(
+        childRegion("swIntervals"_id),
+        childRegion("swTexts"_id));
+}
+
+inline auto reviewRowUI() {
+    return row("swReview"_id).children(
+        checkBox("onlyIssues"_id),
+        checkBox("excluded"_id),
+        spacer("grow"_id),
+        button("listen"_id, "试听选中"),
+        button("adjust"_id, "调整边界"),
+        button("merge"_id, "合并到上一段"),
+        button("undo"_id, "撤销"));
+}
+
+inline auto editRowUI() {
+    return row("swEdit"_id).children(
+        label("caption"_id, ""),
+        inputTextString("text"_id),
+        inputTextString("right"_id),
+        checkBox("link"_id),
+        button("apply"_id, ""),
+        button("discard"_id, "取消"));
+}
+
+inline auto footerUI() {
+    return row("swFooter"_id).children(
+        button("swAddCut"_id, "在播放头切分"),
+        button("swDeleteCut"_id, "删除并留空"),
+        spacer("swFooterGrow"_id),
+        button("swLoadJson"_id, "打开工程"),
+        button("swSaveJson"_id, "保存工程"),
+        button("swExportGsv"_id, "导出 GSV 清单"),
+        button("swExportLongcat"_id, "生成音色包"));
+}
+
+inline auto edgeRowUI(auto id, const char* caption, const char* setHead) {
+    return row(id).children(
+        label("caption"_id, caption),
+        inputTextString("ms"_id),
+        button("back50"_id, "-50"), button("back10"_id, "-10"),
+        button("forward10"_id, "+10"), button("forward50"_id, "+50"),
+        button("head"_id, setHead), button("listen"_id, "前后连听"));
+}
+
+inline auto controlsUI() {
+    return column("swControls"_id).children(
+        customWidget("swTitle"_id, [] { return SectionTitle{}; }),
+        customWidget("swRaw"_id, [] { return PathRow{}; }),
+        customWidget("swOutput"_id, [] { return PathRow{}; }),
+        roleRowUI(),
+        preprocessRowUI(),
+        preprocessConfigRowUI(),
+        customWidget("swDenoiseWeight"_id, [] { return PathRow{}; }),
+        childRegion("swTimeline"_id),
+        playRowUI(),
+        edgeRowUI("swFirst"_id, "起点 (ms)", "播放头设为起点"),
+        edgeRowUI("swLast"_id, "终点 (ms)", "播放头设为终点"),
+        editRowUI(),
+        reviewRowUI(),
+        listsRowUI(),
+        footerUI(),
+        textWrapped("swStatus"_id));
+}
+
+inline auto bodyUI() {
+    return card("swCard"_id).child(controlsUI());
+}
+
+struct Sheet {
+    decltype(Mk::ui::part(bodyUI())) root{bodyUI()};
+    float minimum_height = 0.f;
+    mk::ChromeSlot chromeSlot{};
+    mk::Size hint(const mk::Size& available) const {
+        return {available.w, std::max(available.h, minimum_height)};
+    }
+    mk::Policy policy() const { return {}; }
+    decltype(auto) operator[](auto key) & { return root[key]; }
+    void draw(const Rect& bounds) { mk::layout(root, bounds); }
+};
+
+inline auto layout() {
+    return scroll("swScroll"_id, customWidget("swSheet"_id, [] { return Sheet{}; }));
+}
+
+} // namespace slice_workbench_ui
+
 struct SliceWorkbenchPage {
-	static constexpr auto id = mk::Id("sliceWorkbenchPage");
+    static constexpr int destination = screen::Slices;
+
+    SliceWorkbenchPage();
+    SliceWorkbenchPage(const SliceWorkbenchPage&) = delete;
+    SliceWorkbenchPage& operator=(const SliceWorkbenchPage&) = delete;
+    decltype(auto) operator[](auto key) & { return root[key]; }
 
 	DesktopApp* app = nullptr;
 
@@ -149,6 +287,27 @@ struct SliceWorkbenchPage {
     bool exporting = false;
     tasks::Latest<SliceProject> import_job;
     bool importing = false;
+    // R18：切片分析前的准备（角色列表/媒体查找/原稿读取/精修快照）放到后台任务。
+    // 主线程只在轮询里应用结果，并按 analysis_generation 丢弃过期结果（目录/角色已切换）。
+    struct AnalysisPrep {
+        std::uint64_t generation = 0;
+        std::string raw_dir, output_dir;
+        std::vector<std::string> characters;
+        std::string character;
+        std::string media_path;
+        std::string script_path, script_error;
+        std::vector<std::string> script_blocks;
+        std::string snapshot_path, snapshot_error;
+        std::string text_path;
+        std::string exception;
+        bool force_asr = false;
+        bool use_preprocess = false;
+        FileIdentity source_identity;
+        int action = 0;   // 1 = 直接 ASR；2 = 有台词对齐；0 = 先载入音频再决定
+    };
+    tasks::Latest<AnalysisPrep> prepare_job;
+    bool preparing_analysis = false;
+    std::uint64_t analysis_generation = 0;
 
 	// 列表滚动
 	float interval_scroll = 0.0f;
@@ -156,111 +315,10 @@ struct SliceWorkbenchPage {
 	bool center_text_selection = false;
 	float excluded_scroll = 0.f;
 
-	// —— 控件树 ——
-	using RoleRow = mk::HBox<mk::Id("swRoleRow"),
-		mk::Label<mk::Id("swRoleLabel")>,
-		mk::Combo<mk::Id("swRole")>,
-		mk::CheckBox<mk::Id("swForceAsr")>,
-		mk::Button<mk::Id("swReloadScript")>,
-		mk::Button<mk::Id("swAnalyze")>,
-		mk::Button<mk::Id("swCancel")>>;
-
-	using PreprocessRow = mk::HBox<mk::Id("swPreRow"),
-		mk::Label<mk::Id("swPreLabel")>,
-		mk::CheckBox<mk::Id("swUvr")>,
-		mk::CheckBox<mk::Id("swDenoise")>,
-		mk::Spacer<mk::Id("swPreGrow")>>;
-
-	using PreprocessConfigRow = mk::HBox<mk::Id("swPreCfgRow"),
-		mk::Label<mk::Id("swUvrPresetLabel")>,
-		mk::Combo<mk::Id("swUvrPreset")>,
-		mk::Label<mk::Id("swDeviceLabel")>,
-		mk::Combo<mk::Id("swDevice")>,
-		mk::Spacer<mk::Id("swPreCfgGrow")>>;
-
-	using PlayRow = mk::HBox<mk::Id("swPlayRow"),
-		mk::Button<mk::Id("swSettings")>,
-		mk::Button<mk::Id("swPlay")>,
-		mk::Button<mk::Id("swStop")>,
-		mk::Label<mk::Id("swSpeedLabel")>,
-		mk::Combo<mk::Id("swSpeed")>,
-		mk::CheckBox<mk::Id("swBoundaries")>,
-		mk::Spacer<mk::Id("swPlayGrow")>,
-		mk::Label<mk::Id("swTime")>>;
-
-	using ListsRow = mk::HBox<mk::Id("swLists"),
-		mk::ChildRegion<mk::Id("swIntervals")>,
-		mk::ChildRegion<mk::Id("swTexts")>>;
-
-	using ReviewRow = mk::HBox<mk::Id("swReview"),
-		mk::CheckBox<mk::Id("onlyIssues")>,
-		mk::CheckBox<mk::Id("excluded")>,
-		mk::Spacer<mk::Id("grow")>,
-		mk::Button<mk::Id("listen")>,
-		mk::Button<mk::Id("adjust")>,
-		mk::Button<mk::Id("merge")>,
-		mk::Button<mk::Id("undo")>>;
-
-	template<mk::FixedString Id>
-	using EdgeRow = mk::HBox<Id,
-		mk::Label<mk::Id("caption")>,
-		mk::InputTextString<mk::Id("ms")>,
-		mk::Button<mk::Id("back50")>, mk::Button<mk::Id("back10")>,
-		mk::Button<mk::Id("forward10")>, mk::Button<mk::Id("forward50")>,
-		mk::Button<mk::Id("head")>, mk::Button<mk::Id("listen")>>;
-
-	using EditRow = mk::HBox<mk::Id("swEdit"),
-		mk::Label<mk::Id("caption")>,
-		mk::InputTextString<mk::Id("text")>,
-		mk::InputTextString<mk::Id("right")>,
-		mk::CheckBox<mk::Id("link")>,
-		mk::Button<mk::Id("apply")>, mk::Button<mk::Id("discard")>>;
-
-	using Footer = mk::HBox<mk::Id("swFooter"),
-		mk::Button<mk::Id("swAddCut")>,
-		mk::Button<mk::Id("swDeleteCut")>,
-		mk::Spacer<mk::Id("swFooterGrow")>,
-		mk::Button<mk::Id("swLoadJson")>,
-		mk::Button<mk::Id("swSaveJson")>,
-		mk::Button<mk::Id("swExportGsv")>,
-		mk::Button<mk::Id("swExportLongcat")>>;
-
-	using Controls = mk::VBox<mk::Id("swControls"),
-		SectionTitle<mk::Id("swTitle")>,
-		PathRow<mk::Id("swRaw")>,
-		PathRow<mk::Id("swOutput")>,
-		RoleRow,
-		PreprocessRow,
-		PreprocessConfigRow,
-		PathRow<mk::Id("swDenoiseWeight")>,
-		PlayRow,
-		mk::ChildRegion<mk::Id("swTimeline")>,
-		ListsRow,
-		ReviewRow,
-		EdgeRow<mk::Id("swFirst")>,
-		EdgeRow<mk::Id("swLast")>,
-		EditRow,
-		Footer,
-		mk::TextWrapped<mk::Id("swStatus")>>;
-
-    struct Sheet {
-        static constexpr auto id = mk::Id("swSheet");
-        using Body = mk::Card<mk::Id("swCard"), Controls>;
-        Body card;
-        float minimum_height = 0.f;
-        mk::ChromeSlot chromeSlot{};
-        mk::Size hint(const mk::Size& available) const {
-            return {available.w, std::max(available.h, minimum_height)};
-        }
-        mk::Policy policy() const { return {}; }
-        void draw(const Rect& bounds) { mk::layout(card, bounds); }
-    };
-
-    using Root = mk::ScrollArea<mk::Id("swScroll"), Sheet>;
-	Root root;
+	decltype(Mk::ui::part(slice_workbench_ui::layout())) root{slice_workbench_ui::layout()};
 	Mk::wg2::ChromeSlot chromeSlot{};
 
-	explicit SliceWorkbenchPage(DesktopApp& a);
+	void bind(DesktopApp& a);
 	~SliceWorkbenchPage();
 	void draw(const Rect& rect);
 	bool check_timeline(const std::string& directory);
@@ -273,6 +331,8 @@ private:
     void select_script(int block);
     bool streaming() const { return was_analyzing && !draft_cuts.empty(); }
 	void start_analysis();
+	void poll_analysis_prepare();
+	void apply_analysis_prep(AnalysisPrep prep);
 	void start_asr_analysis();
 	void start_alignment();
 	void start_preprocess(const std::string& media, const std::string& text_path);

@@ -2,19 +2,24 @@ export module voc.inference.backends.onnxruntime.native;
 import std;
 import voc.inference.backends.onnxruntime;
 
-export extern "C++" { namespace voc::onnxruntime::native { struct Bindings; } }
-
 export namespace voc::onnxruntime::native {
 class Session;
 class Runtime {
 public:
-    static std::shared_ptr<Runtime> create(const Bindings& bindings, std::string_view log_id);
+    // Statically linked ORT variant compiled into this engine target. The DML
+    // engine variant (voc_onnxruntime_engine_dml) additionally binds the
+    // DirectML execution provider; the CPU variant reports no DirectML.
+    static std::shared_ptr<Runtime> create(std::string_view log_id);
+    // Explicitly loads an ORT SDK DLL and resolves its provider entry points
+    // without linking it. Used only for the host's external-runtime override.
+    static std::shared_ptr<Runtime> create_external(const std::filesystem::path& library_file, std::string_view log_id);
     ~Runtime();
     const std::string& version() const;
     bool supports_directml() const;
 
 private:
     struct State;
+    static std::shared_ptr<Runtime> create_bound(void* module, void* base, void* cpu, void* dml, std::string_view log_id);
     explicit Runtime(std::unique_ptr<State>);
     std::unique_ptr<State> state_;
     friend class Session;

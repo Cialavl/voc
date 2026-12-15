@@ -10,7 +10,8 @@ export extern "C++" {
 //   * 进度与日志通过 Events 回调同步上报；取消通过 std::stop_token 协作式中断。
 //   * 路径一律 UTF-8（中文路径直接传），输出固定 24 kHz / 16 bit / 单声道 WAV。
 //   * 模型加载代价高（几十秒），synthesize() 默认走进程级缓存，连续调用不会重复加载；
-//     需要自己掌控生命周期时用 tvlib/engine.h 的 Engine。
+//     需要自己掌控生命周期时用下面的 Engine。
+//   * 本库只提供同步计算能力；后台线程、事件队列和会话生命周期由推理服务负责。
 
 namespace tvlib {
 
@@ -80,7 +81,7 @@ double estimate_seconds(std::string_view text, double max_seconds = 1.0e9);
 // 模型缓存（默认开启）：同一个 models_dir / encoder / voice_dir 连续调用时，
 // 只有第一次会真正加载模型（几十秒），之后直接复用。调用方不需要关心这件事。
 //   * 并发调用会被串行化（推理本就是重负载，不要在多线程里同时调）；
-//   * 想自己管生命周期 / 想立刻回收内存 → 用 tvlib/engine.h 的 Engine；
+//   * 想自己管生命周期 / 想立刻回收内存 → 用下面的 Engine；
 //   * 想每次冷启动（做基准测试时）→ set_cache_enabled(false)。
 Result synthesize(const Request& req, const Events& events, std::stop_token stop = {});
 
@@ -105,7 +106,7 @@ void release_cache();
 //   * Engine      ：想显式控制「什么时候加载 / 什么时候释放 / 换模型换音色」时用。
 //
 // 线程模型：Engine 不是线程安全的，同一时刻只能有一个线程调用；
-// 需要在后台跑请用 tvlib/runner.h 的 Runner（它内部持有一个 Engine）。
+// 后台任务、停止令牌、事件队列与 UI 协议由推理服务（voc.inference.longcat）拥有。
 
 namespace tvlib {
 
@@ -147,77 +148,6 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
-};
-
-} // namespace tvlib
-
-// 推理线程封装：在后台跑 tvlib 的常驻引擎，把回调事件排队交给 UI / 主线程消费。
-//
-// Runner 内部持有一个 tvlib::Engine：同一个进程里连续生成时，模型只在第一次运行时加载，
-// 之后的运行直接复用（音色变化时只重新编码参考音）。
-
-namespace tvlib {
-
-struct Event {
-    enum class Kind { Log, Stage, Step, Plan, Chunk, Saved, Finished, Loaded };
-    Kind        kind      = Kind::Log;
-    Level       level     = Level::Info;    // Log
-    Stage       stage     = Stage::Idle;    // Stage
-    std::string text;                       // Log：日志行；Saved：wav 路径；Finished：错误信息
-    int         step      = 0;              // Step：当前步（1 起）
-    int         total     = 0;              // Step：总步数
-    int         chunks    = 0;              // Plan：总段数；Chunk：总段数
-    int         chunk     = 0;              // Chunk：当前段（1 起）
-    double      seconds   = 0.0;            // Step：单步耗时；Saved：音频时长；
-                                            // Plan：预计总时长；Chunk：本段预计时长
-    bool        ok        = false;          // Finished
-    bool        cancelled = false;          // Finished
-};
-
-struct Runner {
-    Runner() = default;
-    ~Runner();
-    Runner(const Runner&) = delete;
-    Runner& operator=(const Runner&) = delete;
-
-    // 只加载模型 / 编码音色（几十秒），不生成；已在忙时返回 false。
-    // 完成时推一个 Event::Kind::Loaded（ok/cancelled/text=错误信息）。
-    bool load(const Request& request);
-    bool load(const Request& request, bool discard_previous);
-    bool release_async();
-
-    // 启动一次生成；已在忙时返回 false。
-    // 要求模型/音色已由 load() 加载；与已加载状态不一致时结果直接报错（不会偷偷加载）。
-    bool start(const Request& request);
-    // 取走自上次调用以来的事件（主线程调用）
-    std::vector<Event> drain();
-    // 协作式取消：在下一个检查点（每步之间）退出，不会强杀
-    void cancel();
-
-    // 丢弃已加载的模型（换模型、或想立刻回收内存时调用）。
-    // 若正在运行，会先取消并等在途的生成线程结束。
-    void reset();
-
-    bool running() const { return running_.load(std::memory_order_acquire); }
-    bool loading() const { return loading_.load(std::memory_order_acquire); }
-    bool busy() const { return running() || loading(); }
-    bool loaded() const { return engine_.loaded(); }
-    Result result() const;
-
-private:
-    void run(Request request, std::stop_token token);
-    void load_run(Request request, std::stop_token token, bool discard_previous);
-    Events make_events();
-    void push(Event event);
-
-    std::thread       thread_;
-    std::stop_source  stop_;
-    mutable std::mutex mutex_;
-    std::deque<Event> queue_;
-    Result            result_{};
-    std::atomic<bool> running_{false};
-    std::atomic<bool> loading_{false};
-    Engine            engine_;   // 常驻：跨多次 start() 复用已加载的模型
 };
 
 } // namespace tvlib

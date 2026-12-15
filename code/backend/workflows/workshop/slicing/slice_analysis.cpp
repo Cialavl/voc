@@ -68,33 +68,35 @@ std::string preprocess(const PreprocessRequest &request, std::stop_token token, 
         options.format = "wav";
         options.bitrate = 192;
         options.aggression = 10;
+        options.device = uvr_device_value;
         set_phase("人声分离中：" + uvr_name);
         const auto progress = [&set_phase](const gsv::train::AudioBatchProgress &event) {
             if (!event.file.empty())
                 set_phase("人声分离中：" + wide_to_utf8(event.file.filename().wstring()));
         };
-        auto run_uvr_on = [&](const std::string &device) {
-            options.device = device;
-            return inference::separate(options, token, progress);
-        };
+        // R10：设备解析（模型种类 → 具体设备）与「仅自动模式回退」由增强服务完成，
+        // 工作流不再把 "auto" 原样交给模型，也不再把任意异常都归为「GPU 不可用」。
+        inference::EnhancementExecution execution;
         gsv::train::AudioBatchResult result;
         try {
-            result = run_uvr_on(uvr_device_value);
-            if (uvr_device_value == "auto" && (result.outputs == 0 || result.failed > 0)) {
-                set_phase("人声分离：GPU 不可用，回退 CPU");
-                result = run_uvr_on("cpu");
-            }
-        } catch (const std::exception &) {
-            if (uvr_device_value != "auto")
-                throw;
-            set_phase("人声分离：GPU 不可用，回退 CPU");
-            result = run_uvr_on("cpu");
+            result = inference::separate(options, token, progress, &execution);
+        } catch (const std::invalid_argument &error) {
+            // 参数/权重错误：不重试、不归因于设备。
+            throw std::invalid_argument("人声分离参数错误：" + std::string(error.what()));
+        } catch (const std::exception &error) {
+            if (token.stop_requested())
+                throw std::runtime_error("已取消人声分离");
+            throw std::runtime_error(std::format("人声分离失败（设备 {}）：{}",
+                execution.device.empty() ? options.device : execution.device, error.what()));
         }
+        if (execution.fallback)
+            set_phase("人声分离：已回退 " + execution.device + "（" + execution.fallback_reason + "）");
         if (token.stop_requested()) {
             throw std::runtime_error("已取消人声分离");
         }
         if (result.outputs == 0 || result.failed > 0) {
-            throw std::runtime_error("人声分离失败（输出 0 轨）");
+            throw std::runtime_error(std::format("人声分离失败（设备 {}：输出 {} 轨，失败 {} 个）",
+                execution.device.empty() ? options.device : execution.device, result.outputs, result.failed));
         }
         current = first_audio_file(vocal_dir);
         if (current.empty()) {
@@ -111,33 +113,33 @@ std::string preprocess(const PreprocessRequest &request, std::stop_token token, 
         options.inputs.push_back(to_path(current));
         options.output = to_path(denoise_dir);
         options.weights = to_path(denoise_weights);
+        options.device = denoise_device_value;
         set_phase("降噪中");
         const auto progress = [&set_phase](const gsv::train::AudioBatchProgress &event) {
             if (!event.file.empty())
                 set_phase("降噪中：" + wide_to_utf8(event.file.filename().wstring()));
         };
-        auto run_denoise_on = [&](const std::string &device) {
-            options.device = device;
-            return inference::denoise(options, token, progress);
-        };
+        // R10：同人声分离——自动设备由服务按 FRCRN 能力（CPU/CUDA）解析并只在自动模式回退。
+        inference::EnhancementExecution execution;
         gsv::train::AudioBatchResult result;
         try {
-            result = run_denoise_on(denoise_device_value);
-            if (denoise_device_value == "auto" && (result.outputs == 0 || result.failed > 0)) {
-                set_phase("降噪：GPU 不可用，回退 CPU");
-                result = run_denoise_on("cpu");
-            }
-        } catch (const std::exception &) {
-            if (denoise_device_value != "auto")
-                throw;
-            set_phase("降噪：GPU 不可用，回退 CPU");
-            result = run_denoise_on("cpu");
+            result = inference::denoise(options, token, progress, &execution);
+        } catch (const std::invalid_argument &error) {
+            throw std::invalid_argument("降噪参数错误：" + std::string(error.what()));
+        } catch (const std::exception &error) {
+            if (token.stop_requested())
+                throw std::runtime_error("已取消降噪");
+            throw std::runtime_error(std::format("降噪失败（设备 {}）：{}",
+                execution.device.empty() ? options.device : execution.device, error.what()));
         }
+        if (execution.fallback)
+            set_phase("降噪：已回退 " + execution.device + "（" + execution.fallback_reason + "）");
         if (token.stop_requested()) {
             throw std::runtime_error("已取消降噪");
         }
         if (result.outputs == 0 || result.failed > 0) {
-            throw std::runtime_error("降噪失败（输出 0 个文件）");
+            throw std::runtime_error(std::format("降噪失败（设备 {}：输出 {} 个文件，失败 {} 个）",
+                execution.device.empty() ? options.device : execution.device, result.outputs, result.failed));
         }
         current = first_audio_file(denoise_dir);
         if (current.empty()) {

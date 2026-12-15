@@ -1,7 +1,7 @@
 #include <cmath>
 #include <cstdio>
 import std;
-import tvlib.profile;
+import voc.longcat.profile;
 import voc.audio.buffer.audio_clip;
 import voc.audio.codec;
 import voc.workflows.workshop.project.slice_project;
@@ -73,6 +73,24 @@ std::string sanitize_name(std::string name) {
         if (ch == '\\' || ch == '/' || ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|')
             ch = '_';
     return name;
+}
+
+// GSV slices.list 以竖线分隔、逐行读取（参见 annotate.cpp 的同一条校验）：
+// 台词/说话人/语种里出现换行或竖线就会破坏清单结构，必须在写清单前拒绝。
+bool has_manifest_separator(std::string_view text) {
+    return text.find_first_of("\r\n|") != std::string_view::npos;
+}
+
+void record_failure(SliceExportReport& report, std::string path, std::string reason, std::string& error) {
+    if (error.empty()) error = reason;
+    ++report.failed;
+    report.failures.push_back(SliceExportFailure{std::move(path), std::move(reason)});
+}
+
+std::string summary_message(const SliceExportReport& report) {
+    if (report.failures.empty()) return "导出未提交";
+    if (report.failures.size() == 1) return report.failures.front().reason;
+    return std::format("{}（另有 {} 项失败）", report.failures.front().reason, report.failures.size() - 1);
 }
 
 void add_issue(SliceCut& cut, const char* code, const char* message, int severity) {
@@ -342,154 +360,337 @@ bool SliceProject::validate_export(std::string& error) const {
 }
 
 bool SliceProject::export_longcat(const std::string& root, const std::string& char_name, std::string& error) const {
+    SliceExportReport report;
+    const bool ok = export_longcat(root, char_name, error, report);
+    if (!ok && error.empty()) error = summary_message(report);
+    return ok;
+}
+
+bool SliceProject::export_longcat(const std::string& root, const std::string& char_name, std::string& error,
+    SliceExportReport& report) const {
+    report = {};
     if (!validate_export(error)) return false;
     const auto samples = this->samples();
     const std::string safe_char = sanitize_name(char_name.empty() ? character : char_name);
     const std::string base = path_join(root, safe_char);
     if (!ensure_tree(root)) {
-        error = "无法创建龙猫导出根目录：" + root;
+        record_failure(report, root, "无法创建龙猫导出根目录：" + root, error);
         return false;
     }
     if (!ensure_tree(base)) {
-        error = "无法创建角色目录：" + base;
+        record_failure(report, base, "无法创建角色目录：" + base, error);
         return false;
     }
+    std::vector<const SliceCut*> items;
+    for (const SliceCut& cut : cuts)
+        if (cut.end > cut.start) items.push_back(&cut);
+    report.total = static_cast<int>(items.size());
+    if (items.empty()) {
+        error = "没有可导出的音频区间";
+        return false;
+    }
+
     const std::string source_name = audio.source_path.empty() ? std::string("audio") : path_filename(audio.source_path);
-    try {
-    for (const SliceCut& cut : cuts) {
-        if (cut.end <= cut.start) continue;
-        const std::string name = sanitize_name(std::to_string(cut.id) + "_" + std::to_string(static_cast<int>(cut.start * 1000)) + "ms");
-        const std::string dir = path_join(base, name);
-        ensure_directory(dir);
+    // 全部切片先写临时文件；任一切片失败则整批放弃，上一个完整快照保持不变。
+    StagedOutput staged;
+    std::vector<std::string> created_dirs;
+    for (const SliceCut* item : items) {
+        const SliceCut& cut = *item;
         const std::size_t begin = static_cast<std::size_t>(sample(cut.start));
         const std::size_t end = static_cast<std::size_t>(sample(cut.end));
         if (end <= begin) continue;
-        std::vector<float> mono(samples.begin() + static_cast<std::ptrdiff_t>(begin), samples.begin() + static_cast<std::ptrdiff_t>(end));
-        vocsp::write_wav(path_join(dir, "source.wav"), mono, kEditRate);
-        std::ofstream text_file(to_path(path_join(dir, "source.txt")), std::ios::binary);
-        text_file << cut.text;
-        std::ofstream from_file(to_path(path_join(dir, "from.txt")), std::ios::binary);
-        from_file << "源: raw/" << safe_char << "/" << source_name << "\n"
-                  << "时间: [" << std::fixed << std::setprecision(6) << cut.start << "s-" << cut.end << "s]\nsamples@24000=" << begin << "," << end
-                  << (cut.approximate ? "\napproximate=1\n" : "\n")
-                  << "情绪: 切片\n场景: 工作台\n对齐置信度: " << std::setprecision(2) << cut.confidence << "\n";
-        if (cut.source_block > 0) from_file << "source_block=" << cut.source_block << "\n";
+        const std::string name = sanitize_name(std::to_string(cut.id) + "_" + std::to_string(static_cast<int>(cut.start * 1000)) + "ms");
+        const std::string dir = path_join(base, name);
+        const bool dir_existed = is_directory(dir);
+        if (!ensure_directory(dir)) {
+            record_failure(report, dir, "无法创建切片目录：" + dir, error);
+            break;
+        }
+        if (!dir_existed) created_dirs.push_back(dir);
+        try {
+            std::vector<float> mono(samples.begin() + static_cast<std::ptrdiff_t>(begin),
+                samples.begin() + static_cast<std::ptrdiff_t>(end));
+            const std::string wav_final = path_join(dir, "source.wav");
+            const std::string wav_staged = staged.staged_path(wav_final, error);
+            if (wav_staged.empty()) {
+                record_failure(report, dir, error, error);
+                break;
+            }
+            vocsp::write_wav(wav_staged, mono, kEditRate);
+            if (!staged.verify_staged(wav_final, error)) {
+                record_failure(report, wav_final, error, error);
+                break;
+            }
+            if (!staged.stage_text(path_join(dir, "source.txt"), cut.text, error)) {
+                record_failure(report, path_join(dir, "source.txt"), error, error);
+                break;
+            }
+            std::ostringstream from;
+            from << "源: raw/" << safe_char << "/" << source_name << "\n"
+                 << "时间: [" << std::fixed << std::setprecision(6) << cut.start << "s-" << cut.end << "s]\nsamples@24000=" << begin << "," << end
+                 << (cut.approximate ? "\napproximate=1\n" : "\n")
+                 << "情绪: 切片\n场景: 工作台\n对齐置信度: " << std::setprecision(2) << cut.confidence << "\n";
+            if (cut.source_block > 0) from << "source_block=" << cut.source_block << "\n";
+            if (!staged.stage_text(path_join(dir, "from.txt"), from.str(), error)) {
+                record_failure(report, path_join(dir, "from.txt"), error, error);
+                break;
+            }
+        } catch (const std::exception& e) {
+            record_failure(report, dir, std::string("导出龙猫切片失败：") + e.what(), error);
+            break;
+        }
+        ++report.staged;
     }
-        std::string json_error;
-        save_json(path_join(base, "cuts.json"), json_error);
-    } catch (const std::exception& e) {
-        error = std::string("导出龙猫切片失败：") + e.what();
-        return false;
+    if (report.failed == 0) {
+        const std::string cuts_path = path_join(base, "cuts.json");
+        const std::string json = to_json_text(error);
+        if (json.empty()) {
+            record_failure(report, cuts_path, error.empty() ? "无法序列化切点快照" : error, error);
+        } else if (!staged.stage_text(cuts_path, json, error)) {
+            record_failure(report, cuts_path, error, error);
+        } else if (!staged.commit(error)) {
+            record_failure(report, base, error, error);
+        } else {
+            report.committed = true;
+            report.manifest_written = true;
+            report.staged = report.total;
+        }
     }
-    return true;
+    if (!report.committed) {
+        staged.abandon();   // 清理本批临时文件；正式文件保持上一完整版本
+        for (auto it = created_dirs.rbegin(); it != created_dirs.rend(); ++it) {
+            std::error_code ignored;
+            std::filesystem::remove(to_path(*it), ignored);
+        }
+    }
+    return report.ok();
 }
 
 bool SliceProject::export_gsv(const std::string& root, const std::string& speaker, const std::string& lang,
     std::string& error) const {
+    SliceExportReport report;
+    const bool ok = export_gsv(root, speaker, lang, error, report);
+    if (!ok && error.empty()) error = summary_message(report);
+    return ok;
+}
+
+bool SliceProject::export_gsv(const std::string& root, const std::string& speaker, const std::string& lang,
+    std::string& error, SliceExportReport& report) const {
+    report = {};
     if (!validate_export(error)) return false;
     const auto samples = this->samples();
     if (!ensure_tree(root)) {
-        error = "无法创建 GSV 导出目录：" + root;
+        record_failure(report, root, "无法创建 GSV 导出目录：" + root, error);
         return false;
     }
-    std::ofstream list_file(to_path(path_join(root, "slices.list")), std::ios::binary);
-    if (!list_file) {
-        error = "无法写入 GSV 清单";
+    const std::string language_value = lang.empty() ? language : lang;
+    if (has_manifest_separator(speaker)) {
+        record_failure(report, path_join(root, "slices.list"),
+            "说话人包含清单分隔符（换行或竖线），请在切点面板修改角色名后再导出", error);
         return false;
     }
-    try {
-    for (const SliceCut& cut : cuts) {
-        if (cut.end <= cut.start) continue;
+    if (has_manifest_separator(language_value)) {
+        record_failure(report, path_join(root, "slices.list"),
+            "语种包含清单分隔符（换行或竖线），请修改工程语种后再导出", error);
+        return false;
+    }
+    std::vector<const SliceCut*> items;
+    for (const SliceCut& cut : cuts)
+        if (cut.end > cut.start) items.push_back(&cut);
+    report.total = static_cast<int>(items.size());
+    if (items.empty()) {
+        error = "没有可导出的音频区间";
+        return false;
+    }
+
+    // 音频与清单先全部写临时文件；任一失败整批放弃，避免留下与旧清单不一致的半套音频。
+    StagedOutput staged;
+    std::vector<std::string> rows;
+    for (const SliceCut* item : items) {
+        const SliceCut& cut = *item;
         const std::size_t begin = static_cast<std::size_t>(sample(cut.start));
         const std::size_t end = static_cast<std::size_t>(sample(cut.end));
         if (end <= begin) continue;
-        vocsp::AudioBuffer buffer;
-        buffer.sample_rate = kEditRate;
-        buffer.mono.assign(samples.begin() + static_cast<std::ptrdiff_t>(begin), samples.begin() + static_cast<std::ptrdiff_t>(end));
-        vocsp::resample_sinc(buffer, 32000);
-        const std::string name = sanitize_name(speaker) + "_" + std::to_string(cut.id) + ".wav";
-        const std::string wav_path = path_join(root, name);
-        vocsp::write_wav(wav_path, buffer.mono, buffer.sample_rate);
-        list_file << wav_path << "|" << speaker << "|" << (lang.empty() ? language : lang) << "|" << cut.text << "\n";
+        const std::string wav_path = path_join(root, sanitize_name(speaker) + "_" + std::to_string(cut.id) + ".wav");
+        if (has_manifest_separator(cut.text)) {
+            record_failure(report, std::format("第 {} 段", cut.id),
+                std::format("第 {} 段台词包含清单分隔符（换行或竖线），请在切点里修改后再导出", cut.id), error);
+            break;
+        }
+        try {
+            vocsp::AudioBuffer buffer;
+            buffer.sample_rate = kEditRate;
+            buffer.mono.assign(samples.begin() + static_cast<std::ptrdiff_t>(begin),
+                samples.begin() + static_cast<std::ptrdiff_t>(end));
+            vocsp::resample_sinc(buffer, 32000);
+            const std::string wav_staged = staged.staged_path(wav_path, error);
+            if (wav_staged.empty()) {
+                record_failure(report, wav_path, error, error);
+                break;
+            }
+            vocsp::write_wav(wav_staged, buffer.mono, buffer.sample_rate);
+            if (!staged.verify_staged(wav_path, error)) {
+                record_failure(report, wav_path, error, error);
+                break;
+            }
+            rows.push_back(std::format("{}|{}|{}|{}", wav_path, speaker, language_value, cut.text));
+        } catch (const std::exception& e) {
+            record_failure(report, wav_path, std::string("导出 GSV 音频失败：") + e.what(), error);
+            break;
+        }
+        ++report.staged;
     }
-        std::string json_error;
-        save_json(path_join(root, "cuts.json"), json_error);
-    } catch (const std::exception& e) {
-        error = std::string("导出 GSV 失败：") + e.what();
-        return false;
+    if (report.failed == 0) {
+        std::string list_text;
+        for (const auto& row : rows) list_text += row + "\n";
+        const std::string list_path = path_join(root, "slices.list");
+        const std::string cuts_path = path_join(root, "cuts.json");
+        const std::string json = to_json_text(error);
+        if (json.empty()) {
+            record_failure(report, cuts_path, error.empty() ? "无法序列化切点快照" : error, error);
+        } else if (!staged.stage_text(list_path, list_text, error)) {
+            record_failure(report, list_path, error, error);
+        } else if (!staged.stage_text(cuts_path, json, error)) {
+            record_failure(report, cuts_path, error, error);
+        } else if (!staged.commit(error)) {
+            record_failure(report, root, error, error);
+        } else {
+            report.committed = true;
+            report.manifest_written = true;
+            report.staged = report.total;
+        }
     }
-    return true;
+    if (!report.committed) staged.abandon();
+    return report.ok();
 }
 
 bool SliceProject::export_voice_pack(const std::string& voices_root, const std::string& char_name,
     int& written, std::string& error) const {
+    SliceExportReport report;
+    const bool ok = export_voice_pack(voices_root, char_name, written, error, report);
+    if (!ok && error.empty()) error = summary_message(report);
+    return ok;
+}
+
+bool SliceProject::export_voice_pack(const std::string& voices_root, const std::string& char_name,
+    int& written, std::string& error, SliceExportReport& report) const {
     written = 0;
+    report = {};
     if (!validate_export(error)) return false;
     const auto samples = this->samples();
     const std::string safe_char = sanitize_name(char_name.empty() ? character : char_name);
     if (!ensure_tree(voices_root)) {
-        error = "无法创建音色库目录：" + voices_root;
+        record_failure(report, voices_root, "无法创建音色库目录：" + voices_root, error);
+        return false;
+    }
+    std::vector<const SliceCut*> items;
+    for (const SliceCut& cut : cuts)
+        if (cut.end > cut.start) items.push_back(&cut);
+    report.total = static_cast<int>(items.size());
+    if (items.empty()) {
+        error = "没有可导出的音频区间";
         return false;
     }
     constexpr int kHop = 2048;
     constexpr int kOffset = 3;
     std::map<std::string, int> counters;
-    int failed = 0;
-    try {
-        for (const SliceCut& cut : cuts) {
-            if (cut.end <= cut.start) continue;
-            const std::size_t begin = static_cast<std::size_t>(sample(cut.start));
-            const std::size_t end = static_cast<std::size_t>(sample(cut.end));
-            if (end <= begin) continue;
-            std::vector<float> chunk(samples.begin() + static_cast<std::ptrdiff_t>(begin),
-                samples.begin() + static_cast<std::ptrdiff_t>(end));
-            vocsp::normalize_audio(chunk, kEditRate, vocsp::NormalizeOptions{});
+    std::vector<std::string> created_dirs;
+    // 每个音色包先写临时文件：profile.pt 写成功、文本全部写成功后才整批替换；
+    // 任一项失败则整批放弃，不留下半成品音色包（旧包保持原样）。
+    StagedOutput staged;
+    for (const SliceCut* item : items) {
+        const SliceCut& cut = *item;
+        const std::size_t begin = static_cast<std::size_t>(sample(cut.start));
+        const std::size_t end = static_cast<std::size_t>(sample(cut.end));
+        if (end <= begin) continue;
+        std::vector<float> chunk(samples.begin() + static_cast<std::ptrdiff_t>(begin),
+            samples.begin() + static_cast<std::ptrdiff_t>(end));
+        vocsp::normalize_audio(chunk, kEditRate, vocsp::NormalizeOptions{});
 
-            const auto tag = vocsp::classify_emotion(cut.text);
-            const std::string base = safe_char + "_" + tag.emotion + "_" + tag.scene;
-            int& counter = counters[base];
-            std::string name;
-            std::string voice_dir;
-            do {
-                ++counter;
-                name = counter == 1 ? base : base + "_" + std::to_string(counter);
-                voice_dir = path_join(voices_root, name);
-            } while (is_directory(voice_dir));
-            if (!ensure_tree(voice_dir)) {
-                ++failed;
-                continue;
-            }
-            try {
-                const auto info = tvlib::profile::write_profile(chunk, kHop, kOffset, path_join(voice_dir, "profile.pt"));
-                vocsp::write_wav(path_join(voice_dir, "source.wav"), chunk, kEditRate);
-                write_text_file(path_join(voice_dir, "source.txt"), cut.text + "\n");
-                const std::string source_name = audio.source_path.empty() ? std::string("audio") : path_filename(audio.source_path);
-                std::ostringstream from;
-                from << "源: raw/" << safe_char << "/" << source_name << "\n"
-                     << "时间: [" << std::fixed << std::setprecision(6) << cut.start << "s-" << cut.end << "s]\nsamples@24000=" << begin << "," << end
-                  << (cut.approximate ? "\napproximate=1\n" : "\n")
-                     << "情绪: " << tag.emotion << "\n场景: " << tag.scene
-                     << "\n对齐置信度: " << std::setprecision(2) << cut.confidence << "\n";
-                if (cut.source_block > 0) from << "source_block=" << cut.source_block << "\n";
-                from << "valid_samples=" << chunk.size() << "\npadding_samples=" << info.padding_samples << "\n";
-                write_text_file(path_join(voice_dir, "from.txt"), from.str());
-                std::string verify_error;
-                if (!tvlib::profile::verify_profile(path_join(voice_dir, "profile.pt"), info.frames, verify_error)) {
-                    ++failed;
-                    continue;
-                }
-                ++written;
-            } catch (const std::exception& e) {
-                ++failed;
-                if (error.empty()) error = name + "：" + e.what();
-            }
+        const auto tag = vocsp::classify_emotion(cut.text);
+        const std::string base = safe_char + "_" + tag.emotion + "_" + tag.scene;
+        int& counter = counters[base];
+        std::string name;
+        std::string voice_dir;
+        do {
+            ++counter;
+            name = counter == 1 ? base : base + "_" + std::to_string(counter);
+            voice_dir = path_join(voices_root, name);
+        } while (is_directory(voice_dir));
+        if (!ensure_tree(voice_dir)) {
+            record_failure(report, voice_dir, "无法创建音色包目录：" + voice_dir, error);
+            break;
         }
-    } catch (const std::exception& e) {
-        error = std::string("生成音色包失败：") + e.what();
-        return false;
+        created_dirs.push_back(voice_dir);
+        try {
+            const std::string profile_final = path_join(voice_dir, "profile.pt");
+            const std::string profile_staged = staged.staged_path(profile_final, error);
+            if (profile_staged.empty()) {
+                record_failure(report, voice_dir, error, error);
+                break;
+            }
+            const auto info = voc::longcat::profile::write_profile(chunk, kHop, kOffset, profile_staged);
+            if (!staged.verify_staged(profile_final, error)) {
+                record_failure(report, profile_final, error, error);
+                break;
+            }
+            std::string verify_error;
+            if (!voc::longcat::profile::verify_profile(profile_staged, info.frames, verify_error)) {
+                record_failure(report, profile_final, name + "：profile.pt 校验失败：" + verify_error, error);
+                break;
+            }
+            const std::string wav_final = path_join(voice_dir, "source.wav");
+            const std::string wav_staged = staged.staged_path(wav_final, error);
+            if (wav_staged.empty()) {
+                record_failure(report, voice_dir, error, error);
+                break;
+            }
+            vocsp::write_wav(wav_staged, chunk, kEditRate);
+            if (!staged.verify_staged(wav_final, error)) {
+                record_failure(report, wav_final, error, error);
+                break;
+            }
+            if (!staged.stage_text(path_join(voice_dir, "source.txt"), cut.text + "\n", error)) {
+                record_failure(report, path_join(voice_dir, "source.txt"), error, error);
+                break;
+            }
+            const std::string source_name = audio.source_path.empty() ? std::string("audio") : path_filename(audio.source_path);
+            std::ostringstream from;
+            from << "源: raw/" << safe_char << "/" << source_name << "\n"
+                 << "时间: [" << std::fixed << std::setprecision(6) << cut.start << "s-" << cut.end << "s]\nsamples@24000=" << begin << "," << end
+                 << (cut.approximate ? "\napproximate=1\n" : "\n")
+                 << "情绪: " << tag.emotion << "\n场景: " << tag.scene
+                 << "\n对齐置信度: " << std::setprecision(2) << cut.confidence << "\n";
+            if (cut.source_block > 0) from << "source_block=" << cut.source_block << "\n";
+            from << "valid_samples=" << chunk.size() << "\npadding_samples=" << info.padding_samples << "\n";
+            if (!staged.stage_text(path_join(voice_dir, "from.txt"), from.str(), error)) {
+                record_failure(report, path_join(voice_dir, "from.txt"), error, error);
+                break;
+            }
+        } catch (const std::exception& e) {
+            record_failure(report, voice_dir, name + "：" + e.what(), error);
+            break;
+        }
+        ++report.staged;
     }
-    if (failed > 0) error = "有 " + std::to_string(failed) + " 个切片生成失败" + (error.empty() ? "" : "：" + error);
-    return written > 0;
+    if (report.failed == 0) {
+        if (!staged.commit(error)) {
+            record_failure(report, voices_root, error, error);
+        } else {
+            report.committed = true;
+            report.manifest_written = true;
+            report.staged = report.total;
+            written = report.total;
+        }
+    }
+    if (!report.committed) {
+        staged.abandon();
+        for (auto it = created_dirs.rbegin(); it != created_dirs.rend(); ++it) {
+            std::error_code ignored;
+            std::filesystem::remove(to_path(*it), ignored);
+        }
+    }
+    return report.ok();
 }
 
 } // namespace voc

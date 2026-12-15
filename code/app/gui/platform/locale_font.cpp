@@ -8,7 +8,7 @@ import voc.gui.pages.gsv.gsv_i18n;
 
 namespace voc::ui {
 
-extern "C++" void configure_locale_font(Mk::MainWindow<Mk::window>& window) {
+extern "C++" void configure_locale_font(Mk::WindowCore& window) {
     wchar_t path[MAX_PATH]{};
     const auto length = GetWindowsDirectoryW(path, MAX_PATH);
     if (!length || length >= MAX_PATH) return;

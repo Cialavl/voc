@@ -1,0 +1,154 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 4,
+    "minor": 5,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "windows-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON",
+        "VOC_OUTPUT_ROOT": "${sourceDir}/out/artifacts/${presetName}"
+      }
+    },
+    {
+      "name": "default",
+      "displayName": "应用程序",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "VOC_BUILD_APP": "ON",
+        "VOC_TEST_GUI": "ON",
+        "SDL3_DIR": "C:/Cpp_Libs/mt/lib/Release/SDL3/cmake",
+        "Vulkan_ROOT": "C:/VulkanSDK/1.4.363.1"
+      }
+    },
+    {
+      "name": "backend",
+      "displayName": "后端开发",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "VOC_BUILD_APP": "OFF",
+        "VOC_TEST_GUI": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "build-base",
+      "hidden": true,
+      "jobs": 4
+    },
+    {
+      "name": "default",
+      "displayName": "构建应用",
+      "inherits": "build-base",
+      "configurePreset": "default",
+      "targets": ["all"]
+    },
+    {
+      "name": "checks",
+      "displayName": "构建测试",
+      "inherits": "build-base",
+      "configurePreset": "default",
+      "targets": ["voc_checks"]
+    },
+    {
+      "name": "install",
+      "displayName": "安装应用",
+      "inherits": "build-base",
+      "configurePreset": "default",
+      "targets": ["install"]
+    },
+    {
+      "name": "backend",
+      "displayName": "构建后端",
+      "inherits": "build-base",
+      "configurePreset": "backend",
+      "targets": ["all"]
+    },
+    {
+      "name": "backend-checks",
+      "displayName": "构建测试",
+      "inherits": "build-base",
+      "configurePreset": "backend",
+      "targets": ["voc_checks"]
+    },
+    {
+      "name": "sdk",
+      "displayName": "安装 SDK",
+      "inherits": "build-base",
+      "configurePreset": "backend",
+      "targets": ["tvlib_install"]
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "test-base",
+      "hidden": true,
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "jobs": 4,
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "default",
+      "displayName": "常规测试",
+      "inherits": "test-base",
+      "configurePreset": "default",
+      "filter": {
+        "exclude": {
+          "name": "^deployment\\.gui$"
+        }
+      }
+    },
+    {
+      "name": "full",
+      "displayName": "完整测试",
+      "inherits": "test-base",
+      "configurePreset": "default"
+    },
+    {
+      "name": "backend",
+      "displayName": "后端测试",
+      "inherits": "test-base",
+      "configurePreset": "backend"
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "verify",
+      "displayName": "完整验证",
+      "steps": [
+        { "type": "configure", "name": "default" },
+        { "type": "build", "name": "default" },
+        { "type": "build", "name": "checks" },
+        { "type": "test", "name": "full" }
+      ]
+    },
+    {
+      "name": "release",
+      "displayName": "发布应用",
+      "steps": [
+        { "type": "configure", "name": "default" },
+        { "type": "build", "name": "default" },
+        { "type": "build", "name": "checks" },
+        { "type": "test", "name": "full" },
+        { "type": "build", "name": "install" }
+      ]
+    }
+  ]
+}

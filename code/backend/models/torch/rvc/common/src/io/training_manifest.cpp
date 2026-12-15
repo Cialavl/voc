@@ -1,3 +1,10 @@
+// RVC 数据集清单（manifest / multispeaker_manifest / stage record）的 JSON 编解码器。
+//
+// 层次（R19）：这是序列化适配器，不是训练业务规则。源码放在 models/torch/rvc/common/src/io/，
+// 由独立目标 voc_rvc_manifest 拥有（Boost.JSON 只在本文件与 voc_json 里出现），使
+// code/backend/training/ 目录满足“训练层不直接包含 LibTorch/ATen/c10/Boost”的约束；
+// 训练业务只通过模块 voc.data.rvc_manifest 的接口（compute/rvc/manifest.ixx）使用清单。
+// 迁移前本文件位于 training/torch/rvc/common/，训练的 CD 目标并没有链接 Boost。
 module;
 #include <boost/json.hpp>
 #include <cstdint>

@@ -1,6 +1,7 @@
 export module voc.gui.pages.gsv.synthesis;
 import std;
 import mkui;
+import voc.gui.pages.gsv.gsv_i18n;
 import voc.gui.desktop_state;
 export import voc.gui.components;
 export import voc.gui.pages.gsv.data_tools.annotation.page_gsv_annotation;
@@ -16,162 +17,251 @@ export extern "C++" {
 
 namespace voc::ui {
 
-struct GsvSynthesisPageLayout {
-	// 采样参数行：左侧固定宽标签 + 右侧滑条（数值显示在滑条内，避免再占一行）
-	using TopKRow = mk::HBox<mk::Id("gsvTopKRow"),
-		mk::Label<mk::Id("gsvTopKLabel")>,
-		mk::SliderInt<mk::Id("gsvTopK")>>;
-	using TopPRow = mk::HBox<mk::Id("gsvTopPRow"),
-		mk::Label<mk::Id("gsvTopPLabel")>,
-		mk::SliderF<mk::Id("gsvTopP")>>;
-	using TemperatureRow = mk::HBox<mk::Id("gsvTemperatureRow"),
-		mk::Label<mk::Id("gsvTemperatureLabel")>,
-		mk::SliderF<mk::Id("gsvTemperature")>>;
-	using RepetitionRow = mk::HBox<mk::Id("gsvRepetitionRow"),
-		mk::Label<mk::Id("gsvRepetitionLabel")>,
-		mk::SliderF<mk::Id("gsvRepetition")>>;
-	using FragmentRow = mk::HBox<mk::Id("gsvFragmentRow"),
-		mk::Label<mk::Id("gsvFragmentLabel")>,
-		mk::SliderF<mk::Id("gsvFragment")>>;
-	using SpeedRow = mk::HBox<mk::Id("gsvSpeedRow"),
-		mk::Label<mk::Id("gsvSpeedLabel")>,
-		mk::SliderF<mk::Id("gsvSpeed")>>;
-	using SeedRow = mk::HBox<mk::Id("gsvSeedRow"),
-		mk::Label<mk::Id("gsvSeedLabel")>,
-		mk::SliderInt<mk::Id("gsvSeed")>>;
+namespace gsv_ui {
+using namespace Mk::ui;
+using Mk::ui::button;
+using Mk::ui::card;
+using forms::formWithResults;
 
-	// —— 官方 TTS.run / WebUI 高级参数（INTEGRATION G19/G20/G23/G24/G25；默认折叠）——
-	using BatchRow = mk::HBox<mk::Id("gsvBatchRow"),
-		mk::Label<mk::Id("gsvBatchLabel")>, mk::SliderInt<mk::Id("gsvBatchSize")>,
-		mk::Label<mk::Id("gsvBatchThrLabel")>, mk::SliderF<mk::Id("gsvBatchThreshold")>>;
-	using BatchToggleRow = mk::HBox<mk::Id("gsvBatchToggleRow"),
-		mk::CheckBox<mk::Id("gsvSplitBucket")>,
-		mk::CheckBox<mk::Id("gsvReturnFragment")>,
-		mk::CheckBox<mk::Id("gsvSemanticStream")>,
-		mk::CheckBox<mk::Id("gsvFlashAttention")>,
-		mk::CheckBox<mk::Id("gsvCudaGraph")>>;
-	using CacheDitRow = mk::HBox<mk::Id("gsvCacheDitRow"),
-		mk::Label<mk::Id("gsvCacheDitLabel")>, mk::Combo<mk::Id("gsvCacheDit")>>;
-	using CacheDitParamsRow = mk::HBox<mk::Id("gsvCacheDitParamsRow"),
-		mk::Label<mk::Id("gsvCacheFnLabel")>, mk::SliderInt<mk::Id("gsvCacheFn")>,
-		mk::Label<mk::Id("gsvCacheThrLabel")>, mk::SliderF<mk::Id("gsvCacheThr")>>;
-	using CacheDitParamsRow2 = mk::HBox<mk::Id("gsvCacheDitParamsRow2"),
-		mk::Label<mk::Id("gsvCacheWarmupLabel")>, mk::SliderInt<mk::Id("gsvCacheWarmup")>,
-		mk::Label<mk::Id("gsvCacheDsLabel")>, mk::SliderInt<mk::Id("gsvCacheDs")>>;
-	using AdvancedCol = mk::VBox<mk::Id("gsvAdvancedCol"),
-		BatchRow, BatchToggleRow, CacheDitRow, CacheDitParamsRow, CacheDitParamsRow2>;
-	using Advanced = mk::Collapsing<mk::Id("gsvAdvanced"), AdvancedCol>;
+inline auto topKRowUI() {
+    return row("gsvTopKRow"_id).children(
+        label("gsvTopKLabel"_id, ""),
+        sliderInt("gsvTopK"_id));
+}
 
-	using ModeRow = mk::HBox<mk::Id("gsvModeRow"),
-		mk::Label<mk::Id("gsvVersionLabel")>,
-		mk::Combo<mk::Id("gsvVersion")>,
-		mk::Label<mk::Id("gsvDeviceLabel")>,
-		mk::Combo<mk::Id("gsvDevice")>>;
+inline auto topPRowUI() {
+    return row("gsvTopPRow"_id).children(label("gsvTopPLabel"_id, ""), sliderF("gsvTopP"_id));
+}
 
-	using Fp16Row = mk::HBox<mk::Id("gsvFp16Row"),
-		mk::Label<mk::Id("gsvFp16Label")>,
-		mk::Combo<mk::Id("gsvFp16")>>;
-	using LanguageRow = mk::HBox<mk::Id("gsvLanguageRow"),
-		mk::Label<mk::Id("gsvLanguageLabel")>, mk::Combo<mk::Id("gsvLanguage")>,
-		mk::Label<mk::Id("gsvRefLanguageLabel")>, mk::Combo<mk::Id("gsvRefLanguage")>>;
+inline auto temperatureRowUI() {
+    return row("gsvTemperatureRow"_id).children(
+        label("gsvTemperatureLabel"_id, ""),
+        sliderF("gsvTemperature"_id));
+}
 
-	using SplitRow = mk::HBox<mk::Id("gsvSplitRow"),
-		mk::Label<mk::Id("gsvSplitLabel")>,
-		mk::Combo<mk::Id("gsvSplit")>,
-		mk::Label<mk::Id("gsvStepsLabel")>,
-		mk::Combo<mk::Id("gsvSteps")>,
-		mk::Label<mk::Id("gsvCfgLabel")>,
-		mk::Combo<mk::Id("gsvCfg")>>;
+inline auto repetitionRowUI() {
+    return row("gsvRepetitionRow"_id).children(
+        label("gsvRepetitionLabel"_id, ""),
+        sliderF("gsvRepetition"_id));
+}
 
-	using Actions = mk::HBox<mk::Id("gsvActions"),
-		mk::Button<mk::Id("gsvRun")>,
-		mk::Button<mk::Id("gsvCancel")>,
-		mk::Button<mk::Id("gsvOpenOut")>>;
+inline auto fragmentRowUI() {
+    return row("gsvFragmentRow"_id).children(
+        label("gsvFragmentLabel"_id, ""),
+        sliderF("gsvFragment"_id));
+}
 
-	using WeightRow = mk::HBox<mk::Id("gsvWeightRow"),
-		mk::Combo<mk::Id("gsvWeightType")>,
-		PathRow<mk::Id("gsvWeightFile")>>;
-	// —— 权重目录枚举（官方 config.py:100-135 的「扫描权重目录生成下拉」；与手选文件双入口）——
-	using WeightPickRow = mk::HBox<mk::Id("gsvWeightPickRow"),
-		mk::Combo<mk::Id("gsvWeightPreset")>,
-		mk::Button<mk::Id("gsvWeightRefresh")>>;
+inline auto speedRowUI() {
+    return row("gsvSpeedRow"_id).children(
+        label("gsvSpeedLabel"_id, ""),
+        sliderF("gsvSpeed"_id));
+}
 
-	using ParamsCol = mk::VBox<mk::Id("gsvParamsCol"),
-		SectionTitle<mk::Id("gsvParamsTitle")>,
-		PathRow<mk::Id("gsvModels")>,
-		WeightRow,
-		WeightPickRow,
-		ModeRow,
-		Fp16Row,
-		LanguageRow,
-		PathRow<mk::Id("gsvRef")>,
-		mk::Label<mk::Id("gsvRefTextLabel")>,
-		mk::InputTextString<mk::Id("gsvRefText")>,
-		mk::Label<mk::Id("gsvTextLabel")>,
-		mk::TextWrapped<mk::Id("gsvTextSummary")>,
-		SplitRow,
-		TopKRow,
-		TopPRow,
-		TemperatureRow,
-		RepetitionRow,
-		FragmentRow,
-		SpeedRow,
-		SeedRow,
-		Advanced,
-		mk::TextWrapped<mk::Id("gsvHint")>,
-		mk::Spacer<mk::Id("gsvParamsFill")>>;
+inline auto seedRowUI() {
+    return row("gsvSeedRow"_id).children(
+        label("gsvSeedLabel"_id, ""),
+        sliderInt("gsvSeed"_id));
+}
 
-	using DoneRow = mk::HBox<mk::Id("gsvDoneRow"),
-		mk::Button<mk::Id("gsvPlay")>,
-		mk::Button<mk::Id("gsvOpenDir")>>;
+inline auto batchRowUI() {
+    return row("gsvBatchRow"_id).children(
+        label("gsvBatchLabel"_id, ""),
+        sliderInt("gsvBatchSize"_id),
+        label("gsvBatchThrLabel"_id, ""),
+        sliderF("gsvBatchThreshold"_id));
+}
 
-	using ParamsBody = FormWithResults<mk::Id("gsvParamsBody"), mk::Id("gsvParamsScroll"), ParamsCol, Actions, DoneRow>;
+inline auto batchToggleRowUI() {
+    return row("gsvBatchToggleRow"_id).children(
+        checkBox("gsvSplitBucket"_id),
+        checkBox("gsvReturnFragment"_id),
+        checkBox("gsvSemanticStream"_id),
+        checkBox("gsvFlashAttention"_id),
+        checkBox("gsvCudaGraph"_id));
+}
 
-	// 「待合成文本」子界面：独立的全宽编辑页，进入后隐藏参数/状态两列，避免长文本挤在参数卡里。
-	using TextEditorActions = mk::HBox<mk::Id("gsvTextEditorActions"),
-		mk::Button<mk::Id("gsvTextEditorClear")>,
-		mk::Button<mk::Id("gsvTextEditorPaste")>,
-		mk::Spacer<mk::Id("gsvTextEditorActionsGrow")>,
-		mk::Button<mk::Id("gsvTextEditorDone")>>;
-	using TextEditorHead = mk::HBox<mk::Id("gsvTextEditorHead"),
-		SectionTitle<mk::Id("gsvTextEditorTitle")>,
-		mk::Spacer<mk::Id("gsvTextEditorHeadGrow")>,
-		mk::Label<mk::Id("gsvTextEditorCount")>>;
-	using TextEditorCol = mk::VBox<mk::Id("gsvTextEditorCol"),
-		TextEditorHead,
-		mk::InputTextMultiline<mk::Id("gsvTextEditorInput"), 8192>,
-		TextEditorActions>;
-	using TextEditorCard = mk::Card<mk::Id("gsvTextEditorCard"), TextEditorCol>;
+inline auto cacheDitRowUI() {
+    return row("gsvCacheDitRow"_id).children(
+        label("gsvCacheDitLabel"_id, "cache-dit"),
+        combo("gsvCacheDit"_id));
+}
 
-	// 语音合成页内的两个 Tab：合成参数 / 待合成文本
-	using SynthTabs = mk::HBox<mk::Id("gsvSynthTabs"),
-		mk::Button<mk::Id("gsvSynthParamsTab")>,
-		mk::Button<mk::Id("gsvSynthTextTab")>>;
+inline auto cacheDitParamsRowUI() {
+    return row("gsvCacheDitParamsRow"_id).children(
+        label("gsvCacheFnLabel"_id, ""),
+        sliderInt("gsvCacheFn"_id),
+        label("gsvCacheThrLabel"_id, ""),
+        sliderF("gsvCacheThr"_id));
+}
 
-	using Root = mk::HBox<mk::Id("gsvRoot"),
-		mk::Card<mk::Id("gsvParamsCard"), ParamsBody>>;
+inline auto cacheDitParamsRow2UI() {
+    return row("gsvCacheDitParamsRow2"_id).children(
+        label("gsvCacheWarmupLabel"_id, ""),
+        sliderInt("gsvCacheWarmup"_id),
+        label("gsvCacheDsLabel"_id, ""),
+        sliderInt("gsvCacheDs"_id));
+}
 
-};
+inline auto advancedColUI() {
+    return column("gsvAdvancedCol"_id).children(
+        batchRowUI(),
+        batchToggleRowUI(),
+        cacheDitRowUI(),
+        cacheDitParamsRowUI(),
+        cacheDitParamsRow2UI());
+}
 
-} // namespace voc::ui
+inline auto advancedUI() {
+    return collapsing("gsvAdvanced"_id, advancedColUI());
+}
 
-// GPT-SoVITS v5 语音合成页（mkui/wg2 控件树）
-//
-// 结构：根 HBox = 左卡（模型/参考音/文本/采样参数/操作）
-//                + 右卡（进度 / 阶段 / 结果 / 日志）。
-// 引擎来自 gsv_cpp 的 gsv_engine（进程内静态库，后台线程 gsv::Runner）。
-//
-// 页面只负责：路径选择（文件对话框）、文本编辑、采样参数滑条、按钮事件、状态展示；
-// 加载/参考音编码/生成的状态机在 DesktopApp::start_gsv()/poll_gsv()（app.cpp）。
-//
-// 采样参数（与官方 WebUI/API 对齐）：
-//   top_k / top_p / temperature / repetition_penalty / speed / fragment_interval / seed 直接可调；
-//   sample_steps / cfg_rate 在 CFM 采样时生效，默认项映射到 Request 的 0 / NaN。
+inline auto modeRowUI() {
+    return row("gsvModeRow"_id).children(
+        label("gsvVersionLabel"_id, ""),
+        combo("gsvVersion"_id),
+        label("gsvDeviceLabel"_id, ""),
+        combo("gsvDevice"_id));
+}
 
-namespace voc::ui {
+inline auto fp16RowUI() {
+    return row("gsvFp16Row"_id).children(label("gsvFp16Label"_id, ""), combo("gsvFp16"_id));
+}
+
+inline auto languageRowUI() {
+    return row("gsvLanguageRow"_id).children(
+        label("gsvLanguageLabel"_id, ""),
+        combo("gsvLanguage"_id),
+        label("gsvRefLanguageLabel"_id, ""),
+        combo("gsvRefLanguage"_id));
+}
+
+inline auto splitRowUI() {
+    return row("gsvSplitRow"_id).children(
+        label("gsvSplitLabel"_id, ""),
+        combo("gsvSplit"_id));
+}
+
+inline auto samplingRowUI() {
+    return row("gsvSamplingRow"_id).children(
+        label("gsvStepsLabel"_id, ""),
+        combo("gsvSteps"_id),
+        label("gsvCfgLabel"_id, ""),
+        combo("gsvCfg"_id));
+}
+
+inline auto actionsUI() {
+    return row("gsvActions"_id).children(
+        button("gsvRun"_id, gsv_caption("开始生成", "合成语音")),
+        button("gsvCancel"_id, gsv_caption("取消", "终止合成")),
+        button("gsvOpenOut"_id, gsv_caption("输出目录", "输出文件夹路径")));
+}
+
+inline auto weightRowUI() {
+    return row("gsvWeightRow"_id).children(
+        combo("gsvWeightType"_id),
+        customWidget("gsvWeightFile"_id, [] { return PathRow{}; }));
+}
+
+inline auto weightPickRowUI() {
+    return row("gsvWeightPickRow"_id).children(
+        combo("gsvWeightPreset"_id),
+        button("gsvWeightRefresh"_id, gsv_caption("刷新", "刷新模型路径")));
+}
+
+inline auto paramsColUI() {
+    return column("gsvParamsCol"_id).children(
+        customWidget("gsvParamsTitle"_id, [] { return SectionTitle{}; }),
+        customWidget("gsvModels"_id, [] { return PathRow{}; }),
+        weightRowUI(),
+        weightPickRowUI(),
+        modeRowUI(),
+        fp16RowUI(),
+        languageRowUI(),
+        customWidget("gsvRef"_id, [] { return PathRow{}; }),
+        label("gsvRefTextLabel"_id, gsv_caption("参考文本（与参考音频内容一致）", "参考音频的文本")),
+        inputTextString("gsvRefText"_id),
+        label("gsvTextLabel"_id, gsv_caption("待合成文本", "需要合成的文本")),
+        textWrapped("gsvTextSummary"_id),
+        splitRowUI(),
+        samplingRowUI(),
+        topKRowUI(),
+        topPRowUI(),
+        temperatureRowUI(),
+        repetitionRowUI(),
+        fragmentRowUI(),
+        speedRowUI(),
+        seedRowUI(),
+        advancedUI(),
+        textWrapped("gsvHint"_id),
+        spacer("gsvParamsFill"_id));
+}
+
+inline auto doneRowUI() {
+    return row("gsvDoneRow"_id).children(button("gsvPlay"_id, gsv_caption("试听结果")), button("gsvOpenDir"_id, gsv_caption("打开输出目录")));
+}
+
+inline auto paramsBodyUI() {
+    return formWithResults("gsvParamsBody"_id, "gsvParamsScroll"_id,
+        paramsColUI(),
+        actionsUI(),
+        doneRowUI());
+}
+
+inline auto textEditorActionsUI() {
+    return row("gsvTextEditorActions"_id).children(
+        button("gsvTextEditorClear"_id, gsv_caption("清空")),
+        button("gsvTextEditorPaste"_id, gsv_caption("粘贴")),
+        spacer("gsvTextEditorActionsGrow"_id),
+        button("gsvTextEditorDone"_id, gsv_caption("返回参数")));
+}
+
+inline auto textEditorHeadUI() {
+    return row("gsvTextEditorHead"_id).children(
+        customWidget("gsvTextEditorTitle"_id, [] { return SectionTitle{}; }),
+        spacer("gsvTextEditorHeadGrow"_id),
+        label("gsvTextEditorCount"_id, ""));
+}
+
+inline auto textEditorColUI() {
+    return column("gsvTextEditorCol"_id).children(
+        textEditorHeadUI(),
+        widget<mk::InputTextMultiline<"gsvTextEditorInput", 8192>>(),
+        textEditorActionsUI());
+}
+
+inline auto textEditorCardUI() {
+    return card("gsvTextEditorCard"_id).child(textEditorColUI());
+}
+
+inline auto synthTabsUI() {
+    return row("gsvSynthTabs"_id).children(
+        button("gsvSynthParamsTab"_id, gsv_caption("合成参数")),
+        button("gsvSynthTextTab"_id, gsv_caption("待合成文本", "编辑需要合成的文本")));
+}
+
+inline auto layout() {
+    return row("gsvRoot"_id).children(card("gsvParamsCard"_id).child(paramsBodyUI()));
+}
+
+inline auto dataViewsUI() {
+    return row("gsvDataViews"_id).children(
+        button("gsvSliceView"_id, gsv_caption("音频切片", "语音切分")),
+        button("gsvUvrView"_id, "UVR5"),
+        button("gsvDenoiseView"_id, gsv_caption("降噪", "语音降噪")),
+        button("gsvAsrView"_id, gsv_caption("语音识别", "语音识别")),
+        button("gsvAnnotationView"_id, gsv_caption("标注校对", "语音文本校对标注工具")),
+        button("gsvPrepareView"_id, gsv_caption("数据集准备", "训练集格式化工具")));
+}
+
+} // namespace gsv_ui
 
 struct GsvPage {
-	static constexpr auto id = mk::Id("gsvPage");
+    static constexpr int destination = screen::Gsv;
+
+    GsvPage();
+    GsvPage(const GsvPage&) = delete;
+    GsvPage& operator=(const GsvPage&) = delete;
+    ~GsvPage();
 
 	DesktopApp* app = nullptr;
 
@@ -207,15 +297,11 @@ struct GsvPage {
 	bool rescan_weight_candidates_ = false;             // 「刷新」按钮：下一帧重扫权重目录
 	std::string weight_preset_root_;                    // 上次枚举对应的 gsv_root（工程移动后重扫）
 
-	GsvSynthesisPageLayout::Root root;
-	GsvSynthesisPageLayout::SynthTabs synth_tabs_;
-	GsvSynthesisPageLayout::TextEditorCard text_editor_;
+	decltype(Mk::ui::part(gsv_ui::layout())) root{gsv_ui::layout()};
+	decltype(Mk::ui::part(gsv_ui::synthTabsUI())) synth_tabs_{gsv_ui::synthTabsUI()};
+	decltype(Mk::ui::part(gsv_ui::textEditorCardUI())) text_editor_{gsv_ui::textEditorCardUI()};
 	int synth_tab_ = 0;   // 0 = 合成参数，1 = 待合成文本
-	using DataViews = mk::HBox<mk::Id("gsvDataViews"), mk::Button<mk::Id("gsvSliceView")>,
-		mk::Button<mk::Id("gsvUvrView")>, mk::Button<mk::Id("gsvDenoiseView")>,
-		mk::Button<mk::Id("gsvAsrView")>, mk::Button<mk::Id("gsvAnnotationView")>,
-		mk::Button<mk::Id("gsvPrepareView")>>;
-	DataViews data_views;
+	decltype(Mk::ui::part(gsv_ui::dataViewsUI())) data_views{gsv_ui::dataViewsUI()};
 	GsvSlicePanel slice_panel;
 	GsvEnhancePanel enhance_panel;
 	GsvAsrPanel asr_panel;
@@ -228,7 +314,20 @@ struct GsvPage {
 	DataTool data_tool = DataTool::Slice;
 	Mk::wg2::ChromeSlot chromeSlot{};
 
-	explicit GsvPage(DesktopApp& a);
+    void visitChildren(auto visit) {
+        visit(root);
+        visit(synth_tabs_);
+        visit(text_editor_);
+        visit(data_views);
+        visit(slice_panel);
+        visit(enhance_panel);
+        visit(asr_panel);
+        visit(annotation_panel);
+        visit(prepare_panel);
+        visit(training_panel);
+    }
+
+	void bind(DesktopApp& a, AnnotationEditor& editor);
 	void draw(const Rect& r);
 	void leave();
 	void rescan_weights(DesktopApp& a);

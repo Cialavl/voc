@@ -74,6 +74,11 @@ typedef struct VocGpuWhisperDecodeOptions {
     VocGpuToken* tokens, int max_tokens, int* out_token_count, char* err, std::size_t err_size);
 // 输入必须 16 kHz 单声道 float。text/out_text_len 返回整段转写；
 // tokens 数组写入 token 级时间戳（可传 nullptr / 0 表示不要）。
+// voc_gpu_whisper_transcribe_ex 返回码补充约定：
+//   0 成功；-4 文本或语言输出缓冲不足（不因 token 缓冲不足返回 -4）；
+//   -5 token 输出缓冲不足：out_token_count 写入所需 token 总数，不写部分 tokens；
+//       调用方必须忽略本次尝试已写入的文本/语言等全部输出，扩容后整次重试。
+//   其它负数为解码错误，错误文本写入 err。
  int voc_gpu_whisper_transcribe(void* handle, const float* mono_16k, int samples,
                                            const char* language,
                                            char* out_text, std::size_t out_text_size, int* out_text_len,

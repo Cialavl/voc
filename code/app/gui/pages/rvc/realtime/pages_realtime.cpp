@@ -2,7 +2,7 @@
 // 引擎与线程在 src/audio/realtime_host（DesktopApp::start_realtime / poll_realtime 驱动）。
 //
 // 布局约定（与其它页一致）：控件是持久化静态树，卡片内用 ScrollArea；
-// 行内控件通过 HBox.at<Id>() 逐层取；数值滑条绑定 AppConfig 字段或页面 shadow。
+// 行内控件通过 静态 ID 下标 逐层取；数值滑条绑定 AppConfig 字段或页面 shadow。
 import std;
 import mkui;
 import voc.gui.desktop_state;
@@ -15,6 +15,7 @@ import voc.audio.devices;
 import voc.foundation.paths;
 
 namespace voc::ui {
+using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;
 
@@ -27,27 +28,8 @@ const char* const kF0Items[3] = {"rmvpe（默认，稳定）", "pm（Praat AC）
 // 官方 realtime_gui.py:391-410：输入监听 im / 输出变声 vc，默认 vc。
 const char* const kModeItems[2] = {"输出变声（vc，官方默认）", "输入监听（im）"};
 
-WidgetStyle path_button_style(float fs) {
-	const Palette& p = pal();
-	WidgetStyle style;
-	style.rounding = fs * 0.45f;
-	style.borderSize = 1.0f;
-	style.padding = Vec2{fs * 1.30f, fs * 0.50f};
-	style.background = p.hover;
-	style.hovered = Vec4{p.hover.x, p.hover.y, p.hover.z, p.hover.w * 1.9f};
-	style.active = Vec4{p.hover.x, p.hover.y, p.hover.z, p.hover.w * 2.6f};
-	style.border = p.border;
-	style.text = p.text_muted;
-	return style;
-}
-
 std::string format_rate(int rate) {
 	return rate > 0 ? std::to_string(rate) + " Hz" : std::string("未知");
-}
-
-template<class W>
-void set_text_color(W& widget, const Vec4& color) {
-	styleOf(widget).text = color;
 }
 
 } // namespace
@@ -68,7 +50,11 @@ int RealtimePage::preferred_index(const std::vector<std::string>& items,
 	return 0;
 }
 
-RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
+RealtimePage::RealtimePage() = default;
+RealtimePage::~RealtimePage() = default;
+
+void RealtimePage::bind(DesktopApp& a) {
+	app = &a;
 
 	// 数值 shadow（cfg 里是 double，滑条绑定 float）
 	block_time_ = static_cast<float>(a.cfg.rt_block_time);
@@ -78,22 +64,22 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 
 	root.marginX = 0.0f;
 	root.marginY = 0.0f;
-	setStretch(root.at<Id("rtParamsCard")>(), 1.0f);
+	setStretch(root["rtParamsCard"_id], 1.0f);
 
 	// ============================ 左卡：参数 ============================
 	{
-		auto& card = root.at<Id("rtParamsCard")>();
-		auto& col = card.child.at<Id("rtParamsRoot"), Id("rtParamsScroll"), Id("rtParamsCol")>();
+		auto& card = root["rtParamsCard"_id];
+		auto& col = card["rtParamsBody"_id]["rtParamsRoot"_id]["rtParamsScroll"_id]["rtParamsCol"_id];
 
-		auto& title = col.at<Id("rtTitle")>();
+		auto& title = col["rtTitle"_id];
 		title.title = "实时变声";
 		title.subtitle = "RVC 实时变声和 TorchGate 降噪";
 
-		auto& model_title = col.at<Id("rtModelTitle")>();
+		auto& model_title = col["rtModelTitle"_id];
 		model_title.title = "模型";
 		model_title.subtitle = "留空沿用「变声」页模型；索引留空 = 按官方规则自动匹配 added";
 
-		auto& model = col.at<Id("rtModel")>();
+		auto& model = col["rtModel"_id];
 		model.label = "RVC 模型（.pth）";
 		model.valueFn = [&a] {
 			const std::string& path = a.cfg.rt_model.empty() ? a.cfg.rvc_model : a.cfg.rt_model;
@@ -102,7 +88,7 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 		};
 		model.showOpen = false;
 		model.onBrowse = [&a] {
-			dialogs().pick_file([&a](const std::string& path) {
+			a.files.pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
 				if (path_extension(path) != ".pth") {
 					a.toast("请选择 .pth 模型");
@@ -114,14 +100,14 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 			}, "选择实时变声 RVC 模型", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
 		};
 
-		auto& index = col.at<Id("rtIndex")>();
+		auto& index = col["rtIndex"_id];
 		index.label = "索引 .index（留空 = 自动匹配 added 索引）";
 		index.valueFn = [&a] {
 			return a.cfg.rt_index.empty() ? std::string("（自动匹配）") : a.cfg.rt_index;
 		};
 		index.showOpen = false;
 		index.onBrowse = [&a] {
-			dialogs().pick_file([&a](const std::string& path) {
+			a.files.pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.rt_index = path;
 				a.dirty_settings = true;
@@ -129,69 +115,63 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 			}, "选择实时变声 RVC 索引", {{"faiss 索引", "*.index"}, {"所有文件", "*.*"}});
 		};
 
-		auto& audio_title = col.at<Id("rtAudioTitle")>();
+		auto& audio_title = col["rtAudioTitle"_id];
 		audio_title.title = "音频设备";
 		audio_title.subtitle = "选择音频接口、输入和输出设备";
 
 		hostapi_items_ = {a.cfg.rt_hostapi};
         hostapi_ptrs_ = {hostapi_items_.front().c_str()};
-		col.at<Id("rtHostapiLabel")>().text = "设备类型（hostapi）";
-		col.at<Id("rtHostapiLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		auto& hostapi = col.at<Id("rtHostapi")>();
+		col["rtHostapiLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+		auto& hostapi = col["rtHostapi"_id];
 		hostapi.name = "";
 		hostapi.current = &hostapi_index_;
 		hostapi.items = hostapi_ptrs_.data();
 		hostapi.count = static_cast<int>(hostapi_ptrs_.size());
 		applied_hostapi_ = hostapi_index_;
 
-		auto& exclusive = col.at<Id("rtExclusive")>();
+		auto& exclusive = col["rtExclusive"_id];
 		exclusive.name = "独占 WASAPI 设备（官方 sd.WasapiSettings(exclusive=True)）";
 		exclusive.checked = &a.cfg.rt_wasapi_exclusive;
 		exclusive.onChange = [&a](bool) { a.dirty_settings = true; };
 
-		col.at<Id("rtInputLabel")>().text = "输入设备（录音）";
-		col.at<Id("rtInputLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		auto& input = col.at<Id("rtInput")>();
+		col["rtInputLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+		auto& input = col["rtInput"_id];
 		input.name = "";
 		input.current = &input_index_;
-		col.at<Id("rtOutputLabel")>().text = "输出设备（播放）";
-		col.at<Id("rtOutputLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		auto& output = col.at<Id("rtOutput")>();
+		col["rtOutputLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+		auto& output = col["rtOutput"_id];
 		output.name = "";
 		output.current = &output_index_;
 
-		auto& device_actions = col.at<Id("rtDeviceActions")>();
-		setStretch(device_actions.at<Id("rtDeviceActionsGrow")>(), 1.0f);
-		auto& reload = device_actions.at<Id("rtReloadDevices")>();
-		reload.label = "重载设备列表";
-		reload.onClick = [this] { reload_devices(true); };
+		auto& device_actions = col["rtDeviceActions"_id];
+		setStretch(device_actions["rtDeviceActionsGrow"_id], 1.0f);
+		auto& reload = device_actions["rtReloadDevices"_id];
+		reload.onClick([this] { reload_devices(true); });
 
-		col.at<Id("rtSrLabel")>().text = "采样率类型";
-		col.at<Id("rtSrLabel")>().textColor = mk::ColorSlot::TextDisabled;
+		col["rtSrLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		sr_mode_index_ = a.cfg.rt_sr_mode == 1 ? 1 : 0;
 		applied_sr_mode_ = sr_mode_index_;
-		auto& sr_mode = col.at<Id("rtSrMode")>();
+		auto& sr_mode = col["rtSrMode"_id];
 		sr_mode.name = "";
 		sr_mode.current = &sr_mode_index_;
 		sr_mode.items = kSrModeItems;
 		sr_mode.count = 2;
-		col.at<Id("rtSrInfo")>().textColor = mk::ColorSlot::TextDisabled;
+		col["rtSrInfo"_id].textColor = mk::ColorSlot::TextDisabled;
 
-		auto& general_title = col.at<Id("rtGeneralTitle")>();
+		auto& general_title = col["rtGeneralTitle"_id];
 		general_title.title = "常规设置";
 		general_title.subtitle = "运行中可热更新（对齐官方事件循环的 hot update 参数）";
 
-		auto& threshold_head = col.at<Id("rtThresholdHead")>();
-		threshold_head.at<Id("rtThresholdLabel")>().text = "响应阈值（官方 threhold）";
-		threshold_head.at<Id("rtThresholdLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		threshold_head.at<Id("rtThresholdValue")>().textColor = mk::ColorSlot::TextDisabled;
-		threshold_head.at<Id("rtThresholdValue")>().textFn = [&a] {
+		auto& threshold_head = col["rtThresholdHead"_id];
+		threshold_head["rtThresholdLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+		threshold_head["rtThresholdValue"_id].textColor = mk::ColorSlot::TextDisabled;
+		threshold_head["rtThresholdValue"_id].textFn = [&a] {
 			char buffer[16];
 			std::snprintf(buffer, sizeof(buffer), "%.0f", static_cast<double>(a.cfg.rt_threshold));
 			return std::string(buffer);
 		};
 		{
-			auto& slider = col.at<Id("rtThreshold")>();
+			auto& slider = col["rtThreshold"_id];
 			slider.name = "";
 			slider.hideValue = true;
 			slider.value = &a.cfg.rt_threshold;
@@ -201,15 +181,14 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 			slider.onChange = [&a](const float&) { a.dirty_settings = true; };
 		}
 
-		auto& pitch_head = col.at<Id("rtPitchHead")>();
-		pitch_head.at<Id("rtPitchLabel")>().text = "音高（半音）";
-		pitch_head.at<Id("rtPitchLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		pitch_head.at<Id("rtPitchValue")>().textColor = mk::ColorSlot::TextDisabled;
-		pitch_head.at<Id("rtPitchValue")>().textFn = [&a] {
+		auto& pitch_head = col["rtPitchHead"_id];
+		pitch_head["rtPitchLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+		pitch_head["rtPitchValue"_id].textColor = mk::ColorSlot::TextDisabled;
+		pitch_head["rtPitchValue"_id].textFn = [&a] {
 			return std::string(a.cfg.rt_pitch > 0 ? "+" : "") + std::to_string(a.cfg.rt_pitch);
 		};
 		{
-			auto& slider = col.at<Id("rtPitch")>();
+			auto& slider = col["rtPitch"_id];
 			slider.name = "";
 			slider.hideValue = true;
 			slider.value = &a.cfg.rt_pitch;
@@ -219,17 +198,16 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 			slider.onChange = [&a](const std::int32_t&) { a.dirty_settings = true; };
 		}
 
-		auto& formant_head = col.at<Id("rtFormantHead")>();
-		formant_head.at<Id("rtFormantLabel")>().text = "性别因子 / 声线粗细（formant）";
-		formant_head.at<Id("rtFormantLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		formant_head.at<Id("rtFormantValue")>().textColor = mk::ColorSlot::TextDisabled;
-		formant_head.at<Id("rtFormantValue")>().textFn = [&a] {
+		auto& formant_head = col["rtFormantHead"_id];
+		formant_head["rtFormantLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+		formant_head["rtFormantValue"_id].textColor = mk::ColorSlot::TextDisabled;
+		formant_head["rtFormantValue"_id].textFn = [&a] {
 			char buffer[16];
 			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(a.cfg.rt_formant));
 			return std::string(buffer);
 		};
 		{
-			auto& slider = col.at<Id("rtFormant")>();
+			auto& slider = col["rtFormant"_id];
 			slider.name = "";
 			slider.hideValue = true;
 			slider.value = &a.cfg.rt_formant;
@@ -239,17 +217,16 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 			slider.onChange = [&a](const float&) { a.dirty_settings = true; };
 		}
 
-		auto& index_head = col.at<Id("rtIndexRateHead")>();
-		index_head.at<Id("rtIndexRateLabel")>().text = "Index Rate（索引混合率）";
-		index_head.at<Id("rtIndexRateLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		index_head.at<Id("rtIndexRateValue")>().textColor = mk::ColorSlot::TextDisabled;
-		index_head.at<Id("rtIndexRateValue")>().textFn = [&a] {
+		auto& index_head = col["rtIndexRateHead"_id];
+		index_head["rtIndexRateLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+		index_head["rtIndexRateValue"_id].textColor = mk::ColorSlot::TextDisabled;
+		index_head["rtIndexRateValue"_id].textFn = [&a] {
 			char buffer[16];
 			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(a.cfg.rt_index_rate));
 			return std::string(buffer);
 		};
 		{
-			auto& slider = col.at<Id("rtIndexRate")>();
+			auto& slider = col["rtIndexRate"_id];
 			slider.name = "";
 			slider.hideValue = true;
 			slider.value = &a.cfg.rt_index_rate;
@@ -259,17 +236,16 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 			slider.onChange = [&a](const float&) { a.dirty_settings = true; };
 		}
 
-		auto& rms_head = col.at<Id("rtRmsHead")>();
-		rms_head.at<Id("rtRmsLabel")>().text = "响度因子（rms_mix_rate）";
-		rms_head.at<Id("rtRmsLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		rms_head.at<Id("rtRmsValue")>().textColor = mk::ColorSlot::TextDisabled;
-		rms_head.at<Id("rtRmsValue")>().textFn = [&a] {
+		auto& rms_head = col["rtRmsHead"_id];
+		rms_head["rtRmsLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+		rms_head["rtRmsValue"_id].textColor = mk::ColorSlot::TextDisabled;
+		rms_head["rtRmsValue"_id].textFn = [&a] {
 			char buffer[16];
 			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(a.cfg.rt_rms_mix));
 			return std::string(buffer);
 		};
 		{
-			auto& slider = col.at<Id("rtRmsMix")>();
+			auto& slider = col["rtRmsMix"_id];
 			slider.name = "";
 			slider.hideValue = true;
 			slider.value = &a.cfg.rt_rms_mix;
@@ -279,31 +255,29 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 			slider.onChange = [&a](const float&) { a.dirty_settings = true; };
 		}
 
-		col.at<Id("rtF0Label")>().text = "音高算法（f0）";
-		col.at<Id("rtF0Label")>().textColor = mk::ColorSlot::TextDisabled;
+		col["rtF0Label"_id].textColor = mk::ColorSlot::TextDisabled;
 		f0_index_ = std::clamp(a.cfg.rt_f0_method, 0, 2);
 		applied_f0_ = f0_index_;
-		auto& f0 = col.at<Id("rtF0")>();
+		auto& f0 = col["rtF0"_id];
 		f0.name = "";
 		f0.current = &f0_index_;
 		f0.items = kF0Items;
 		f0.count = 3;
 
-		auto& perf_title = col.at<Id("rtPerfTitle")>();
+		auto& perf_title = col["rtPerfTitle"_id];
 		perf_title.title = "性能设置";
 		perf_title.subtitle = "采样长度 / 淡入淡出 / 额外推理时长在停止后生效（官方不支持热更新）";
 
-		auto& block_head = col.at<Id("rtBlockHead")>();
-		block_head.at<Id("rtBlockLabel")>().text = "采样长度（block_time，秒）";
-		block_head.at<Id("rtBlockLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		block_head.at<Id("rtBlockValue")>().textColor = mk::ColorSlot::TextDisabled;
-		block_head.at<Id("rtBlockValue")>().textFn = [this] {
+		auto& block_head = col["rtBlockHead"_id];
+		block_head["rtBlockLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+		block_head["rtBlockValue"_id].textColor = mk::ColorSlot::TextDisabled;
+		block_head["rtBlockValue"_id].textFn = [this] {
 			char buffer[16];
 			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(block_time_));
 			return std::string(buffer);
 		};
 		{
-			auto& slider = col.at<Id("rtBlock")>();
+			auto& slider = col["rtBlock"_id];
 			slider.name = "";
 			slider.hideValue = true;
 			slider.value = &block_time_;
@@ -316,17 +290,16 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 			};
 		}
 
-		auto& crossfade_head = col.at<Id("rtCrossfadeHead")>();
-		crossfade_head.at<Id("rtCrossfadeLabel")>().text = "淡入淡出长度（crossfade_length，秒）";
-		crossfade_head.at<Id("rtCrossfadeLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		crossfade_head.at<Id("rtCrossfadeValue")>().textColor = mk::ColorSlot::TextDisabled;
-		crossfade_head.at<Id("rtCrossfadeValue")>().textFn = [this] {
+		auto& crossfade_head = col["rtCrossfadeHead"_id];
+		crossfade_head["rtCrossfadeLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+		crossfade_head["rtCrossfadeValue"_id].textColor = mk::ColorSlot::TextDisabled;
+		crossfade_head["rtCrossfadeValue"_id].textFn = [this] {
 			char buffer[16];
 			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(crossfade_));
 			return std::string(buffer);
 		};
 		{
-			auto& slider = col.at<Id("rtCrossfade")>();
+			auto& slider = col["rtCrossfade"_id];
 			slider.name = "";
 			slider.hideValue = true;
 			slider.value = &crossfade_;
@@ -339,17 +312,16 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 			};
 		}
 
-		auto& extra_head = col.at<Id("rtExtraHead")>();
-		extra_head.at<Id("rtExtraLabel")>().text = "额外推理时长（extra_time，秒）";
-		extra_head.at<Id("rtExtraLabel")>().textColor = mk::ColorSlot::TextDisabled;
-		extra_head.at<Id("rtExtraValue")>().textColor = mk::ColorSlot::TextDisabled;
-		extra_head.at<Id("rtExtraValue")>().textFn = [this] {
+		auto& extra_head = col["rtExtraHead"_id];
+		extra_head["rtExtraLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+		extra_head["rtExtraValue"_id].textColor = mk::ColorSlot::TextDisabled;
+		extra_head["rtExtraValue"_id].textFn = [this] {
 			char buffer[16];
 			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(extra_time_));
 			return std::string(buffer);
 		};
 		{
-			auto& slider = col.at<Id("rtExtra")>();
+			auto& slider = col["rtExtra"_id];
 			slider.name = "";
 			slider.hideValue = true;
 			slider.value = &extra_time_;
@@ -363,48 +335,45 @@ RealtimePage::RealtimePage(DesktopApp& a) : app(&a) {
 		}
 
 		{
-			auto& denoise_row = col.at<Id("rtDenoiseRow")>();
-			setStretch(denoise_row.at<Id("rtDenoiseGrow")>(), 1.0f);
-			auto& i_denoise = denoise_row.at<Id("rtIDenoise")>();
+			auto& denoise_row = col["rtDenoiseRow"_id];
+			setStretch(denoise_row["rtDenoiseGrow"_id], 1.0f);
+			auto& i_denoise = denoise_row["rtIDenoise"_id];
 			i_denoise.name = "输入降噪（TorchGate）";
 			i_denoise.checked = &a.cfg.rt_i_noise_reduce;
 			i_denoise.onChange = [&a](bool) { a.dirty_settings = true; };
-			auto& o_denoise = denoise_row.at<Id("rtODenoise")>();
+			auto& o_denoise = denoise_row["rtODenoise"_id];
 			o_denoise.name = "输出降噪（TorchGate）";
 			o_denoise.checked = &a.cfg.rt_o_noise_reduce;
 			o_denoise.onChange = [&a](bool) { a.dirty_settings = true; };
 		}
 
-		auto& run_title = col.at<Id("rtRunTitle")>();
+		auto& run_title = col["rtRunTitle"_id];
 		run_title.title = "运行";
 		run_title.subtitle = "开始/停止会加载或释放模型与设备（首次加载约 1~3 秒）";
 
-		col.at<Id("rtModeLabel")>().text = "功能（官方 function）";
-		col.at<Id("rtModeLabel")>().textColor = mk::ColorSlot::TextDisabled;
+		col["rtModeLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		mode_index_ = a.cfg.rt_mode == 1 ? 1 : 0;
 		applied_mode_ = mode_index_;
-		auto& mode = col.at<Id("rtMode")>();
+		auto& mode = col["rtMode"_id];
 		mode.name = "";
 		mode.current = &mode_index_;
 		mode.items = kModeItems;
 		mode.count = 2;
 
-		auto& actions = card.child.at<Id("rtActions")>();
-		actions.at<Id("rtStart")>().label = "开始实时变声";
-		actions.at<Id("rtStart")>().onClick = [&a] { a.start_realtime(); };
-		actions.at<Id("rtStop")>().label = "停止";
-		actions.at<Id("rtStop")>().onClick = [&a] { a.stop_realtime(); };
+		auto& actions = card["rtParamsBody"_id]["rtActions"_id];
+		actions["rtStart"_id].onClick([&a] { a.start_realtime(); });
+		actions["rtStop"_id].onClick([&a] { a.stop_realtime(); });
 
 		{
-			auto& hint_color = col.at<Id("rtHintColor")>();
+			auto& hint_color = col["rtHintColor"_id];
 			hint_color.color = pal().text_dim;
-			auto& hint = hint_color.child;
+			auto& hint = hint_color["rtHint"_id];
 			hint.text = "输入重采样到 16 kHz，输出按模型或设备采样率"
 				"自动换算（RVC 实时引擎内完成）。降噪为官方 TorchGate 移植（sr=设备采样率、n_fft=4×zc、prop_decrease=0.9）。"
 				"headless 自测：VOC_REALTIME_SELFTEST=1。";
 		}
 
-		setStretch(col.at<Id("rtParamsFill")>(), 1.0f);
+		setStretch(col["rtParamsFill"_id], 1.0f);
 	}
 
 }
@@ -495,28 +464,28 @@ void RealtimePage::draw(const Rect& r) {
     poll_devices();
 
 	root.spacing = fs * 0.90f;
-	auto& paramsCard = root.at<Id("rtParamsCard")>();
+	auto& paramsCard = root["rtParamsCard"_id];
 	style_card(paramsCard, fs);
-	auto& scroll = paramsCard.child.at<Id("rtParamsRoot"), Id("rtParamsScroll")>();
-	scroll.height = std::max(240.0f, r.h - fs * 6.0f);
+	auto& scroll = paramsCard["rtParamsBody"_id]["rtParamsRoot"_id]["rtParamsScroll"_id];
+	scroll.height = std::max(fs * 3.f, r.h - fs * 5.5f);
 	scroll.border = false;
 	scroll.padding = Vec2{fs * 0.45f, fs * 0.45f};
 	scroll.spacing = fs * 0.30f;
-	auto& col = scroll.at<Id("rtParamsCol")>();
+	auto& col = scroll["rtParamsCol"_id];
 	col.spacing = fs * 0.42f;
 
 	// 设备列表：每帧同步下拉数据（重载按钮会清空并重新枚举）
 	{
-		auto& hostapi = col.at<Id("rtHostapi")>();
+		auto& hostapi = col["rtHostapi"_id];
 		hostapi.items = hostapi_ptrs_.data();
 		hostapi.count = static_cast<int>(hostapi_ptrs_.size());
 		hostapi.current = &hostapi_index_;
-		auto& input = col.at<Id("rtInput")>();
+		auto& input = col["rtInput"_id];
 		input.name = "";
 		input.current = &input_index_;
 		input.items = input_ptrs_.data();
 		input.count = static_cast<int>(input_ptrs_.size());
-		auto& output = col.at<Id("rtOutput")>();
+		auto& output = col["rtOutput"_id];
 		output.name = "";
 		output.current = &output_index_;
 		output.items = output_ptrs_.data();
@@ -528,36 +497,36 @@ void RealtimePage::draw(const Rect& r) {
 		std::snprintf(info, sizeof(info), "设备默认采样率 %s · 采样率类型：%s",
 			format_rate(device_rate).c_str(),
 			a.cfg.rt_sr_mode == 1 ? "设备采样率" : "模型采样率");
-		col.at<Id("rtSrInfo")>().text = device_scan_pending_ ? "正在枚举音频设备…" : devices_error_.empty() ? info : ("设备列表： " + devices_error_);
+		col["rtSrInfo"_id].text = device_scan_pending_ ? "正在枚举音频设备…" : devices_error_.empty() ? info : ("设备列表： " + devices_error_);
 	}
 
 	// —— 运行中锁定的性能参数（官方：其它参数不支持热更新）——
-	setEnabled(col.at<Id("rtBlock")>(), !running);
-	setEnabled(col.at<Id("rtCrossfade")>(), !running);
-	setEnabled(col.at<Id("rtExtra")>(), !running);
-	setEnabled(col.at<Id("rtMode")>(), !running);
-	setEnabled(col.at<Id("rtF0")>(), true);   // f0 运行中可热更新（引擎每块读取参数）
-	setEnabled(col.at<Id("rtThreshold")>(), true);
-	setEnabled(col.at<Id("rtPitch")>(), true);
-	setEnabled(col.at<Id("rtFormant")>(), true);
-	setEnabled(col.at<Id("rtIndexRate")>(), true);
-	setEnabled(col.at<Id("rtRmsMix")>(), true);
+	setEnabled(col["rtBlock"_id], !running);
+	setEnabled(col["rtCrossfade"_id], !running);
+	setEnabled(col["rtExtra"_id], !running);
+	setEnabled(col["rtMode"_id], !running);
+	setEnabled(col["rtF0"_id], true);   // f0 运行中可热更新（引擎每块读取参数）
+	setEnabled(col["rtThreshold"_id], true);
+	setEnabled(col["rtPitch"_id], true);
+	setEnabled(col["rtFormant"_id], true);
+	setEnabled(col["rtIndexRate"_id], true);
+	setEnabled(col["rtRmsMix"_id], true);
 	{
-		auto& denoise_row = col.at<Id("rtDenoiseRow")>();
+		auto& denoise_row = col["rtDenoiseRow"_id];
 		denoise_row.spacing = fs * 0.8f;
-		setEnabled(denoise_row.at<Id("rtIDenoise")>(), true);
-		setEnabled(denoise_row.at<Id("rtODenoise")>(), true);
+		setEnabled(denoise_row["rtIDenoise"_id], true);
+		setEnabled(denoise_row["rtODenoise"_id], true);
 	}
 
 	// —— 操作按钮 ——
 	{
-		auto& actions = paramsCard.child.at<Id("rtActions")>();
+		auto& actions = paramsCard["rtParamsBody"_id]["rtActions"_id];
 		style_action_row(actions, fs);
-		auto& start = actions.at<Id("rtStart")>();
+		auto& start = actions["rtStart"_id];
 		start.label = a.realtime.loading ? "启动中…" : "开始实时变声";
 		setEnabled(start, !running && !device_scan_pending_ && a.realtime_can_run());
 		apply_button_style(start, style_primary(p, fs), fs);
-		auto& stop = actions.at<Id("rtStop")>();
+		auto& stop = actions["rtStop"_id];
 		stop.label = "停止";
 		setEnabled(stop, running);
 		apply_button_style(stop, style_secondary(p, fs), fs);

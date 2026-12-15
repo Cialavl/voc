@@ -1,7 +1,7 @@
 module voc.inference.service.rvc.utilities;
 import std;
 import rvc.engine;
-import rvc.io;
+import rvc.io.probe;
 
 extern "C++" {
 namespace voc {

@@ -1,7 +1,5 @@
-module;
 #include <torch/script.h>
-
-module voc.inference.backends.torch.script;
+#include "script.h"
 import std;
 
 namespace voc::torch_backend {

@@ -1,4 +1,5 @@
 add_library(voc_foundation STATIC
+    gpu_adapter.cpp
     paths/fsutil.cpp
     paths/file_identity.cpp
     text/text.cpp
@@ -6,6 +7,7 @@ add_library(voc_foundation STATIC
     text/text_blocks.cpp)
 voc_configure_msvc(voc_foundation)
 target_sources(voc_foundation PUBLIC FILE_SET CXX_MODULES BASE_DIRS . FILES
+    gpu_adapter.ixx
     paths/fsutil.ixx
     paths/file_identity.ixx
     text/text.ixx

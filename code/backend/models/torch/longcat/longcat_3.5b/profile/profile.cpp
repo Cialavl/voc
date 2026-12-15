@@ -3,12 +3,12 @@ module;
 #include <torch/serialize.h>
 #include <torch/csrc/jit/api/compilation_unit.h>
 
-module tvlib.profile;
+module voc.longcat.profile;
 import std;
 import voc.foundation.text;
 
 extern "C++" {
-namespace tvlib::profile {
+namespace voc::longcat::profile {
 namespace {
 
 // 直接构造脚本模块：Module(QualifiedName) 会新建一个空 ClassType 与 CompilationUnit，
@@ -104,5 +104,5 @@ bool verify_profile(const std::string& utf8_path, std::int64_t expected_frames, 
     return true;
 }
 
-} // namespace tvlib::profile
+} // namespace voc::longcat::profile
 } // extern "C++"

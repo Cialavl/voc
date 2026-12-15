@@ -3,24 +3,14 @@ module;
 
 export module rvc.io;
 import std;
+export import rvc.io.format;
 
 export extern "C++" {
 
-// RVC 输出音频格式（官方 infer/cli.py --format wav/flac/mp3/m4a 的 C++ 等价）。
-//
-// WAV：纯 C++ 写出 16-bit PCM / 24-bit PCM / 32-bit float；
-// FLAC / MP3 / M4A：Windows Media Foundation（SinkWriter）转码，**不新增链接依赖**
-// （mfplat.dll/mfreadwrite.dll 动态加载，GUID 本地 constexpr 定义，接口只走虚表）。
+// RVC 输出音频格式合同（AudioFormat/格式名/探测结果）已拆分到纯项目模块
+// rvc.io.format，并经本模块重导出；本模块保留 Torch 检查点与 Tensor 写盘接口。
 
 namespace rvc::io {
-
-enum class AudioFormat { Wav, Flac, Mp3, M4a };
-
-/// "wav"/"flac"/"mp3"/"m4a"（大小写不敏感）；未知返回 nullopt。
-std::optional<AudioFormat> parse_audio_format(std::string_view text);
-
-/// 小写扩展名（wav/flac/mp3/m4a）。
-std::string_view audio_format_name(AudioFormat format);
 
 struct AudioWriteOptions {
     AudioFormat format = AudioFormat::Wav;
@@ -55,15 +45,6 @@ std::expected<void, std::string> write_float_wave_file(const std::filesystem::pa
 
 std::expected<void, std::string> write_pcm_wave_file(const std::filesystem::path& path,
     const torch::Tensor& interleaved, int sample_rate, int channels, int bits);
-
-/// Media Foundation 编码能力探测：对 flac/mp3/m4a 各试写 0.05s 静音，返回成功格式列表
-/// （按失败原因另附 `probe_media_foundation_encoders()` 的明细）。
-struct FormatProbeResult {
-    std::string format;
-    bool available = false;
-    std::string detail;
-};
-std::vector<FormatProbeResult> probe_media_foundation_encoders();
 
 }  // namespace rvc::io
 

@@ -8,28 +8,262 @@ export extern "C++" {
 
 namespace voc::ui {
 
+namespace settings_ui {
+using namespace Mk::ui;
+using Mk::ui::button;
+using Mk::ui::card;
+
+inline auto pathsColUI() {
+    return column("pathsCol"_id).children(
+        customWidget("pathsHead"_id, [] { return SectionTitle{}; }),
+        customWidget("rowRoot"_id, [] { return PathRow{}; }),
+        customWidget("rowVoices"_id, [] { return PathRow{}; }),
+        customWidget("rowOut"_id, [] { return PathRow{}; }),
+        customWidget("rowCfg"_id, [] { return PathRow{}; }),
+        row("pathsActions"_id).children(
+            button("rescan"_id, "刷新音色库与生成记录"),
+            spacer("actionsGrow"_id)),
+        label("pathsTip"_id, "模型路径和运行设备可在「模型与设备」中按业务设置。"),
+        spacer("pathsFill"_id));
+}
+
+inline auto generalColUI() {
+    return column("tabGeneralCol"_id).children(
+        card("pathsCard"_id).child(pathsColUI()),
+        spacer("generalFill"_id));
+}
+
+inline auto businessNavUI() {
+    return column("businessNav"_id).children(
+        button("clone"_id, ""),
+        button("synthesis"_id, ""),
+        button("conversion"_id, ""),
+        button("recognition"_id, ""),
+        button("enhancement"_id, ""),
+        spacer("navFill"_id));
+}
+
+inline auto modelFilesUI() {
+    return column("files"_id).children(
+        customWidget("file0"_id, [] { return ModelFileRow{}; }),
+        customWidget("file1"_id, [] { return ModelFileRow{}; }),
+        customWidget("file2"_id, [] { return ModelFileRow{}; }),
+        customWidget("file3"_id, [] { return ModelFileRow{}; }),
+        customWidget("file4"_id, [] { return ModelFileRow{}; }),
+        customWidget("file5"_id, [] { return ModelFileRow{}; }),
+        customWidget("file6"_id, [] { return ModelFileRow{}; }),
+        customWidget("file7"_id, [] { return ModelFileRow{}; }));
+}
+
+inline auto modelLoadColUI() {
+    return column("modelLoadCol"_id).children(
+        row("modelTitle"_id).children(
+            customWidget("heading"_id, [] { return SectionTitle{}; }),
+            spacer("titleGrow"_id),
+            button("restore"_id, "恢复自动")),
+        customWidget("mlRowLongcat"_id, [] { return PathRow{}; }),
+        customWidget("mlRowGsvModels"_id, [] { return PathRow{}; }),
+        customWidget("mlRowGsvFrontend"_id, [] { return PathRow{}; }),
+        customWidget("mlRowRvcRoot"_id, [] { return PathRow{}; }),
+        customWidget("mlRowRvcModel"_id, [] { return PathRow{}; }),
+        customWidget("mlRowRvcIndex"_id, [] { return PathRow{}; }),
+        customWidget("sliceWhisper"_id, [] { return PathRow{}; }),
+        customWidget("mlRowGsvUvr"_id, [] { return PathRow{}; }),
+        customWidget("fixedDevice"_id, [] { return InfoRow{}; }),
+        row("deviceMain"_id).children(
+            label("deviceLabel"_id, ""),
+            spacer("deviceFill"_id),
+            combo("deviceChoice"_id)),
+        customWidget("sliceVad"_id, [] { return PathRow{}; }),
+        customWidget("sliceCtc"_id, [] { return PathRow{}; }),
+        customWidget("denoise"_id, [] { return PathRow{}; }),
+        row("deviceExtra"_id).children(
+            label("deviceLabel"_id, ""),
+            spacer("deviceFill"_id),
+            combo("deviceChoice"_id)),
+        customWidget("mlRowGsvTrainingBase"_id, [] { return PathRow{}; }),
+        row("summary"_id).children(
+            label("status"_id, ""),
+            spacer("statusGrow"_id),
+            button("details"_id, "")),
+        modelFilesUI(),
+        label("hint"_id, ""),
+        progressBar("modelsBar"_id),
+        row("modelsActions"_id).children(
+            button("modelRescan"_id, "重新扫描模型"),
+            spacer("actionGrow"_id),
+            button("modelLoad"_id, ""),
+            button("modelUnload"_id, "卸载模型")));
+}
+
+inline auto modelLoadTabColUI() {
+    return column("tabModelCol"_id).children(
+        card("modelLoadCard"_id).child(modelLoadColUI()),
+        spacer("modelPageFill"_id));
+}
+
+inline auto modelLoadTabUI() {
+    return column("tabModelWrap"_id).children(
+        combo("businessPicker"_id),
+        row("modelBody"_id).children(
+            businessNavUI(),
+            scroll("modelScroll"_id, modelLoadTabColUI())));
+}
+
+inline auto sliceAdvancedUI() {
+    return column("sliceAdvancedCol"_id).children(
+        row("vadPresetRow"_id).children(
+            label("vadPresetLabel"_id, "语音段预设"),
+            spacer("vadPresetGrow"_id),
+            button("vadPresetLoose"_id, "松散"),
+            button("vadPresetStd"_id, "标准"),
+            button("vadPresetStrict"_id, "严格")),
+        label("vadPresetHint"_id, ""),
+        label("vadLabel"_id, "语音段参数（秒）"),
+        row("vadRow"_id).children(
+            dragF("vadPad"_id),
+            dragF("vadGap"_id),
+            dragF("vadMin"_id)),
+        label("vadHint"_id, ""),
+        spacer("sliceAdvGap"_id),
+        label("engineLabel"_id, "切片引擎"),
+        row("engineRow"_id).children(
+            button("engineStd"_id, "标准（推荐）"),
+            button("engineCompat"_id, "兼容旧版"),
+            spacer("engineGrow"_id)),
+        label("engineHint"_id, "标准引擎切得更准；兼容旧版仅在排查问题时使用。"));
+}
+
+inline auto sliceColUI() {
+    return column("sliceCol"_id).children(
+        customWidget("sliceHead"_id, [] { return SectionTitle{}; }),
+        label("sliceIntro"_id, ""),
+        row("slicePresetRow"_id).children(
+            label("slicePresetLabel"_id, "切片预设"),
+            spacer("slicePresetGrow"_id),
+            button("sliceQuick"_id, "快速"),
+            button("sliceStd"_id, "标准"),
+            button("sliceHigh"_id, "高质量")),
+        label("slicePresetHint"_id, ""),
+        spacer("sliceGap1"_id),
+        button("sliceModels"_id, "管理识别与切片模型"),
+        spacer("sliceGap2"_id),
+        row("confHead"_id).children(
+            label("confLabel"_id, "切片可信度门槛"),
+            spacer("confGrow"_id),
+            label("confValue"_id, "")),
+        sliderF("sliceConf"_id),
+        label("confHint"_id, ""),
+        spacer("sliceGap3"_id),
+        row("sliceToggles"_id).children(
+            checkBox("segAsr"_id),
+            checkBox("recover"_id),
+            spacer("sliceToggleGrow"_id),
+            checkBox("strict"_id)),
+        label("toggleHint"_id, ""),
+        spacer("sliceGap4"_id),
+        collapsing("sliceAdvanced"_id, sliceAdvancedUI()),
+        spacer("sliceFill"_id));
+}
+
+inline auto sliceTabColUI() {
+    return column("tabSliceCol"_id).children(
+        card("sliceCard"_id).child(sliceColUI()),
+        spacer("slicePageFill"_id));
+}
+
+inline auto lookColUI() {
+    return column("lookCol"_id).children(
+        customWidget("lookHead"_id, [] { return SectionTitle{}; }),
+        label("themeLabel"_id, "界面主题"),
+        row("themeRow"_id).children(
+            button("themeDark"_id, "暗夜 深色"),
+            button("themeLight"_id, "晨光 浅色"),
+            spacer("themeGrow"_id)),
+        spacer("lookGap"_id),
+        customWidget("scaleInfo"_id, [] { return InfoRow{}; }),
+        sliderF("scale"_id),
+        label("scaleHint"_id, "调整后立即生效，所有界面一起放大/缩小。"),
+        spacer("lookFill"_id));
+}
+
+inline auto lookTabColUI() {
+    return column("tabLookCol"_id).children(
+        card("lookCard"_id).child(lookColUI()),
+        spacer("lookPageFill"_id));
+}
+
+inline auto aboutColUI() {
+    return column("aboutCol"_id).children(
+        customWidget("aboutHead"_id, [] { return SectionTitle{}; }),
+        customWidget("abVer"_id, [] { return InfoRow{}; }),
+        customWidget("abUi"_id, [] { return InfoRow{}; }),
+        customWidget("abEngine"_id, [] { return InfoRow{}; }),
+        customWidget("abModel"_id, [] { return InfoRow{}; }),
+        customWidget("abSpec"_id, [] { return InfoRow{}; }),
+        spacer("aboutGap"_id),
+        customWidget("abCfg"_id, [] { return InfoRow{}; }),
+        spacer("aboutFill"_id),
+        row("aboutBtns1"_id).children(
+            button("docs"_id, "打开文档"),
+            button("rootDir"_id, "工作区目录"),
+            spacer("aboutGrow1"_id)),
+        row("aboutBtns2"_id).children(
+            button("reset"_id, "恢复默认设置"),
+            button("quit"_id, "退出应用"),
+            spacer("aboutGrow2"_id)));
+}
+
+inline auto aboutTabColUI() {
+    return column("tabAboutCol"_id).children(
+        card("aboutCard"_id).child(aboutColUI()),
+        spacer("aboutPageFill"_id));
+}
+
+inline auto generalTabUI() {
+    return column("tabGeneralWrap"_id).children(scroll("generalScroll"_id, generalColUI()));
+}
+
+inline auto sliceTabUI() {
+    return column("tabSliceWrap"_id).children(scroll("sliceScroll"_id, sliceTabColUI()));
+}
+
+inline auto lookTabUI() {
+    return column("tabLookWrap"_id).children(scroll("lookScroll"_id, lookTabColUI()));
+}
+
+inline auto aboutTabUI() {
+    return column("tabAboutWrap"_id).children(scroll("aboutScroll"_id, aboutTabColUI()));
+}
+
+inline auto tabsUI() {
+    return tabBar("setTabs"_id,
+        tab("tabGeneral"_id, generalTabUI()),
+        tab("tabModel"_id, modelLoadTabUI()),
+        tab("tabSlice"_id, sliceTabUI()),
+        tab("tabLook"_id, lookTabUI()),
+        tab("tabAbout"_id, aboutTabUI()),
+        tabItemButton("save"_id));
+}
+
+inline auto layout() {
+    return column("settingsRoot"_id).children(tabsUI());
+}
+
+} // namespace settings_ui
+
 struct SettingsPage {
-	static constexpr auto id = mk::Id("settingsPage");
+    static constexpr int destination = screen::Settings;
+
+    SettingsPage();
+    SettingsPage(const SettingsPage&) = delete;
+    SettingsPage& operator=(const SettingsPage&) = delete;
+    ~SettingsPage();
+    decltype(auto) operator[](auto key) & { return root[key]; }
+
+    std::function<void()> onQuit;
 
 	DesktopApp* app = nullptr;
-
-	// ============================ 常规：路径 ============================
-
-	using PathsCol = mk::VBox<mk::Id("pathsCol"),
-		SectionTitle<mk::Id("pathsHead")>,
-		PathRow<mk::Id("rowRoot")>,
-		PathRow<mk::Id("rowVoices")>,
-		PathRow<mk::Id("rowOut")>,
-		PathRow<mk::Id("rowCfg")>,
-		mk::HBox<mk::Id("pathsActions"),
-			mk::Button<mk::Id("rescan")>,
-			mk::Spacer<mk::Id("actionsGrow")>>,
-		mk::Label<mk::Id("pathsTip")>,
-		mk::Spacer<mk::Id("pathsFill")>>;
-
-	using GeneralCol = mk::VBox<mk::Id("tabGeneralCol"),
-		mk::Card<mk::Id("pathsCard"), PathsCol>,
-		mk::Spacer<mk::Id("generalFill")>>;
 
 	// 设置只维护一组路径和设备控件。业务切换仅改变可见性，扫描结果由工作流提供。
 	enum Business { Clone, Synthesis, Conversion, Recognition, Enhancement, BusinessCount };
@@ -38,185 +272,8 @@ struct SettingsPage {
 	std::array<bool, BusinessCount> had_issues{};
 	int primary_device = 0, secondary_device = 0;
 
-	using BusinessNav = mk::VBox<mk::Id("businessNav"),
-		mk::Button<mk::Id("clone")>,
-		mk::Button<mk::Id("synthesis")>,
-		mk::Button<mk::Id("conversion")>,
-		mk::Button<mk::Id("recognition")>,
-		mk::Button<mk::Id("enhancement")>,
-		mk::Spacer<mk::Id("navFill")>>;
-
-	template<mk::FixedString Id>
-	using DeviceRow = mk::HBox<Id, mk::Label<mk::Id("deviceLabel")>,
-		mk::Spacer<mk::Id("deviceFill")>, mk::Combo<mk::Id("deviceChoice")>>;
-
-	using ModelFiles = mk::VBox<mk::Id("files"),
-		ModelFileRow<mk::Id("file0")>, ModelFileRow<mk::Id("file1")>,
-		ModelFileRow<mk::Id("file2")>, ModelFileRow<mk::Id("file3")>,
-		ModelFileRow<mk::Id("file4")>, ModelFileRow<mk::Id("file5")>,
-		ModelFileRow<mk::Id("file6")>, ModelFileRow<mk::Id("file7")>>;
-
-	using ModelLoadCol = mk::VBox<mk::Id("modelLoadCol"),
-		mk::HBox<mk::Id("modelTitle"),
-			SectionTitle<mk::Id("heading")>, mk::Spacer<mk::Id("titleGrow")>,
-			mk::Button<mk::Id("restore")>>,
-		PathRow<mk::Id("mlRowLongcat")>,
-		PathRow<mk::Id("mlRowGsvModels")>,
-		PathRow<mk::Id("mlRowGsvFrontend")>,
-		PathRow<mk::Id("mlRowRvcRoot")>,
-		PathRow<mk::Id("mlRowRvcModel")>,
-		PathRow<mk::Id("mlRowRvcIndex")>,
-		PathRow<mk::Id("sliceWhisper")>,
-		PathRow<mk::Id("mlRowGsvUvr")>,
-		InfoRow<mk::Id("fixedDevice")>,
-		DeviceRow<mk::Id("deviceMain")>,
-		PathRow<mk::Id("sliceVad")>,
-		PathRow<mk::Id("sliceCtc")>,
-		PathRow<mk::Id("denoise")>,
-		DeviceRow<mk::Id("deviceExtra")>,
-		PathRow<mk::Id("mlRowGsvTrainingBase")>,
-		mk::HBox<mk::Id("summary"),
-			mk::Label<mk::Id("status")>, mk::Spacer<mk::Id("statusGrow")>,
-			mk::Button<mk::Id("details")>>,
-		ModelFiles,
-		mk::Label<mk::Id("hint")>,
-		mk::ProgressBar<mk::Id("modelsBar")>,
-		mk::HBox<mk::Id("modelsActions"),
-			mk::Button<mk::Id("modelRescan")>, mk::Spacer<mk::Id("actionGrow")>,
-			mk::Button<mk::Id("modelLoad")>, mk::Button<mk::Id("modelUnload")>>>;
-
-	using ModelLoadTabCol = mk::VBox<mk::Id("tabModelCol"),
-		mk::Card<mk::Id("modelLoadCard"), ModelLoadCol>,
-		mk::Spacer<mk::Id("modelPageFill")>>;
-	using ModelLoadTab = mk::VBox<mk::Id("tabModelWrap"),
-		mk::Combo<mk::Id("businessPicker")>,
-		mk::HBox<mk::Id("modelBody"), BusinessNav,
-			mk::ScrollArea<mk::Id("modelScroll"), ModelLoadTabCol>>>;
-
-	// ============================ 声音切片 ============================
-
-	using SliceAdvanced = mk::VBox<mk::Id("sliceAdvancedCol"),
-		mk::HBox<mk::Id("vadPresetRow"),
-			mk::Label<mk::Id("vadPresetLabel")>,
-			mk::Spacer<mk::Id("vadPresetGrow")>,
-			mk::Button<mk::Id("vadPresetLoose")>,
-			mk::Button<mk::Id("vadPresetStd")>,
-			mk::Button<mk::Id("vadPresetStrict")>>,
-		mk::Label<mk::Id("vadPresetHint")>,
-		mk::Label<mk::Id("vadLabel")>,
-		mk::HBox<mk::Id("vadRow"),
-			mk::DragF<mk::Id("vadPad")>,
-			mk::DragF<mk::Id("vadGap")>,
-			mk::DragF<mk::Id("vadMin")>>,
-		mk::Label<mk::Id("vadHint")>,
-		mk::Spacer<mk::Id("sliceAdvGap")>,
-		mk::Label<mk::Id("engineLabel")>,
-		mk::HBox<mk::Id("engineRow"),
-			mk::Button<mk::Id("engineStd")>,
-			mk::Button<mk::Id("engineCompat")>,
-			mk::Spacer<mk::Id("engineGrow")>>,
-		mk::Label<mk::Id("engineHint")>>;
-
-	using SliceCol = mk::VBox<mk::Id("sliceCol"),
-		SectionTitle<mk::Id("sliceHead")>,
-		mk::Label<mk::Id("sliceIntro")>,
-		mk::HBox<mk::Id("slicePresetRow"),
-			mk::Label<mk::Id("slicePresetLabel")>,
-			mk::Spacer<mk::Id("slicePresetGrow")>,
-			mk::Button<mk::Id("sliceQuick")>,
-			mk::Button<mk::Id("sliceStd")>,
-			mk::Button<mk::Id("sliceHigh")>>,
-		mk::Label<mk::Id("slicePresetHint")>,
-		mk::Spacer<mk::Id("sliceGap1")>,
-		mk::Button<mk::Id("sliceModels")>,
-		mk::Spacer<mk::Id("sliceGap2")>,
-		mk::HBox<mk::Id("confHead"),
-			mk::Label<mk::Id("confLabel")>,
-			mk::Spacer<mk::Id("confGrow")>,
-			mk::Label<mk::Id("confValue")>>,
-		mk::SliderF<mk::Id("sliceConf")>,
-		mk::Label<mk::Id("confHint")>,
-		mk::Spacer<mk::Id("sliceGap3")>,
-		mk::HBox<mk::Id("sliceToggles"),
-			mk::CheckBox<mk::Id("segAsr")>,
-			mk::CheckBox<mk::Id("recover")>,
-			mk::Spacer<mk::Id("sliceToggleGrow")>,
-			mk::CheckBox<mk::Id("strict")>>,
-		mk::Label<mk::Id("toggleHint")>,
-		mk::Spacer<mk::Id("sliceGap4")>,
-		mk::Collapsing<mk::Id("sliceAdvanced"), SliceAdvanced>,
-		mk::Spacer<mk::Id("sliceFill")>>;
-
-	using SliceTabCol = mk::VBox<mk::Id("tabSliceCol"),
-		mk::Card<mk::Id("sliceCard"), SliceCol>,
-		mk::Spacer<mk::Id("slicePageFill")>>;
-
-	// ============================ 外观 / 关于 ============================
-
-	using LookCol = mk::VBox<mk::Id("lookCol"),
-		SectionTitle<mk::Id("lookHead")>,
-		mk::Label<mk::Id("themeLabel")>,
-		mk::HBox<mk::Id("themeRow"),
-			mk::Button<mk::Id("themeDark")>,
-			mk::Button<mk::Id("themeLight")>,
-			mk::Spacer<mk::Id("themeGrow")>>,
-		mk::Spacer<mk::Id("lookGap")>,
-		InfoRow<mk::Id("scaleInfo")>,
-		mk::SliderF<mk::Id("scale")>,
-		mk::Label<mk::Id("scaleHint")>,
-		mk::Spacer<mk::Id("lookFill")>>;
-
-	using LookTabCol = mk::VBox<mk::Id("tabLookCol"),
-		mk::Card<mk::Id("lookCard"), LookCol>,
-		mk::Spacer<mk::Id("lookPageFill")>>;
-
-	using AboutCol = mk::VBox<mk::Id("aboutCol"),
-		SectionTitle<mk::Id("aboutHead")>,
-		InfoRow<mk::Id("abVer")>,
-		InfoRow<mk::Id("abUi")>,
-		InfoRow<mk::Id("abEngine")>,
-		InfoRow<mk::Id("abModel")>,
-		InfoRow<mk::Id("abSpec")>,
-		mk::Spacer<mk::Id("aboutGap")>,
-		InfoRow<mk::Id("abCfg")>,
-		mk::Spacer<mk::Id("aboutFill")>,
-		mk::HBox<mk::Id("aboutBtns1"),
-			mk::Button<mk::Id("docs")>,
-			mk::Button<mk::Id("rootDir")>,
-			mk::Spacer<mk::Id("aboutGrow1")>>,
-		mk::HBox<mk::Id("aboutBtns2"),
-			mk::Button<mk::Id("reset")>,
-			mk::Button<mk::Id("quit")>,
-			mk::Spacer<mk::Id("aboutGrow2")>>>;
-
-	using AboutTabCol = mk::VBox<mk::Id("tabAboutCol"),
-		mk::Card<mk::Id("aboutCard"), AboutCol>,
-		mk::Spacer<mk::Id("aboutPageFill")>>;
-
-	// ============================ 页签容器 ============================
-
-	// 每个页签内容都包一层 ScrollArea（新版 TabBar 说明：内容超出按矩形裁剪、不滚动）
-	using GeneralTab = mk::VBox<mk::Id("tabGeneralWrap"),
-		mk::ScrollArea<mk::Id("generalScroll"), GeneralCol>>;
-	using SliceTab = mk::VBox<mk::Id("tabSliceWrap"),
-		mk::ScrollArea<mk::Id("sliceScroll"), SliceTabCol>>;
-		using LookTab = mk::VBox<mk::Id("tabLookWrap"),
-		mk::ScrollArea<mk::Id("lookScroll"), LookTabCol>>;
-	using AboutTab = mk::VBox<mk::Id("tabAboutWrap"),
-		mk::ScrollArea<mk::Id("aboutScroll"), AboutTabCol>>;
-
-	using Tabs = mk::TabBar<mk::Id("setTabs"),
-		mk::Tab<mk::Id("tabGeneral"), GeneralTab>,
-		mk::Tab<mk::Id("tabModel"), ModelLoadTab>,
-		mk::Tab<mk::Id("tabSlice"), SliceTab>,
-		mk::Tab<mk::Id("tabLook"), LookTab>,
-		mk::Tab<mk::Id("tabAbout"), AboutTab>,
-		mk::TabItemButton<mk::Id("save")>>;
-
-	using Root = mk::VBox<mk::Id("settingsRoot"), Tabs>;
-
-	Root root;
-	mk::ChromeSlot chromeSlot{};   // 内嵌状态槽（方案 A）
+	decltype(Mk::ui::part(settings_ui::layout())) root{settings_ui::layout()};
+	mk::ChromeSlot chromeSlot{};
 
 	// 数值镜像（ImGui 控件绑定 float*/int*，cfg 里是 double）
 	float scale_percent = 100.0f;
@@ -224,7 +281,7 @@ struct SettingsPage {
 	float vad_pad = 0.02f;
 	float vad_gap = 0.15f;
 	float vad_min = 0.25f;
-	explicit SettingsPage(DesktopApp& a);
+	void bind(DesktopApp& a);
 	void draw(const Rect& r);
 };
 

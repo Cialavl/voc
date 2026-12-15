@@ -245,6 +245,8 @@ int check_rvc_training(const Arguments& args) {
     options.save_weights = true;
     // Keep the initial checkpoint so a second invocation can resume it.
     options.resume = true;
+    // 旧进程级镜像已移除；显式保持自检原先「不裁剪」的口径（RvcTrainOptions 默认值为 1.0）。
+    options.grad_clip = 0.0;
     voc::RvcTrainOutcome outcome;
     std::int64_t step = 0;
     bool requested = false;
@@ -290,6 +292,9 @@ int check_rvc_training(const Arguments& args) {
         conversion.rvc_root = root;
         conversion.model_path = outcome.model_path;
         conversion.use_cuda = cuda;
+        // 自检 --device cuda 是显式 CUDA 请求：必须由真实 CUDA 执行，不允许自动回退到 CPU。
+        conversion.automatic_device = false;
+        conversion.use_directml = false;
         conversion.index_rate = 0;
         if (!runner.start(std::move(conversion))) throw std::runtime_error("无法启动训练后的 RVC 变声");
         const auto deadline = std::chrono::steady_clock::now() + 180s;
@@ -322,6 +327,9 @@ int check_rvc_duplex(const Arguments& args) {
     if (args.contains("--input-device")) config.input_device = read_option(args, "--input-device");
     if (args.contains("--output-device")) config.output_device = read_option(args, "--output-device");
     config.use_cuda = cuda_option(args);
+    // --device cuda 是显式 CUDA 请求（失败须暴露具体原因），不是 Auto。
+    config.automatic_device = false;
+    config.use_directml_features = false;
     return voc::audio::run_realtime_device_check(config, read_option(args, "--out"),
                                                  integer_option(args, "--seconds", "8", 1, 120));
 }

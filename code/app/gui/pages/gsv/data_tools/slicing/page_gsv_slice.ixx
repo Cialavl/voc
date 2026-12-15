@@ -1,6 +1,7 @@
 export module voc.gui.pages.gsv.data_tools.slicing.page_gsv_slice;
 import std;
 import mkui;
+import voc.gui.pages.gsv.gsv_i18n;
 import voc.gui.desktop_state;
 export import gsv;
 export import voc.gui.components;
@@ -11,29 +12,53 @@ export extern "C++" {
 
 namespace voc::ui {
 
+namespace gsv_slice_ui {
+using namespace Mk::ui;
+using Mk::ui::button;
+using Mk::ui::card;
+using forms::formCard;
+
+inline auto workersRowUI() {
+    return row("workers"_id).children(label("label"_id, ""), sliderInt("value"_id));
+}
+
+inline auto actionsUI() {
+    return row("sliceActions"_id).children(button("sliceRun"_id, gsv_caption("开始切片", "语音切分")), button("sliceCancel"_id, gsv_caption("取消")));
+}
+
+inline auto formUI() {
+    return column("sliceForm"_id).children(
+        customWidget("sliceTitle"_id, [] { return SectionTitle{}; }),
+        customWidget("sliceInput"_id, [] { return PathRow{}; }),
+        customWidget("sliceOutput"_id, [] { return PathRow{}; }),
+        row("threshold"_id).children(label("label"_id, ""), inputInt("value"_id)),
+        row("minLength"_id).children(label("label"_id, ""), inputInt("value"_id)),
+        row("minInterval"_id).children(label("label"_id, ""), inputInt("value"_id)),
+        row("hop"_id).children(label("label"_id, ""), inputInt("value"_id)),
+        row("maxSilence"_id).children(label("label"_id, ""), inputInt("value"_id)),
+        row("peak"_id).children(label("label"_id, ""), sliderF("value"_id)),
+        row("alpha"_id).children(label("label"_id, ""), sliderF("value"_id)),
+        workersRowUI(),
+        actionsUI(),
+        progressBar("sliceProgress"_id),
+        textWrapped("sliceStatus"_id));
+}
+
+inline auto layout() {
+    return formCard("sliceCard"_id, "sliceScroll"_id, formUI());
+}
+
+} // namespace gsv_slice_ui
+
 struct GsvSlicePanel {
-	explicit GsvSlicePanel(DesktopApp& app);
+	void bind(DesktopApp& app);
 	void draw(const Rect& rect);
 
+    void visitChildren(auto visit) { visit(panel_); }
+
 private:
-	template<mk::FixedString Id, typename Slider>
-	using ParameterRow = mk::HBox<Id, mk::Label<mk::Id("label")>, Slider>;
-	template<mk::FixedString Id>
-	using IntRow = ParameterRow<Id, mk::InputInt<mk::Id("value")>>;
-	template<mk::FixedString Id>
-	using FloatRow = ParameterRow<Id, mk::SliderF<mk::Id("value")>>;
-	using WorkersRow = ParameterRow<mk::Id("workers"), mk::SliderInt<mk::Id("value")>>;
-	using Actions = mk::HBox<mk::Id("sliceActions"),
-		mk::Button<mk::Id("sliceRun")>, mk::Button<mk::Id("sliceCancel")>>;
-	using Form = mk::VBox<mk::Id("sliceForm"),
-		SectionTitle<mk::Id("sliceTitle")>,
-		PathRow<mk::Id("sliceInput")>, PathRow<mk::Id("sliceOutput")>,
-		IntRow<mk::Id("threshold")>, IntRow<mk::Id("minLength")>, IntRow<mk::Id("minInterval")>,
-		IntRow<mk::Id("hop")>, IntRow<mk::Id("maxSilence")>, FloatRow<mk::Id("peak")>,
-		FloatRow<mk::Id("alpha")>, WorkersRow, Actions,
-		mk::ProgressBar<mk::Id("sliceProgress")>, mk::TextWrapped<mk::Id("sliceStatus")>>;
-	ScrollableFormCard<mk::Id("sliceCard"), mk::Id("sliceScroll"), Form> panel_;
-	DesktopApp& app_;
+	decltype(Mk::ui::part(gsv_slice_ui::layout())) panel_{gsv_slice_ui::layout()};
+	DesktopApp* app_{};
 	std::string input_;
 	std::string output_;
 	gsv::train::SliceOptions options_;

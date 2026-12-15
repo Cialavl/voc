@@ -18,7 +18,8 @@ private:
 };
 
 bool speech_probabilities(const std::string& model_path, const std::vector<float>& audio,
-                          std::vector<float>& output, std::string& error);
+                          std::vector<float>& output, std::string& error,
+                          std::string_view device = "auto");
 
 class CantoneseSession {
 public:

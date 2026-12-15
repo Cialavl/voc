@@ -1,4 +1,3 @@
-module;
 #include <torch/types.h>
 
 #include <ATen/Functions.h>
@@ -6,11 +5,11 @@ module;
 #include <cctype>
 #include <torch/cuda.h>
 
-module rvc.training.parallel;
+#include "parallel.h"
 import std;
 
 extern "C++" {
-namespace rvc::train::detail {
+namespace voc::torch_backend {
 void ReplicaGroup::begin_init(size_t rank) {
     std::unique_lock lock(mutex_);
     ready_.wait(lock, [&] { return next_init_ == rank || !failure_.empty(); });
@@ -25,11 +24,11 @@ void ReplicaGroup::finish_init() {
 
 void ReplicaGroup::cancel(std::string reason) {
     std::lock_guard lock(mutex_);
-    if (failure_.empty()) failure_ = std::move(reason);
+    if (failure_.empty()) failure_ = reason.empty() ? "DDP 同步已取消" : std::move(reason);
     ready_.notify_all();
 }
 
-void ReplicaGroup::exchange(size_t rank, const std::vector<torch::Tensor>& parameters, bool gradients) {
+void ReplicaGroup::exchange(size_t rank, const std::vector<torch::Tensor>& parameters, bool gradients) try {
     std::unique_lock lock(mutex_);
     if (!failure_.empty()) throw std::runtime_error(failure_);
     const auto generation = generation_;
@@ -74,11 +73,15 @@ void ReplicaGroup::exchange(size_t rank, const std::vector<torch::Tensor>& param
     arrived_ = 0;
     ++generation_;
     ready_.notify_all();
+} catch (const std::exception& error) {
+    // 函数体内的锁已释放。任一副本失败时，唤醒本轮还在等待的其他副本。
+    cancel(error.what());
+    throw;
+} catch (...) {
+    cancel("DDP 同步失败");
+    throw;
 }
 
-} // namespace rvc::train::detail
-
-namespace rvc::train {
 std::vector<torch::Device> parse_training_devices(std::string_view value) {
     if (value.empty()) throw std::invalid_argument("训练设备列表为空");
     std::vector<torch::Device> devices;
@@ -110,5 +113,5 @@ std::vector<torch::Device> parse_training_devices(std::string_view value) {
     return devices;
 }
 
-} // namespace rvc::train
+} // namespace voc::torch_backend
 } // extern "C++"

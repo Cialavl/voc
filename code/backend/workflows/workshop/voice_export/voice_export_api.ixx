@@ -70,8 +70,24 @@ struct Options {
     double vad_min_speech = 0.25;   // 短于此的语音岛丢弃（秒）
     bool normalize = true;          // 入库前做去直流 + 响度归一 + 淡化
     double min_snr_db = 10.0;       // 质量闸门：信噪比下限
+    // R20：全流程 CPU 约束。true 时能量分析、Whisper ASR、Silero VAD、CTC 精修都不尝试 GPU。
+    bool cpu_only = false;
     EditorInput editor;
 };
+
+// R20：--cpu 的语义是“全流程 CPU”，而不是只关某个引擎。各阶段是否允许 GPU 由这一处决定，
+// CLI/工作流/测试共用同一规则（默认值 = 各阶段既有默认：能量/ASR 按开关，VAD/CTC 允许 GPU）。
+struct StageDevices {
+    bool energy_gpu = false;
+    bool asr_gpu = false;
+    bool vad_gpu = false;
+    bool ctc_gpu = false;
+};
+
+inline StageDevices stage_devices(const Options& options) {
+    if (options.cpu_only) return {};
+    return {.energy_gpu = options.use_cuda, .asr_gpu = options.asr_gpu, .vad_gpu = true, .ctc_gpu = true};
+}
 
 enum class Level { Info, Stage, Warning, Error, Success };
 
@@ -137,14 +153,14 @@ struct FactoryProgress {
 
 class FactoryRunner {
 public:
-    FactoryRunner() = default;
+    FactoryRunner();
     ~FactoryRunner();
     FactoryRunner(const FactoryRunner&) = delete;
     FactoryRunner& operator=(const FactoryRunner&) = delete;
 
     bool start(const vocsp::Options& options);
     void cancel();
-    bool running() const { return running_.load(std::memory_order_acquire); }
+    bool running() const;
 
     std::vector<FactoryLine> drain_lines();
     bool take_progress(FactoryProgress& out);   // 有新进度时返回 true
@@ -152,19 +168,8 @@ public:
     bool take_summary(vocsp::Summary& out);     // 完成时取一次
 
 private:
-    void run(vocsp::Options options, std::stop_token token);
-    void push(vocsp::Level level, std::string text);
-
-    std::thread thread_;
-    std::stop_source stop_;
-    mutable std::mutex mutex_;
-    std::vector<FactoryLine> lines_;
-    FactoryProgress progress_;
-    bool has_progress_ = false;
-    std::vector<vocsp::PartialCut> partials_;
-    vocsp::Summary summary_;
-    bool has_summary_ = false;
-    std::atomic<bool> running_{false};
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 } // namespace voc

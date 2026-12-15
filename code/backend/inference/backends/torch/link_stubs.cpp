@@ -18,6 +18,10 @@ module;
 //    mt 里的 mimalloc.lib 通过 .CRT$XLB 注册 TLS 回调，会在 CRT 初始化之前就初始化
 //    堆，导致进程启动即 0xC0000005。c10 只用 mi_malloc_aligned / mi_free 两个符号，
 //    这里用 CRT 的对齐分配器等价实现，不链接 mimalloc.lib。
+//
+// 构建归属：CPU 最终链接由后端的 voc_torch_cpu_stubs 编译本文件（定义 VOC_STUB_CUDART=1），
+// GPU 插件由 voc_torch_cuda 编译本文件（不定义该宏，链接真实 cudart_static）。
+// 两套桩定义互斥，同一个最终目标只能收到其中一套。
 
 #include <fmt/format.h>
 

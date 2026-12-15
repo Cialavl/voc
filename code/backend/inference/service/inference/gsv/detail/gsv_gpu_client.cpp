@@ -34,6 +34,8 @@ bool GsvGpuClient::load(const std::string& hint_dir, std::string* error) {
         }
 		set_frontend_ = module.symbol<decltype(set_frontend_)>("gsv_gpu_set_frontend");
 		load_weights_ = module.symbol<decltype(load_weights_)>("gsv_gpu_load_weights");
+		set_device_policy_ = module.symbol<decltype(set_device_policy_)>("gsv_gpu_set_device_policy");
+		actual_device_ = module.symbol<decltype(actual_device_)>("gsv_gpu_actual_device");
 		create_ = reinterpret_cast<void*>(create_fn);
 		destroy_ = reinterpret_cast<void*>(destroy_fn);
 		available_ = reinterpret_cast<void*>(available_fn);
@@ -46,7 +48,7 @@ bool GsvGpuClient::load(const std::string& hint_dir, std::string* error) {
 		return true;
 	}
 	if (error != nullptr) {
-		*error = "无法加载 GPT-SoVITS GPU 后端（voc_torch_gpu.dll 或 GSV_GPU_DLL）";
+		*error = "无法加载 GPT-SoVITS GPU 后端：" + voc::inference::describe(gpu::last_load_diagnostic());
 	}
 	return false;
 }
@@ -94,6 +96,16 @@ int GsvGpuClient::run(void* handle, const GsvGpuRequest& request, const GsvGpuOp
 int GsvGpuClient::load_weights(void* handle, const char* models, GsvGpuPrecision precision,
                                const GsvGpuWeights* weights, GsvGpuLogFn log, void* user) const {
 	return load_weights_ ? load_weights_(handle, models, precision, weights, log, user) : -2;
+}
+
+bool GsvGpuClient::set_device_policy(void* handle, int device_index, int automatic_device) const {
+	if (set_device_policy_ == nullptr || handle == nullptr) return false;
+	return set_device_policy_(handle, device_index, automatic_device) == 0;
+}
+
+int GsvGpuClient::actual_device(void* handle) const {
+	if (actual_device_ == nullptr || handle == nullptr) return -1;
+	return actual_device_(handle);
 }
 
 } // namespace voc::gpu

@@ -42,7 +42,7 @@ ct2::Decoder open_ct2(const std::filesystem::path& folder, const std::string& de
     auto session = std::make_shared<Ct2ModuleSession>();
     auto& module = session->library;
     module = gpu::RuntimeLibrary::open_engine(VOC_INFERENCE_CT2);
-    if (!module) throw std::runtime_error("CTranslate2 GPU 服务不可用，请检查插件、ABI 和运行依赖");
+    if (!module) throw std::runtime_error("CTranslate2 GPU 服务不可用：" + voc::inference::describe(gpu::last_load_diagnostic()));
 
     const auto open = module.symbol<VocCt2Open>("voc_ct2_open_v1");
     session->close = module.symbol<VocCt2Close>("voc_ct2_close_v1");

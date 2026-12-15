@@ -1,10 +1,8 @@
-module;
-#include <torch/types.h>
+#include "hyperace.h"
 
 #include <ATen/Functions.h>
 #include <cmath>
 
-module voc.models.roformer.bs_roformer.hyperace;
 import std;
 
 extern "C++" {

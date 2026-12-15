@@ -5,6 +5,7 @@ import voc.foundation.paths;
 
 extern "C++" {
 namespace voc::ui {
+using Mk::ui::operator""_id;
 
 // 在 GUI 自检的隔离工程上回放，与真实绘制共用 navigate、编辑命令及 JSON 读写。
 bool SliceWorkbenchPage::check_timeline(const std::string& directory) {
@@ -106,19 +107,19 @@ bool SliceWorkbenchPage::check_timeline(const std::string& directory) {
     view_span = std::min(length, 18.0);
     playhead = original.front().start;
     select_cut(0, true);
-    auto& controls = root.at<Id("swSheet")>().card.child;
-    auto& review = controls.at<Id("swReview")>();
-    auto& edit = controls.at<Id("swEdit")>();
-    auto& start = controls.at<Id("swFirst")>();
-    review.at<Id("adjust")>().onClick();
-    start.at<Id("forward10")>().onClick();
-    edit.at<Id("discard")>().onClick();
+    auto& controls = root["swSheet"_id]["swControls"_id];
+    auto& review = controls["swReview"_id];
+    auto& edit = controls["swEdit"_id];
+    auto& start = controls["swFirst"_id];
+    review["adjust"_id].onClick();
+    start["forward10"_id].onClick();
+    edit["discard"_id].onClick();
     if (draft.row >= 0 || !same(project.cuts)) return false;
-    review.at<Id("adjust")>().onClick();
-    start.at<Id("forward10")>().onClick();
-    edit.at<Id("apply")>().onClick();
+    review["adjust"_id].onClick();
+    start["forward10"_id].onClick();
+    edit["apply"_id].onClick();
     if (SliceProject::sample(project.cuts[0].start) != SliceProject::sample(original[0].start) + 240) return false;
-    review.at<Id("undo")>().onClick();
+    review["undo"_id].onClick();
     return same(project.cuts);
 }
 

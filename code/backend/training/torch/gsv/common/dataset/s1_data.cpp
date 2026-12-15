@@ -1,6 +1,6 @@
 module voc.compute.gsv.manifest;
 import std;
-import gsv.utf8.paths;
+import voc.foundation.text;
 import gsv.training.dataset;
 
 extern "C++" {
@@ -8,7 +8,7 @@ namespace gsv::train {
 std::vector<S1Entry> read_s1_manifest(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        throw std::runtime_error("无法读取 manifest: " + gsv::utf8::to_utf8(path));
+        throw std::runtime_error("无法读取 manifest: " + voc::wide_to_utf8(path.wstring()));
     }
     std::vector<S1Entry> entries;
     std::string line;

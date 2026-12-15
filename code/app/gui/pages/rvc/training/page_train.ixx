@@ -18,8 +18,246 @@ export extern "C++" {
 
 namespace voc::ui {
 
+namespace train_ui {
+using namespace Mk::ui;
+using Mk::ui::button;
+using Mk::ui::card;
+using forms::formWithResults;
+
+inline auto epochHeadUI() {
+    return row("trainEpochHead"_id).children(
+        label("trainEpochLabel"_id, "训练轮数（epoch）"),
+        spacer("trainEpochGrow"_id),
+        label("trainEpochValue"_id, ""));
+}
+
+inline auto batchHeadUI() {
+    return row("trainBatchHead"_id).children(
+        label("trainBatchLabel"_id, "batch size"),
+        spacer("trainBatchGrow"_id),
+        label("trainBatchValue"_id, ""));
+}
+
+inline auto lrHeadUI() {
+    return row("trainLrHead"_id).children(
+        label("trainLrLabel"_id, "学习率"),
+        spacer("trainLrGrow"_id),
+        label("trainLrValue"_id, ""));
+}
+
+inline auto minutesHeadUI() {
+    return row("trainMinutesHead"_id).children(
+        label("trainMinutesLabel"_id, "数据集时长上限（分钟，0=全量）"),
+        spacer("trainMinutesGrow"_id),
+        label("trainMinutesValue"_id, ""));
+}
+
+inline auto segmentsHeadUI() {
+    return row("trainSegmentsHead"_id).children(
+        label("trainSegmentsLabel"_id, "最多训练段数（0=全部）"),
+        spacer("trainSegmentsGrow"_id),
+        label("trainSegmentsValue"_id, ""));
+}
+
+inline auto ganRowUI() {
+    return row("trainGanRow"_id).children(
+        label("trainGanLabel"_id, "判别器 GAN 微调（MPD/MSD）"),
+        spacer("trainGanGrow"_id),
+        button("trainGanToggle"_id, ""));
+}
+
+inline auto indexRowUI() {
+    return row("trainIndexRow"_id).children(
+        label("trainIndexLabel"_id, "训练后构建 faiss index"),
+        spacer("trainIndexGrow"_id),
+        button("trainIndexToggle"_id, ""));
+}
+
+inline auto hfRowUI() {
+    return row("trainHfRow"_id).children(
+        label("trainHfLabel"_id, "高频保持（冻结底模蒸馏）"),
+        spacer("trainHfGrow"_id),
+        button("trainHfToggle"_id, ""));
+}
+
+inline auto slicerRowUI() {
+    return row("trainSlicerRow"_id).children(
+        label("trainSlicerLabel"_id, "官方 Slicer2 + 每切片归一化"),
+        spacer("trainSlicerGrow"_id),
+        button("trainSlicerToggle"_id, ""));
+}
+
+inline auto resumeRowUI() {
+    return row("trainResumeRow"_id).children(
+        label("trainResumeLabel"_id, "断点续训（中断后自动从最近 epoch 继续）"),
+        spacer("trainResumeGrow"_id),
+        button("trainResumeToggle"_id, ""));
+}
+
+inline auto gradClipRowUI() {
+    return row("trainGradClipRow"_id).children(
+        label("trainGradClipLabel"_id, "梯度裁剪（官方口径：默认关，只统计 norm）"),
+        spacer("trainGradClipGrow"_id),
+        button("trainGradClipToggle"_id, ""));
+}
+
+inline auto ampRowUI() {
+    return row("trainAmpRow"_id).children(
+        label("trainAmpLabel"_id, "AMP（CUDA fp16 自动混合精度）"),
+        spacer("trainAmpGrow"_id),
+        combo("trainAmpMode"_id));
+}
+
+inline auto saveEveryHeadUI() {
+    return row("trainSaveEveryHead"_id).children(
+        label("trainSaveEveryLabel"_id, "保存频率 save_every_epoch（每 N 轮存检查点）"),
+        spacer("trainSaveEveryGrow"_id),
+        label("trainSaveEveryValue"_id, ""));
+}
+
+inline auto datasetModeHeadUI() {
+    return row("trainDatasetModeHead"_id).children(
+        label("trainDatasetModeLabel"_id, "训练集类型"),
+        spacer("trainDatasetModeGrow"_id));
+}
+
+inline auto speakerPathRowUI() {
+    return row("trainSpeakerPathRow"_id).children(
+        inputTextString("trainSpeakerPath"_id),
+        button("trainSpeakerBrowse"_id, "选择目录"));
+}
+
+inline auto speakerNavUI() {
+    return row("trainSpeakerNav"_id).children(
+        button("trainSpeakerPrev"_id, "上一行"),
+        button("trainSpeakerNext"_id, "下一行"),
+        button("trainSpeakerAdd"_id, "新增行"),
+        button("trainSpeakerRemove"_id, "删除当前行"));
+}
+
+inline auto speakerEditorUI() {
+    return column("trainSpeakerEditor"_id).children(
+        label("trainSpeakerPosition"_id, ""),
+        speakerPathRowUI(),
+        inputTextString("trainSpeakerName"_id),
+        inputTextString("trainSpeakerId"_id),
+        inputTextString("trainSpeakerRepeat"_id),
+        speakerNavUI(),
+        button("trainSpeakerSave"_id, "保存训练集清单"),
+        textWrapped("trainSpeakerStatus"_id));
+}
+
+inline auto ampInitHeadUI() {
+    return row("trainAmpInitHead"_id).children(
+        label("trainAmpInitLabel"_id, "AMP 初始缩放 amp_init_scale（默认 65536）"),
+        spacer("trainAmpInitGrow"_id),
+        label("trainAmpInitValue"_id, ""));
+}
+
+inline auto cacheRowUI() {
+    return row("trainCacheRow"_id).children(
+        label("trainCacheLabel"_id, "GPU 数据缓存（数据集常驻显存，提速）"),
+        spacer("trainCacheGrow"_id),
+        button("trainCacheToggle"_id, ""));
+}
+
+inline auto cacheBudgetRowUI() {
+    return row("trainCacheBudgetRow"_id).children(
+        label("trainCacheBudgetLabel"_id, "GPU 数据缓存预算（MB，0=不限）"),
+        sliderInt("trainCacheMaxMb"_id));
+}
+
+inline auto mediaDirRowUI() {
+    return row("trainMediaDirRow"_id).children(
+        label("trainMediaDirLabel"_id, ""),
+        spacer("trainMediaDirGrow"_id),
+        button("trainMediaDirPick"_id, "选择目录"));
+}
+
+inline auto deviceHeadUI() {
+    return row("trainDeviceHead"_id).children(
+        label("trainDeviceLabel"_id, "训练设备"),
+        spacer("trainDeviceGrow"_id));
+}
+
+inline auto actionsUI() {
+    return row("trainActions"_id).children(
+        button("trainRun"_id, "开始训练"),
+        button("trainCancel"_id, "取消"),
+        button("trainOpenOut"_id, "输出目录"),
+        button("trainOpenLogs"_id, "训练日志"),
+        button("trainUseModel"_id, "用此模型"));
+}
+
+inline auto paramsColUI() {
+    return column("trainParamsCol"_id).children(
+        customWidget("trainParamsTitle"_id, [] { return SectionTitle{}; }),
+        customWidget("trainMedia"_id, [] { return PathRow{}; }),
+        mediaDirRowUI(),
+        datasetModeHeadUI(),
+        combo("trainDatasetMode"_id),
+        sliderInt("trainSingleSpeakerId"_id),
+        customWidget("trainDataset"_id, [] { return PathRow{}; }),
+        speakerEditorUI(),
+        customWidget("trainOutput"_id, [] { return PathRow{}; }),
+        customWidget("trainBase"_id, [] { return PathRow{}; }),
+        customWidget("trainDiscriminatorBase"_id, [] { return PathRow{}; }),
+        label("trainBaseInfo"_id, ""),
+        epochHeadUI(),
+        sliderInt("trainEpochs"_id),
+        batchHeadUI(),
+        sliderInt("trainBatch"_id),
+        saveEveryHeadUI(),
+        sliderInt("trainSaveEvery"_id),
+        checkBox("trainSaveLatest"_id),
+        checkBox("trainSaveWeights"_id),
+        lrHeadUI(),
+        sliderF("trainLr"_id),
+        minutesHeadUI(),
+        sliderInt("trainMinutes"_id),
+        segmentsHeadUI(),
+        sliderInt("trainSegments"_id),
+        ganRowUI(),
+        indexRowUI(),
+        hfRowUI(),
+        slicerRowUI(),
+        resumeRowUI(),
+        gradClipRowUI(),
+        ampRowUI(),
+        ampInitHeadUI(),
+        sliderF("trainAmpInitScale"_id),
+        cacheRowUI(),
+        cacheBudgetRowUI(),
+        deviceHeadUI(),
+        combo("trainDevice"_id),
+        textWrapped("trainDeviceInfo"_id),
+        label("trainF0MethodLabel"_id, "训练音高提取"),
+        combo("trainF0Method"_id),
+        label("trainShardLabel"_id, "特征提取设备（按顺序分片）"),
+        inputTextString("trainFeatureDevices"_id),
+        inputTextString("trainPitchDevices"_id),
+        label("trainHint"_id, ""),
+        combo("trainStage"_id),
+        spacer("trainFill"_id));
+}
+
+inline auto paramsBodyUI() {
+    return formWithResults("trainParamsBody"_id, "trainParamsScroll"_id, paramsColUI(), actionsUI());
+}
+
+inline auto layout() {
+    return row("trainRoot"_id).children(card("trainParamsCard"_id).child(paramsBodyUI()));
+}
+
+} // namespace train_ui
+
 struct TrainPage {
-	static constexpr auto id = mk::Id("trainPage");
+    static constexpr int destination = screen::Training;
+
+    TrainPage();
+    TrainPage(const TrainPage&) = delete;
+    TrainPage& operator=(const TrainPage&) = delete;
+    ~TrainPage();
 
 	DesktopApp* app = nullptr;
 	int device_index = 0;
@@ -37,172 +275,14 @@ struct TrainPage {
 	std::string speaker_status_;
 	SpeakerManifestJob speaker_manifest_;
 
-	using EpochHead = mk::HBox<mk::Id("trainEpochHead"),
-		mk::Label<mk::Id("trainEpochLabel")>,
-		mk::Spacer<mk::Id("trainEpochGrow")>,
-		mk::Label<mk::Id("trainEpochValue")>>;
-	using BatchHead = mk::HBox<mk::Id("trainBatchHead"),
-		mk::Label<mk::Id("trainBatchLabel")>,
-		mk::Spacer<mk::Id("trainBatchGrow")>,
-		mk::Label<mk::Id("trainBatchValue")>>;
-	using LrHead = mk::HBox<mk::Id("trainLrHead"),
-		mk::Label<mk::Id("trainLrLabel")>,
-		mk::Spacer<mk::Id("trainLrGrow")>,
-		mk::Label<mk::Id("trainLrValue")>>;
-	using MinutesHead = mk::HBox<mk::Id("trainMinutesHead"),
-		mk::Label<mk::Id("trainMinutesLabel")>,
-		mk::Spacer<mk::Id("trainMinutesGrow")>,
-		mk::Label<mk::Id("trainMinutesValue")>>;
-	using SegmentsHead = mk::HBox<mk::Id("trainSegmentsHead"),
-		mk::Label<mk::Id("trainSegmentsLabel")>,
-		mk::Spacer<mk::Id("trainSegmentsGrow")>,
-		mk::Label<mk::Id("trainSegmentsValue")>>;
-	using GanRow = mk::HBox<mk::Id("trainGanRow"),
-		mk::Label<mk::Id("trainGanLabel")>,
-		mk::Spacer<mk::Id("trainGanGrow")>,
-		mk::Button<mk::Id("trainGanToggle")>>;
-	using IndexRow = mk::HBox<mk::Id("trainIndexRow"),
-		mk::Label<mk::Id("trainIndexLabel")>,
-		mk::Spacer<mk::Id("trainIndexGrow")>,
-		mk::Button<mk::Id("trainIndexToggle")>>;
-	using HfRow = mk::HBox<mk::Id("trainHfRow"),
-		mk::Label<mk::Id("trainHfLabel")>,
-		mk::Spacer<mk::Id("trainHfGrow")>,
-		mk::Button<mk::Id("trainHfToggle")>>;
-	using SlicerRow = mk::HBox<mk::Id("trainSlicerRow"),
-		mk::Label<mk::Id("trainSlicerLabel")>,
-		mk::Spacer<mk::Id("trainSlicerGrow")>,
-		mk::Button<mk::Id("trainSlicerToggle")>>;
-	using ResumeRow = mk::HBox<mk::Id("trainResumeRow"),
-		mk::Label<mk::Id("trainResumeLabel")>,
-		mk::Spacer<mk::Id("trainResumeGrow")>,
-		mk::Button<mk::Id("trainResumeToggle")>>;
-	using GradClipRow = mk::HBox<mk::Id("trainGradClipRow"),
-		mk::Label<mk::Id("trainGradClipLabel")>,
-		mk::Spacer<mk::Id("trainGradClipGrow")>,
-		mk::Button<mk::Id("trainGradClipToggle")>>;
-	// P1-8 训练性能（task-27）：AMP / GPU 数据缓存 + 预算；仅 CUDA 训练可用
-	using AmpRow = mk::HBox<mk::Id("trainAmpRow"),
-		mk::Label<mk::Id("trainAmpLabel")>,
-		mk::Spacer<mk::Id("trainAmpGrow")>,
-		mk::Combo<mk::Id("trainAmpMode")>>;
-	// save_every_epoch（官方 webui.py:2389-2396 滑条 1..50）
-	using SaveEveryHead = mk::HBox<mk::Id("trainSaveEveryHead"),
-		mk::Label<mk::Id("trainSaveEveryLabel")>,
-		mk::Spacer<mk::Id("trainSaveEveryGrow")>,
-		mk::Label<mk::Id("trainSaveEveryValue")>>;
-	// 训练集类型（官方 webui.py:2262-2266 单说话人目录 / 多说话人根）
-	using DatasetModeHead = mk::HBox<mk::Id("trainDatasetModeHead"),
-		mk::Label<mk::Id("trainDatasetModeLabel")>,
-		mk::Spacer<mk::Id("trainDatasetModeGrow")>>;
-	using SpeakerPathRow = mk::HBox<mk::Id("trainSpeakerPathRow"),
-		mk::InputTextString<mk::Id("trainSpeakerPath")>,
-		mk::Button<mk::Id("trainSpeakerBrowse")>>;
-	using SpeakerNav = mk::HBox<mk::Id("trainSpeakerNav"),
-		mk::Button<mk::Id("trainSpeakerPrev")>,
-		mk::Button<mk::Id("trainSpeakerNext")>,
-		mk::Button<mk::Id("trainSpeakerAdd")>,
-		mk::Button<mk::Id("trainSpeakerRemove")>>;
-	using SpeakerEditor = mk::VBox<mk::Id("trainSpeakerEditor"),
-		mk::Label<mk::Id("trainSpeakerPosition")>,
-		SpeakerPathRow,
-		mk::InputTextString<mk::Id("trainSpeakerName")>,
-		mk::InputTextString<mk::Id("trainSpeakerId")>,
-		mk::InputTextString<mk::Id("trainSpeakerRepeat")>,
-		SpeakerNav,
-		mk::Button<mk::Id("trainSpeakerSave")>,
-		mk::TextWrapped<mk::Id("trainSpeakerStatus")>>;
-	// AMP 初始 GradScaler scale（官方 65536；仅 CUDA AMP 生效）
-	using AmpInitHead = mk::HBox<mk::Id("trainAmpInitHead"),
-		mk::Label<mk::Id("trainAmpInitLabel")>,
-		mk::Spacer<mk::Id("trainAmpInitGrow")>,
-		mk::Label<mk::Id("trainAmpInitValue")>>;
-	using CacheRow = mk::HBox<mk::Id("trainCacheRow"),
-		mk::Label<mk::Id("trainCacheLabel")>,
-		mk::Spacer<mk::Id("trainCacheGrow")>,
-		mk::Button<mk::Id("trainCacheToggle")>>;
-	using CacheBudgetRow = mk::HBox<mk::Id("trainCacheBudgetRow"),
-		mk::Label<mk::Id("trainCacheBudgetLabel")>,
-		mk::SliderInt<mk::Id("trainCacheMaxMb")>>;
-	using MediaDirRow = mk::HBox<mk::Id("trainMediaDirRow"),
-		mk::Label<mk::Id("trainMediaDirLabel")>,
-		mk::Spacer<mk::Id("trainMediaDirGrow")>,
-		mk::Button<mk::Id("trainMediaDirPick")>>;
-	using DeviceHead = mk::HBox<mk::Id("trainDeviceHead"),
-		mk::Label<mk::Id("trainDeviceLabel")>,
-		mk::Spacer<mk::Id("trainDeviceGrow")>>;
-
-	using Actions = mk::HBox<mk::Id("trainActions"),
-		mk::Button<mk::Id("trainRun")>,
-		mk::Button<mk::Id("trainCancel")>,
-		mk::Button<mk::Id("trainOpenOut")>,
-		mk::Button<mk::Id("trainOpenLogs")>,
-		mk::Button<mk::Id("trainUseModel")>>;
-
-	using ParamsCol = mk::VBox<mk::Id("trainParamsCol"),
-		SectionTitle<mk::Id("trainParamsTitle")>,
-		PathRow<mk::Id("trainMedia")>,
-		MediaDirRow,
-		DatasetModeHead,
-		mk::Combo<mk::Id("trainDatasetMode")>,
-		mk::SliderInt<mk::Id("trainSingleSpeakerId")>,
-		PathRow<mk::Id("trainDataset")>,
-		SpeakerEditor,
-		PathRow<mk::Id("trainOutput")>,
-		PathRow<mk::Id("trainBase")>,
-		PathRow<mk::Id("trainDiscriminatorBase")>,
-		mk::Label<mk::Id("trainBaseInfo")>,
-		EpochHead,
-		mk::SliderInt<mk::Id("trainEpochs")>,
-		BatchHead,
-		mk::SliderInt<mk::Id("trainBatch")>,
-		SaveEveryHead,
-		mk::SliderInt<mk::Id("trainSaveEvery")>,
-		mk::CheckBox<mk::Id("trainSaveLatest")>,
-		mk::CheckBox<mk::Id("trainSaveWeights")>,
-		LrHead,
-		mk::SliderF<mk::Id("trainLr")>,
-		MinutesHead,
-		mk::SliderInt<mk::Id("trainMinutes")>,
-		SegmentsHead,
-		mk::SliderInt<mk::Id("trainSegments")>,
-		GanRow,
-		IndexRow,
-		HfRow,
-		SlicerRow,
-		ResumeRow,
-		GradClipRow,
-		AmpRow,
-		AmpInitHead,
-		mk::SliderF<mk::Id("trainAmpInitScale")>,
-		CacheRow,
-		CacheBudgetRow,
-		DeviceHead,
-		mk::Combo<mk::Id("trainDevice")>,
-		mk::TextWrapped<mk::Id("trainDeviceInfo")>,
-		mk::Label<mk::Id("trainF0MethodLabel")>,
-		mk::Combo<mk::Id("trainF0Method")>,
-		mk::Label<mk::Id("trainShardLabel")>,
-		mk::InputTextString<mk::Id("trainFeatureDevices")>,
-		mk::InputTextString<mk::Id("trainPitchDevices")>,
-		mk::Label<mk::Id("trainHint")>,
-		mk::Combo<mk::Id("trainStage")>,
-		mk::Spacer<mk::Id("trainFill")>>;
-
-	// 参数卡内容超出时页内滚动（新增训练工作流/AMP 参数后行数变多，避免压缩重叠）
-	using ParamsBody = FormWithResults<mk::Id("trainParamsBody"), mk::Id("trainParamsScroll"), ParamsCol, Actions>;
-
-	using Root = mk::HBox<mk::Id("trainRoot"),
-		mk::Card<mk::Id("trainParamsCard"), ParamsBody>>;
-
-	Root root;
+	decltype(Mk::ui::part(train_ui::layout())) root{train_ui::layout()};
 	Mk::wg2::ChromeSlot chromeSlot{};
 
-	explicit TrainPage(DesktopApp& a);
+	void bind(DesktopApp& a);
 	void draw(const Rect& r);
 
 private:
-	void draw_speaker_editor(SpeakerEditor& editor, float fs);
+	void draw_speaker_editor(float fs);
 	void save_speaker_rows();
 };
 

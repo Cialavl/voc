@@ -1,4 +1,3 @@
-module voc.gui.application;
 import std;
 import mkui;
 import voc.gui.desktop_state;

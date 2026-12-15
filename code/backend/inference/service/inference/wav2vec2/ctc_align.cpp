@@ -15,6 +15,11 @@ import voc.foundation.text_blocks;
 namespace voc::vocsp {
 namespace {
 
+std::string utf8_generic(const std::filesystem::path& path) {
+    const auto text = path.generic_u8string();
+    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+}
+
 constexpr int kRate = 16000;
 constexpr int kWindowSamples = kRate * 10;   // TorchScript 导出时的固定输入长度
 constexpr double kFrameSec = 0.02;           // wav2vec2 输出帧率 ≈ 50fps
@@ -280,29 +285,35 @@ struct GpuCtcApi {
 
 std::unique_ptr<GpuCtcApi> load_gpu_ctc(const std::string& model_path, std::string& error) {
     auto library = gpu::RuntimeLibrary::open_engine(VOC_INFERENCE_GSV);
-    if (library) {
-        const auto create = library.symbol<GsvCtcCreateFn>("gsv_ctc_create");
-        const auto forward = library.symbol<GsvCtcForwardFn>("gsv_ctc_forward");
-        const auto destroy = library.symbol<GsvCtcDestroyFn>("gsv_ctc_destroy");
-        if (!create || !forward || !destroy) {
-            error = "GPU 模块未提供 CTC 对齐能力";
-            return nullptr;
-        }
-
-        auto api = std::make_unique<GpuCtcApi>();
-        char message[1024] = {};
-        api->handle = create(model_path.c_str(), message, static_cast<int>(sizeof(message)));
-        if (!api->handle) {
-            error = message;
-            return nullptr;
-        }
-        api->library = std::move(library);
-        api->forward = forward;
-        api->destroy = destroy;
-        return api;
+    if (!library) {
+        error = "GPU CTC 对齐不可用：" + voc::inference::describe(gpu::last_load_diagnostic());
+        return nullptr;
     }
-    error = "GPU 模块未提供 CTC 对齐能力";
-    return nullptr;
+    const auto create = library.symbol<GsvCtcCreateFn>("gsv_ctc_create");
+    const auto forward = library.symbol<GsvCtcForwardFn>("gsv_ctc_forward");
+    const auto destroy = library.symbol<GsvCtcDestroyFn>("gsv_ctc_destroy");
+    if (!create || !forward || !destroy) {
+        std::vector<const char*> missing;
+        if (!create) missing.push_back("gsv_ctc_create");
+        if (!forward) missing.push_back("gsv_ctc_forward");
+        if (!destroy) missing.push_back("gsv_ctc_destroy");
+        gpu::detail::record_missing_exports(library, missing);
+        error = "GPU 模块未提供 CTC 对齐能力：" + voc::inference::describe(gpu::last_load_diagnostic());
+        return nullptr;
+    }
+
+    auto api = std::make_unique<GpuCtcApi>();
+    char message[1024] = {};
+    api->handle = create(model_path.c_str(), message, static_cast<int>(sizeof(message)));
+    if (!api->handle) {
+        error = message[0] ? std::string(message)
+                           : "GPU CTC 对齐模型初始化失败：" + utf8_generic(library.path());
+        return nullptr;
+    }
+    api->library = std::move(library);
+    api->forward = forward;
+    api->destroy = destroy;
+    return api;
 }
 
 struct CtcAligner::Impl {
@@ -346,12 +357,14 @@ std::unique_ptr<CtcAligner> CtcAligner::load(const CtcAlignOptions& options, std
     self->impl_->vocab = parse_vocab(options.vocab_path, error);
     if (self->impl_->vocab.empty()) return nullptr;
     std::string gpu_error;
-    self->impl_->gpu = load_gpu_ctc(options.model_path, gpu_error);
+    // R20：全流程 CPU 约束下不先试 GPU 插件，直接走 CPU TorchScript。
+    if (options.allow_gpu) self->impl_->gpu = load_gpu_ctc(options.model_path, gpu_error);
     if (!self->impl_->gpu) {
         try {
             self->impl_->module = std::make_unique<voc::ctc::Model>(options.model_path, false);
         } catch (const std::exception& e) {
             error = std::string("TorchScript 加载失败：") + e.what();
+            if (!gpu_error.empty()) error += "；GPU CTC 对齐不可用：" + gpu_error;
             return nullptr;
         }
     }

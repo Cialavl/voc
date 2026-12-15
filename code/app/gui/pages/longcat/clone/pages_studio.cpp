@@ -13,6 +13,7 @@
 import std;
 import mkui;
 import voc.gui.desktop_state;
+import voc.gui.destinations;
 import voc.gui.components;
 import voc.gui.pages.longcat.clone.page_studio;
 import voc.gui.platform;
@@ -22,6 +23,7 @@ import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc::ui {
+using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;   // 本 TU 内直接用 mkui 短名（Id / metrics / setStretch / ...）
 
@@ -41,11 +43,6 @@ const char* const kEncoderItems[2] = {
 // 仅用于按钮回调（逻辑），不参与布局/绘制。
 std::string clipboard_text() {
 	return metrics::clipboard();
-}
-
-template<class W>
-void set_text_color(W& w, const Vec4& color) {
-	styleOf(w).text = color;
 }
 
 // ============================ 回调（自绘） ============================
@@ -112,7 +109,7 @@ void draw_voice_body(DesktopApp& app) {
 	const float avatar_size = fs * 2.7f;
 	avatar(dl, Rect{cp.x, cp.y, avatar_size, avatar_size}, v ? v->character : "?");
 
-	const float text_x = cp.x + avatar_size + fs * 0.9f;
+	const float text_x = cp.x + avatar_size + fs * .72f;
 	const float text_w = std::max(fs * 2.0f, avail.x - avatar_size - fs * 0.9f);
 
 	float y = cp.y + fs * 0.12f;
@@ -387,7 +384,7 @@ ScriptEditor::ScriptEditor() {
 	root.marginY = 0.0f;
 	root.spacing = 0.0f;
 
-	Field& field = root.at<Id("scriptEditInput")>();
+	auto& field = root["scriptEditInput"_id];
 	field.allowTab = true;
 	field.onChange = [this](const std::string& text) {
 		if (onChange) onChange(text);
@@ -400,7 +397,7 @@ void ScriptEditor::draw(const Rect& r) {
 	const Vec2 origin = metrics::cursorScreenPos();
 	layout(root, r);
 
-	Field& field = root.at<Id("scriptEditInput")>();
+	auto& field = root["scriptEditInput"_id];
 	if (field.c_str()[0] != '\0') return;   // 有文本时不画占位
 	// 聚焦（编辑中）时不画占位，避免和输入光标 / 选中文本叠在一起
 	if (hasFocus(field) || itemStateOf(field).active) return;
@@ -411,8 +408,11 @@ void ScriptEditor::draw(const Rect& r) {
 
 // ============================ 构造 ============================
 
-StudioPage::StudioPage(DesktopApp& a) : app(&a) {
-	const float fs = metrics::fontSize();
+StudioPage::StudioPage() = default;
+StudioPage::~StudioPage() = default;
+
+void StudioPage::bind(DesktopApp& a) {
+	app = &a;
 	DesktopApp* ap = &a;
 
 	auto flat = [](auto& box) {
@@ -420,66 +420,52 @@ StudioPage::StudioPage(DesktopApp& a) : app(&a) {
 		box.marginY = 0.0f;
 	};
 
-	// —— 根：左右两列（setStretch 近似 2.4 : 1.0）——
+	// —— 工作区与运行区——
 	root.marginX = 0.0f;
 	root.marginY = 0.0f;
-	root.spacing = fs * 0.9f;
-	setStretch(root.at<Id("studioLeft")>(), 1.65f);
-	setStretch(root.at<Id("studioRight")>(), 1.0f);
+	setStretch(root["studioLeft"_id], 1.f);
 
-	// ================= 左列：台词 / 当前音色 / 最近生成 =================
-	auto& left = root.at<Id("studioLeft")>();
+	// ================= 左列：当前音色 / 台词 / 最近生成 =================
+	auto& left = root["studioLeft"_id];
 	flat(left);
-	left.spacing = fs * 0.9f;
 
 	// —— 台词脚本卡 ——
-	auto& scriptCard = left.at<Id("scriptCard")>();
-	style_card(scriptCard, fs);
-	sizeOf(scriptCard).prefHEm = 10.0f;
+	auto& scriptCard = left["scriptCard"_id];
+	setSizeOverrides(scriptCard, {.prefHEm = 10.0f});
 	setStretch(scriptCard, 1.0f);
 
-	auto& scriptCol = scriptCard.child;
+	auto& scriptCol = scriptCard["scriptCol"_id];
 	flat(scriptCol);
-	scriptCol.spacing = fs * 0.5f;
 
-	auto& scriptHead = scriptCol.at<Id("scriptHead")>();
+	auto& scriptHead = scriptCol["scriptHead"_id];
 	flat(scriptHead);
-	scriptHead.spacing = fs * 0.4f;
-	auto& scriptTitle = scriptHead.at<Id("scriptTitle")>();
+	auto& scriptTitle = scriptHead["scriptTitle"_id];
 	scriptTitle.title = "台词脚本";
-	sizeOf(scriptHead).fixedHEm = 1.8f;
-	setStretch(scriptHead.at<Id("scriptHeadGrow")>(), 1.0f);
+	setSizeOverrides(scriptHead, {.fixedHEm = 1.8f});
+	setStretch(scriptHead["scriptHeadGrow"_id], 1.0f);
 
-	auto& openTxt = scriptHead.at<Id("openTxt")>();
-	openTxt.label = "打开 .txt";
-	openTxt.onClick = [&a] {
-		dialogs().pick_text_file([&a](const std::string& path) { a.import_script(path); });
-	};
-	auto& sample = scriptHead.at<Id("sampleText")>();
-	sample.label = "示例";
-	sample.onClick = [&a] { a.script = kSampleScript; };
+	auto& openTxt = scriptHead["openTxt"_id];
+	openTxt.onClick([&a] {
+		a.files.pick_text_file([&a](const std::string& path) { a.import_script(path); });
+	});
+	scriptHead["sampleText"_id].onClick([&a] { a.script = kSampleScript; });
 
 	// 多行编辑区：ScriptEditor = InputTextMultiline + 空文本占位提示；
 	// onChange 直接回写 app.script（不再手工同步缓冲区），
 	// 打开 / 示例 / 清空 / 粘贴 / 拖入等外部改动由 draw 开头的 setText 同步。
-	auto& editor = scriptCol.at<Id("scriptEdit")>();
+	auto& editor = scriptCol["scriptEdit"_id];
 	editor.onChange = [&a](const std::string& text) { a.script = text; };
 	setStretch(editor, 1.0f);
 
-	auto& scriptFoot = scriptCol.at<Id("scriptFoot")>();
+	auto& scriptFoot = scriptCol["scriptFoot"_id];
 	flat(scriptFoot);
-	scriptFoot.spacing = fs * 0.35f;
-	scriptFoot.at<Id("scriptMeta")>().text = "";
-	
-	setStretch(scriptFoot.at<Id("scriptFootGrow")>(), 1.0f);
 
-	auto& clear = scriptFoot.at<Id("clearText")>();
-	clear.label = "清空";
-	clear.onClick = [&a] { a.script.clear(); };
+	setStretch(scriptFoot["scriptFootGrow"_id], 1.0f);
 
-	auto& paste = scriptFoot.at<Id("pasteText")>();
-	paste.label = "粘贴";
-	paste.onClick = [&a] {
+	auto& clear = scriptFoot["clearText"_id];
+	clear.onClick([&a] { a.script.clear(); });
+
+	scriptFoot["pasteText"_id].onClick([&a] {
 		const std::string clip = clipboard_text();
 		if (clip.empty()) {
 			a.toast("剪贴板为空");
@@ -487,109 +473,90 @@ StudioPage::StudioPage(DesktopApp& a) : app(&a) {
 		}
 		a.script = clip;
 		a.toast("已粘贴剪贴板文本");
-	};
+	});
 
 	// —— 当前音色卡 ——
-	auto& voiceCard = left.at<Id("voiceCard")>();
-	style_card(voiceCard, fs);
-	sizeOf(voiceCard).fixedHEm = 8.6f;
+	auto& voiceCard = left["voiceCard"_id];
+	setSizeOverrides(voiceCard, {.fixedHEm = 8.6f});
 
-	auto& voiceCol = voiceCard.child;
+	auto& voiceCol = voiceCard["voiceCol"_id];
 	flat(voiceCol);
-	voiceCol.spacing = fs * 0.35f;
 
-	auto& voiceHead = voiceCol.at<Id("voiceHead")>();
+	auto& voiceHead = voiceCol["voiceHead"_id];
 	flat(voiceHead);
-	voiceHead.spacing = fs * 0.35f;
-	voiceHead.at<Id("voiceHeadLabel")>().text = "当前音色";
-	auto& picker = voiceHead.at<Id("voicePicker")>();
+	auto& picker = voiceHead["voicePicker"_id];
 	picker.name = "##studioVoice";
 	picker.selected = &voice_index;
 	picker.placeholder = "搜索音色或角色";
 	setStretch(picker, 1.0f);
-	auto& refresh = voiceHead.at<Id("refreshVoices")>();
-	refresh.label = "刷新";
-	refresh.onClick = [&a] { a.rescan_library(); a.toast("正在刷新音色库"); };
+	voiceHead["refreshVoices"_id].onClick([&a] { a.rescan_library(); a.toast("正在刷新音色库"); });
 
-	auto& preview = voiceHead.at<Id("previewVoice")>();
-	preview.label = "试听";
-	preview.onClick = [&a] { preview_voice(a); };
+	voiceHead["previewVoice"_id].onClick([&a] { preview_voice(a); });
 
-	auto& gotoLibrary = voiceHead.at<Id("gotoLibrary")>();
-	gotoLibrary.label = "音色库";
-	gotoLibrary.onClick = [&a] { a.page = 1; };
+	auto& gotoLibrary = voiceHead["gotoLibrary"_id];
+	gotoLibrary.onClick([&a] { a.page = screen::Library; });
 
-	auto& voiceBody = voiceCol.at<Id("voiceBody")>();
+	auto& voiceBody = voiceCol["voiceBody"_id];
 	voiceBody.idname = "vocVoiceBody";
 	voiceBody.border = false;
 	voiceBody.padding = Vec2(0.0f, 0.0f);
-	voiceBody.flags = mk::WinNoBackground | mk::WinNoScrollbar | mk::WinNoScrollWithMouse;
-	sizeOf(voiceBody).fixedHEm = 4.75f;
+	voiceBody.flags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
+	setSizeOverrides(voiceBody, {.fixedHEm = 4.75f});
 	voiceBody.body = [ap](const Vec2&) { draw_voice_body(*ap); };
 
 	// —— 最近生成卡 ——
-	auto& recentCard = left.at<Id("recentCard")>();
-	style_card(recentCard, fs);
-	sizeOf(recentCard).fixedHEm = 8.6f;
+	auto& recentCard = left["recentCard"_id];
+	setSizeOverrides(recentCard, {.fixedHEm = 8.6f});
 
-	auto& recentCol = recentCard.child;
+	auto& recentCol = recentCard["recentCol"_id];
 	flat(recentCol);
-	recentCol.spacing = fs * 0.35f;
 
-	auto& recentHead = recentCol.at<Id("recentHead")>();
+	auto& recentHead = recentCol["recentHead"_id];
 	flat(recentHead);
-	recentHead.spacing = fs * 0.4f;
-	recentHead.at<Id("recentTitle")>().title = "最近生成";
-	sizeOf(recentHead).fixedHEm = 1.7f;
-	setStretch(recentHead.at<Id("recentHeadGrow")>(), 1.0f);
+	recentHead["recentTitle"_id].title = "最近生成";
+	setSizeOverrides(recentHead, {.fixedHEm = 1.7f});
+	setStretch(recentHead["recentHeadGrow"_id], 1.0f);
 
-	auto& allResults = recentHead.at<Id("allResults")>();
+	auto& allResults = recentHead["allResults"_id];
 	allResults.label = "全部记录 →";
-	allResults.onClick = [&a] { a.results_filter = "longcat"; a.page = 2; };
+	allResults.onClick = [&a] { longcat_output.open(a); };
 
-	auto& recentBody = recentCol.at<Id("recentBody")>();
+	auto& recentBody = recentCol["recentBody"_id];
 	recentBody.idname = "vocRecentBody";
 	recentBody.border = false;
 	recentBody.padding = Vec2(0.0f, 0.0f);
-	recentBody.flags = mk::WinNoBackground | mk::WinNoScrollbar | mk::WinNoScrollWithMouse;
+	recentBody.flags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 	setStretch(recentBody, 1.0f);
 	recentBody.body = [ap](const Vec2&) { draw_recent_body(*ap); };
 
-	auto& recentEmpty = recentCol.at<Id("recentEmpty")>();
-	recentEmpty.text = "还没有生成记录，写下台词后点击「开始生成」。";
-
 	// ================= 右列：参数 / 输出 / 运行 =================
-	auto& right = root.at<Id("studioRight")>();
+	auto& right = root["studioRight"_id];
 	flat(right);
-	right.spacing = fs * 0.9f;
 
-    auto& controls = right.at<Id("studioControls")>();
-    controls.at<Id("synthesisTab")>().title = "合成参数";
-    controls.at<Id("outputTab")>().title = "文件输出";
+    auto& controls = right["studioControls"_id];
+    controls["synthesisTab"_id].title = "合成参数";
+    controls["outputTab"_id].title = "文件输出";
     setStretch(controls, 1.0f);
 	// —— 生成参数卡 ——
-	auto& paramsCard = right.at<Id("studioControls"), Id("synthesisTab"), Id("parameterScroll"), Id("paramsCard")>();
-	style_card(paramsCard, fs);
+	auto& paramsCard = right["studioControls"_id]["synthesisTab"_id]["parameterScroll"_id]["paramsCard"_id];
 
-	auto& paramsCol = paramsCard.child;
+	auto& paramsCol = paramsCard["paramsCol"_id];
 	flat(paramsCol);
-	paramsCol.spacing = fs * 0.28f;   // 标签行 → 控件收紧（组间留白由下面的 Spacer 给）
-	paramsCol.at<Id("paramsTitle")>().title = "生成参数";
+	paramsCol["paramsTitle"_id].title = "生成参数";
 
 	// 组间留白：固定高 Spacer（em 单位，字号缩放后自动跟随，不用每帧改）
-	sizeOf(paramsCol.at<Id("paramsGapA")>()).fixedHEm = 0.22f;
-	sizeOf(paramsCol.at<Id("paramsGapB")>()).fixedHEm = 0.22f;
-	sizeOf(paramsCol.at<Id("paramsGapC")>()).fixedHEm = 0.22f;
+	setSizeOverrides(paramsCol["paramsGapA"_id], {.fixedHEm = 0.22f});
+	setSizeOverrides(paramsCol["paramsGapB"_id], {.fixedHEm = 0.22f});
+	setSizeOverrides(paramsCol["paramsGapC"_id], {.fixedHEm = 0.22f});
 
 	// 数值控件直接绑 cfg 字段（拖动即写入），format 决定显示串；
 	// onChange 只在值实际变化时触发，用来标记配置待保存（取代每帧快照比较）。
 	// 标签行：左标签（灰）+ 右数值（随 cfg 变化）
-	auto& stepsHead = paramsCol.at<Id("stepsHead")>();
-	stepsHead.at<Id("stepsLabel")>().text = "采样步数";
-	stepsHead.at<Id("stepsLabel")>().textColor = mk::ColorSlot::TextDisabled;
-	stepsHead.at<Id("stepsValue")>().textFn = [&a] { return std::to_string(a.cfg.steps); };
+	auto& stepsHead = paramsCol["stepsHead"_id];
+	stepsHead["stepsLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+	stepsHead["stepsValue"_id].textFn = [&a] { return std::to_string(a.cfg.steps); };
 
-	auto& steps = paramsCol.at<Id("steps")>();
+	auto& steps = paramsCol["steps"_id];
 	steps.name = "";
 	steps.hideValue = true;
 	steps.value = &a.cfg.steps;
@@ -598,16 +565,15 @@ StudioPage::StudioPage(DesktopApp& a) : app(&a) {
 	steps.format = "%d";
 	steps.onChange = [&a](const std::int32_t&) { a.dirty_settings = true; };
 
-	auto& guideHead = paramsCol.at<Id("guideHead")>();
-	guideHead.at<Id("guideLabel")>().text = "引导强度";
-	guideHead.at<Id("guideLabel")>().textColor = mk::ColorSlot::TextDisabled;
-	guideHead.at<Id("guideValue")>().textFn = [&a] {
+	auto& guideHead = paramsCol["guideHead"_id];
+	guideHead["guideLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+	guideHead["guideValue"_id].textFn = [&a] {
 		char buf[16];
 		std::snprintf(buf, sizeof(buf), "%.1f", static_cast<double>(a.cfg.guidance));
 		return std::string(buf);
 	};
 
-	auto& guidance = paramsCol.at<Id("guidance")>();
+	auto& guidance = paramsCol["guidance"_id];
 	guidance.name = "";
 	guidance.hideValue = true;
 	guidance.value = &a.cfg.guidance;
@@ -616,189 +582,160 @@ StudioPage::StudioPage(DesktopApp& a) : app(&a) {
 	guidance.format = "%.1f";
 	guidance.onChange = [&a](const float&) { a.dirty_settings = true; };
 
-	auto& methodHead = paramsCol.at<Id("methodHead")>();
-	methodHead.at<Id("methodLabel")>().text = "引导方式";
-	methodHead.at<Id("methodLabel")>().textColor = mk::ColorSlot::TextDisabled;
-	methodHead.at<Id("methodValue")>().textFn = [&a] { return a.cfg.method == 0 ? std::string("APG") : std::string("CFG"); };
+	auto& methodHead = paramsCol["methodHead"_id];
+	methodHead["methodLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+	methodHead["methodValue"_id].textFn = [&a] { return a.cfg.method == 0 ? std::string("APG") : std::string("CFG"); };
 
-	auto& methodRow = paramsCol.at<Id("methodRow")>();
+	auto& methodRow = paramsCol["methodRow"_id];
 	flat(methodRow);
-	methodRow.spacing = fs * 0.4f;
 
-	auto& methodApg = methodRow.at<Id("methodApg")>();
-	methodApg.label = "APG 推荐";
-	methodApg.onClick = [&a] {
+	auto& methodApg = methodRow["methodApg"_id];
+	methodApg.onClick([&a] {
 		a.cfg.method = 0;
 		a.dirty_settings = true;
-	};
+	});
 	setStretch(methodApg, 1.0f);
 
-	auto& methodCfg = methodRow.at<Id("methodCfg")>();
-	methodCfg.label = "CFG 经典";
-	methodCfg.onClick = [&a] {
+	auto& methodCfg = methodRow["methodCfg"_id];
+	methodCfg.onClick([&a] {
 		a.cfg.method = 1;
 		a.dirty_settings = true;
-	};
+	});
 	setStretch(methodCfg, 1.0f);
 
-	auto& encoderHead = paramsCol.at<Id("encoderHead")>();
-	encoderHead.at<Id("encoderLabel")>().text = "VAE 编码器";
-	encoderHead.at<Id("encoderLabel")>().textColor = mk::ColorSlot::TextDisabled;
-	encoderHead.at<Id("encoderValue")>().textFn = [&a] { return std::string(AppConfig::encoder_label(a.cfg.encoder)); };
+	auto& encoderHead = paramsCol["encoderHead"_id];
+	encoderHead["encoderLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+	encoderHead["encoderValue"_id].textFn = [&a] { return std::string(AppConfig::encoder_label(a.cfg.encoder)); };
 
-	auto& encoder = paramsCol.at<Id("encoder")>();
+	auto& encoder = paramsCol["encoder"_id];
 	encoder.name = "";
 	encoder.current = &encoder_index;
 	encoder.items = kEncoderItems;
 	encoder.count = 2;
-	setStretch(paramsCol.at<Id("paramsFill")>(), 1.0f);
+	setStretch(paramsCol["paramsFill"_id], 1.0f);
 
 	// —— 输出文件卡 ——
-	auto& outputCard = right.at<Id("studioControls"), Id("outputTab"), Id("outputScroll"), Id("outputCard")>();
-	style_card(outputCard, fs);
+	auto& outputCard = right["studioControls"_id]["outputTab"_id]["outputScroll"_id]["outputCard"_id];
 
-	auto& outputCol = outputCard.child;
+	auto& outputCol = outputCard["outputCol"_id];
 	flat(outputCol);
-	outputCol.spacing = fs * 0.32f;
-	outputCol.at<Id("outputTitle")>().title = "输出文件";
+	outputCol["outputTitle"_id].title = "输出文件";
 
 	// 输出文件名：InputTextString 走原生 CallbackResize，长度不再受限；onChange 直接写回 DesktopApp。
 	// name 留空 = 无可见标签；frameWidthFor 对空标签不扣宽，输入框铺满卡片。
-	auto& outName = outputCol.at<Id("outName")>();
+	auto& outName = outputCol["outName"_id];
 	outName.name = "";
 	outName.onChange = [&a](const std::string& text) { a.out_name = text; };
 
-	auto& outPath = outputCol.at<Id("outPath")>();
+	auto& outPath = outputCol["outPath"_id];
 	// 生成结果按模块写入 longcat 子目录（与输出页扫描路径一致）
 	outPath.valueFn = [&a] { return path_join(a.cfg.output_dir, "longcat"); };
-	setStretch(outputCol.at<Id("outputFill")>(), 1.0f);
+	setStretch(outputCol["outputFill"_id], 1.0f);
 
 	// —— 运行卡 ——
-	auto& runCard = right.at<Id("runCard")>();
-	style_card(runCard, fs);
+	auto& runCard = right["runCard"_id];
 
-	auto& runCol = runCard.child;
+	auto& runCol = runCard["runCol"_id];
 	flat(runCol);
-	runCol.spacing = fs * 0.32f;
 
-	auto& runHead = runCol.at<Id("runHead")>();
+	auto& runHead = runCol["runHead"_id];
 	flat(runHead);
-	runHead.spacing = fs * 0.4f;
-	runHead.at<Id("runTitle")>().title = "运行";
-	setStretch(runHead.at<Id("runHeadGrow")>(), 1.0f);
+	runHead["runTitle"_id].title = "运行";
+	setStretch(runHead["runHeadGrow"_id], 1.0f);
 
-	auto& stateChip = runHead.at<Id("runStateChip")>();
+	auto& stateChip = runHead["runStateChip"_id];
 	stateChip.idname = "vocRunStateChip";
 	stateChip.border = false;
 	stateChip.padding = Vec2(0.0f, 0.0f);
-	stateChip.flags = mk::WinNoBackground | mk::WinNoScrollbar | mk::WinNoScrollWithMouse;
-	stateChip.height = fs * 1.7f;
-	sizeOf(stateChip).fixedWEm = 5.4f;
+	stateChip.flags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
+	setSizeOverrides(stateChip, {.fixedWEm = 5.4f});
 	stateChip.body = [ap](const Vec2&) { draw_state_chip(*ap); };
 
 	// 模型行：自绘状态点 + 两行摘要（draw_model_info），右侧「加载 / 重新加载」+ 就绪时「卸载」
-	auto& modelRow = runCol.at<Id("modelRow")>();
+	auto& modelRow = runCol["modelRow"_id];
 	flat(modelRow);
-	modelRow.spacing = fs * 0.4f;
 
-	auto& modelInfo = modelRow.at<Id("modelInfo")>();
+	auto& modelInfo = modelRow["modelInfo"_id];
 	modelInfo.idname = "vocModelInfo";
 	modelInfo.border = false;
 	modelInfo.padding = Vec2(0.0f, 0.0f);
-	modelInfo.flags = mk::WinNoBackground | mk::WinNoScrollbar | mk::WinNoScrollWithMouse;
-	modelInfo.height = fs * 2.0f;
+	modelInfo.flags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 	setStretch(modelInfo, 1.0f);
 	modelInfo.body = [this](const Vec2&) { if (app) draw_model_info(*app, app->models.longcat); };
 
-	auto& modelLoad = modelRow.at<Id("modelLoad")>();
-	modelLoad.label = "加载模型";
-	sizeOf(modelLoad).fixedWEm = 5.8f;
-	sizeOf(modelLoad).fixedHEm = 1.32f;   // 在 2em 高的模型行里垂直居中（按钮自然高 = 1.32em）
-	modelLoad.onClick = [&a] {
+	auto& modelLoad = modelRow["modelLoad"_id];
+	setSizeOverrides(modelLoad, {.fixedWEm = 5.8f, .fixedHEm = 1.32f});   // 在 2em 高的模型行里垂直居中（按钮自然高 = 1.32em）
+	modelLoad.onClick([this, &a] {
 		if (a.engine.loading()) {
 			a.cancel_run();
 		} else if (a.engine.ready()) {
 			a.reload_engine();
+		} else if (!a.engine.failed() && !a.models.longcat.issues.empty() && onModelSettings) {
+			onModelSettings();
 		} else {
 			a.load_engine();
 		}
-	};
+	});
 
 	// 卸载：仅引擎就绪且空闲时显示（逐帧 setVisible(a.can_unload())）
-	auto& modelUnload = modelRow.at<Id("modelUnload")>();
-	modelUnload.label = "卸载";
-	sizeOf(modelUnload).fixedHEm = 1.32f;
-	modelUnload.onClick = [&a] { a.unload_engine(); };
+	auto& modelUnload = modelRow["modelUnload"_id];
+	setSizeOverrides(modelUnload, {.fixedHEm = 1.32f});
+	modelUnload.onClick([&a] { a.unload_engine(); });
 
 	// 加载进度行：阶段文案（左）+ 百分比（右）；进度条 overlay 同步显示百分比
-	auto& loadRow = runCol.at<Id("loadRow")>();
+	auto& loadRow = runCol["loadRow"_id];
 	flat(loadRow);
-	loadRow.spacing = fs * 0.35f;
-	setStretch(loadRow.at<Id("loadGrow")>(), 1.0f);
+	setStretch(loadRow["loadGrow"_id], 1.0f);
 
-	auto& loadBar = runCol.at<Id("loadBar")>();
+	auto& loadBar = runCol["loadBar"_id];
 	loadBar.fractionFn = [ap] { return ap->engine.progress; };
 	// 1.1em（> 1em）：ImGui 的 ProgressBar 自带百分比文字，条高 < 1em 会被上下裁掉
-	sizeOf(loadBar).fixedHEm = 1.1f;
-
-	auto& modelSub = runCol.at<Id("modelSub")>();
-	modelSub.text = "首次加载约 20 秒；之后生成直接复用";
+	setSizeOverrides(loadBar, {.fixedHEm = 1.1f});
 
 	// 缺文件提示（TextWrapped）：model_status().issues 第一条；失败原因（TextWrapped）：engine.error
-	runCol.at<Id("modelIssue")>().text = "";
-	runCol.at<Id("modelError")>().text = "";
+	runCol["modelIssue"_id].text = "";
+	runCol["modelError"_id].text = "";
 
-	auto& actionRow = runCol.at<Id("runActionRow")>();
+	auto& actionRow = runCol["runActionRow"_id];
 	flat(actionRow);
-	actionRow.spacing = fs * 0.4f;
 
-	auto& startRun = actionRow.at<Id("startRun")>();
-	startRun.label = "开始生成";
-	startRun.onClick = [&a] {
+	auto& startRun = actionRow["startRun"_id];
+	startRun.onClick([&a] {
 		if (a.can_run()) a.start_run();
-	};
+	});
 	setStretch(startRun, 1.0f);
 
-	auto& cancelRun = actionRow.at<Id("cancelRun")>();
-	cancelRun.label = "取消生成";
-	cancelRun.onClick = [&a] { a.cancel_run(); };
+	auto& cancelRun = actionRow["cancelRun"_id];
+	cancelRun.onClick([&a] { a.cancel_run(); });
 	setStretch(cancelRun, 1.0f);
 
-	auto& doneRow = runCol.at<Id("doneRow")>();
+	auto& doneRow = runCol["doneRow"_id];
 	flat(doneRow);
-	doneRow.spacing = fs * 0.4f;
 
-	auto& playLast = doneRow.at<Id("playLast")>();
-	playLast.label = "播放";
-	playLast.onClick = [&a] { play_last(a); };
+	auto& playLast = doneRow["playLast"_id];
+	playLast.onClick([&a] { play_last(a); });
 	setStretch(playLast, 1.0f);
 
-	auto& openFolder = doneRow.at<Id("openFolder")>();
-	openFolder.label = "打开目录";
-	openFolder.onClick = [&a] { open_output_dir(a); };
+	auto& openFolder = doneRow["openFolder"_id];
+	openFolder.onClick([&a] { open_output_dir(a); });
 	setStretch(openFolder, 1.0f);
 
-	auto& phaseRow = runCol.at<Id("runPhaseRow")>();
+	auto& phaseRow = runCol["runPhaseRow"_id];
 	flat(phaseRow);
-	setStretch(phaseRow.at<Id("phaseGrow")>(), 1.0f);
+	setStretch(phaseRow["phaseGrow"_id], 1.0f);
 
-	auto& runBar = runCol.at<Id("runBar")>();
+	auto& runBar = runCol["runBar"_id];
 	runBar.fractionFn = [ap] { return ap->run.shown; };
 	// 同上：1.1em 保证百分比文字完整
-	sizeOf(runBar).fixedHEm = 1.1f;
+	setSizeOverrides(runBar, {.fixedHEm = 1.1f});
 
-	runCol.at<Id("runInfo")>().text = "";
-	runCol.at<Id("doneLine")>().text = "";
-	runCol.at<Id("failTitle")>().text = "生成失败";
-	runCol.at<Id("failMsg")>().text = "";
-	runCol.at<Id("hintA")>().text = "";
-	runCol.at<Id("hintB")>().text = "";
+	runCol["failMsg"_id].text = "";
 
-	auto& stageBody = runCol.at<Id("stageBody")>();
+	auto& stageBody = runCol["stageBody"_id];
 	stageBody.idname = "vocStageBody";
 	stageBody.border = false;
 	stageBody.padding = Vec2(0.0f, 0.0f);
-	stageBody.flags = mk::WinNoBackground | mk::WinNoScrollbar | mk::WinNoScrollWithMouse;
+	stageBody.flags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 	setStretch(stageBody, 1.0f);
 	stageBody.body = [ap](const Vec2&) { draw_stage_body(*ap); };
 }
@@ -820,18 +757,18 @@ void StudioPage::draw(const Rect& r) {
 	};
 
 	// —— 逐帧几何（字号缩放后全部跟随）——
-	root.spacing = fs * 0.9f;
-	auto& left = root.at<Id("studioLeft")>();
-	left.spacing = fs * 0.9f;
-	auto& right = root.at<Id("studioRight")>();
-	right.spacing = fs * 0.9f;
+	root.spacing = fs * .72f;
+	auto& left = root["studioLeft"_id];
+	left.spacing = fs * .72f;
+	auto& right = root["studioRight"_id];
+	right.spacing = fs * .72f;
 
-	auto& scriptCard = left.at<Id("scriptCard")>();
-	auto& voiceCard = left.at<Id("voiceCard")>();
-	auto& recentCard = left.at<Id("recentCard")>();
-	auto& paramsCard = right.at<Id("studioControls"), Id("synthesisTab"), Id("parameterScroll"), Id("paramsCard")>();
-	auto& outputCard = right.at<Id("studioControls"), Id("outputTab"), Id("outputScroll"), Id("outputCard")>();
-	auto& runCard = right.at<Id("runCard")>();
+	auto& scriptCard = left["scriptCard"_id];
+	auto& voiceCard = left["voiceCard"_id];
+	auto& recentCard = left["recentCard"_id];
+	auto& paramsCard = right["studioControls"_id]["synthesisTab"_id]["parameterScroll"_id]["paramsCard"_id];
+	auto& outputCard = right["studioControls"_id]["outputTab"_id]["outputScroll"_id]["outputCard"_id];
+	auto& runCard = right["runCard"_id];
 
 	// —— 六张卡片统一样式（pages.h 的 style_card：内外边距 / 圆角 / 底色一致）——
 	style_card(scriptCard, fs);
@@ -841,12 +778,12 @@ void StudioPage::draw(const Rect& r) {
 	style_card(outputCard, fs);
 	style_card(runCard, fs);
 
-	auto& scriptCol = scriptCard.child;
-	auto& voiceCol = voiceCard.child;
-	auto& recentCol = recentCard.child;
-	auto& paramsCol = paramsCard.child;
-	auto& outputCol = outputCard.child;
-	auto& runCol = runCard.child;
+	auto& scriptCol = scriptCard["scriptCol"_id];
+	auto& voiceCol = voiceCard["voiceCol"_id];
+	auto& recentCol = recentCard["recentCol"_id];
+	auto& paramsCol = paramsCard["paramsCol"_id];
+	auto& outputCol = outputCard["outputCol"_id];
+	auto& runCol = runCard["runCol"_id];
 
 	scriptCol.spacing = fs * 0.5f;
 	voiceCol.spacing = fs * 0.35f;
@@ -855,39 +792,41 @@ void StudioPage::draw(const Rect& r) {
 	outputCol.spacing = fs * 0.32f;
 	runCol.spacing = fs * 0.32f;
 
-	auto& scriptHead = scriptCol.at<Id("scriptHead")>();
+	auto& scriptHead = scriptCol["scriptHead"_id];
 	scriptHead.spacing = fs * 0.4f;
-	auto& scriptFoot = scriptCol.at<Id("scriptFoot")>();
+	auto& scriptFoot = scriptCol["scriptFoot"_id];
 	scriptFoot.spacing = fs * 0.35f;
-	auto& voiceHead = voiceCol.at<Id("voiceHead")>();
+	auto& voiceHead = voiceCol["voiceHead"_id];
 	voiceHead.spacing = fs * 0.35f;
-	auto& recentHead = recentCol.at<Id("recentHead")>();
+	auto& recentHead = recentCol["recentHead"_id];
 	recentHead.spacing = fs * 0.4f;
-	auto& methodRow = paramsCol.at<Id("methodRow")>();
+	auto& methodRow = paramsCol["methodRow"_id];
 	methodRow.spacing = fs * 0.4f;
-	auto& runHead = runCol.at<Id("runHead")>();
+	auto& runHead = runCol["runHead"_id];
 	runHead.spacing = fs * 0.4f;
-	auto& modelRow = runCol.at<Id("modelRow")>();
+	auto& modelRow = runCol["modelRow"_id];
 	modelRow.spacing = fs * 0.4f;
-	auto& loadRow = runCol.at<Id("loadRow")>();
+	auto& loadRow = runCol["loadRow"_id];
 	loadRow.spacing = fs * 0.35f;
-	auto& actionRow = runCol.at<Id("runActionRow")>();
+	auto& actionRow = runCol["runActionRow"_id];
 	actionRow.spacing = fs * 0.4f;
-	auto& doneRow = runCol.at<Id("doneRow")>();
+	auto& doneRow = runCol["doneRow"_id];
 	doneRow.spacing = fs * 0.4f;
-	auto& phaseRow = runCol.at<Id("runPhaseRow")>();
+	auto& phaseRow = runCol["runPhaseRow"_id];
 
-    auto& controls = right.at<Id("studioControls")>();
-    const bool compact = r.w < fs * 45.f;
+    auto& controls = right["studioControls"_id];
+    const bool compact = r.w < fs * 49.f;
+    const float run_width = compact ? r.w : std::clamp(r.w * .40f, fs * 23.f, fs * 29.f);
+    setSizeOverrides(right, {.fixedW = run_width});
     const float view_bar = compact ? fs * 2.7f : 0.f;
     const float body_em = (r.h - view_bar) / fs;
-    sizeOf(voiceCard).fixedHEm = a.voice() ? 8.2f : 6.2f;
-    sizeOf(recentCard).fixedHEm = a.results.empty() ? 4.8f : std::clamp(body_em * .22f, 5.6f, 8.2f);
+    setSizeOverrides(voiceCard, {.fixedHEm = a.voice() ? 8.1f : 5.8f});
+    setSizeOverrides(recentCard, {.fixedHEm = a.results.empty() ? 4.65f : std::clamp(body_em * .22f, 5.6f, 8.2f)});
     setVisible(recentCard, body_em > 20.5f);
-    sizeOf(voiceHead).fixedHEm = 1.9f;
-    sizeOf(scriptFoot).fixedHEm = 1.5f;
-    const float run_height = std::clamp((r.h - view_bar) * .42f, fs * 10.f, fs * 18.f);
-    sizeOf(runCard).fixedH = run_height;
+    setSizeOverrides(voiceHead, {.fixedHEm = 1.9f});
+    setSizeOverrides(scriptFoot, {.fixedHEm = 1.5f});
+    const float run_height = std::clamp((r.h - view_bar) * .42f, fs * 10.6f, fs * 14.f);
+    setSizeOverrides(runCard, {.fixedH = run_height});
     controls.barHeight = fs * 2.2f;
     const auto scroll_height = std::max(fs * 3.f, r.h - view_bar - right.spacing - run_height - controls.barHeight - fs * .5f);
     auto fit = [&](auto& scroll) {
@@ -895,45 +834,45 @@ void StudioPage::draw(const Rect& r) {
         scroll.border = false;
         scroll.padding = {0, 0};
     };
-    fit(controls.at<Id("synthesisTab"), Id("parameterScroll")>());
-    fit(controls.at<Id("outputTab"), Id("outputScroll")>());
-    sizeOf(paramsCard).fixedH = std::max(scroll_height, fs * 17.f);
-    sizeOf(outputCard).fixedH = std::max(scroll_height, fs * 6.5f);
-    setVisible(paramsCol.at<Id("paramsTitle")>(), false);
-    setVisible(outputCol.at<Id("outputTitle")>(), false);
+    fit(controls["synthesisTab"_id]["parameterScroll"_id]);
+    fit(controls["outputTab"_id]["outputScroll"_id]);
+    setSizeOverrides(paramsCard, {.fixedH = std::max(scroll_height, fs * 17.f)});
+    setSizeOverrides(outputCard, {.fixedH = std::max(scroll_height, fs * 6.5f)});
+    setVisible(paramsCol["paramsTitle"_id], false);
+    setVisible(outputCol["outputTitle"_id], false);
 	// 自绘区尺寸跟随字号（voiceBody 高度用 sizeOf 的 4.75em 固定）
-	auto& stateChip = runHead.at<Id("runStateChip")>();
+	auto& stateChip = runHead["runStateChip"_id];
 	stateChip.height = fs * 1.7f;
-	auto& modelInfo = modelRow.at<Id("modelInfo")>();
+	auto& modelInfo = modelRow["modelInfo"_id];
 	modelInfo.height = fs * 2.0f;
 
 	// —— 台词：DesktopApp 是唯一来源；打开 / 示例 / 清空 / 粘贴 / 拖入等外部改动在这里同步 ——
 	// （用户输入由 editor.onChange 直接写回 app.script，不需要逐帧双向同步）
-	auto& editor = scriptCol.at<Id("scriptEdit")>();
+	auto& editor = scriptCol["scriptEdit"_id];
 	if (a.script != editor.text()) editor.setText(a.script);
 
 	const std::string body = a.text_trimmed();
 	char meta[192];
 	std::snprintf(meta, sizeof(meta), "%d 字 · 预计 %.1f 秒 · 约 %d 段",
 		static_cast<int>(utf8_count(body)), a.estimate_seconds(body), a.estimate_chunks(body));
-	auto& scriptMeta = scriptFoot.at<Id("scriptMeta")>();
+	auto& scriptMeta = scriptFoot["scriptMeta"_id];
 	scriptMeta.text = meta;
 	set_text_color(scriptMeta, p.text_dim);
 
-	styleOf(scriptHead.at<Id("openTxt")>()) = style_ghost(p, fs);
-	styleOf(scriptHead.at<Id("sampleText")>()) = style_ghost(p, fs);
-	styleOf(scriptFoot.at<Id("clearText")>()) = style_ghost(p, fs);
-	styleOf(scriptFoot.at<Id("pasteText")>()) = style_ghost(p, fs);
+	setStyle(scriptHead["openTxt"_id], style_ghost(p, fs));
+	setStyle(scriptHead["sampleText"_id], style_ghost(p, fs));
+	setStyle(scriptFoot["clearText"_id], style_ghost(p, fs));
+	setStyle(scriptFoot["pasteText"_id], style_ghost(p, fs));
 
 	// —— 当前音色 ——
-	set_text_color(voiceHead.at<Id("voiceHeadLabel")>(), p.text_muted);
+	set_text_color(voiceHead["voiceHeadLabel"_id], p.text_muted);
 	const VoiceProfile* v = a.voice();
 	const std::string voice_src = v ? path_join(v->dir, "source.wav") : std::string();
 	const bool voice_playing = a.clip_playing && !voice_src.empty() && a.clip_path == voice_src;
-	auto& preview = voiceHead.at<Id("previewVoice")>();
+	auto& preview = voiceHead["previewVoice"_id];
 	preview.label = voice_playing ? "停止" : "试听";
 	apply_button_style(preview, voice_playing ? style_toggle(p, fs, true) : style_ghost(p, fs), fs);
-	auto& picker = voiceHead.at<Id("voicePicker")>();
+	auto& picker = voiceHead["voicePicker"_id];
 	const bool can_switch = !a.runner.busy() && !a.engine.loading() && !a.run.active() && !a.factory.active();
 	if (voice_revision != a.library_revision || last_voice != a.selected_voice) {
 		voice_revision = a.library_revision;
@@ -943,53 +882,54 @@ void StudioPage::draw(const Rect& r) {
 			recent_voices.insert(recent_voices.begin(), v->dir);
 			if (recent_voices.size() > 5) recent_voices.resize(5);
 		}
-		picker.items.clear();
+		std::vector<std::string> names;
 		voice_dirs.clear();
 		voice_index = -1;
 		const auto add = [&](const VoiceProfile& entry, bool recent) {
 			const bool current = entry.dir == a.selected_voice;
 			if (current) voice_index = static_cast<int>(voice_dirs.size());
 			voice_dirs.push_back(entry.dir);
-			picker.items.push_back((recent && !current ? "最近 · " : "") + entry.name);
+			names.push_back((recent && !current ? "最近 · " : "") + entry.name);
 		};
 		for (const auto& path : recent_voices)
 			if (const auto* entry = a.library.find(path); entry && entry->usable()) add(*entry, true);
 		for (const auto& entry : a.library.voices)
 			if (entry.usable() && std::ranges::find(recent_voices, entry.dir) == recent_voices.end()) add(entry, false);
-		picker.query[0] = 0;
+		picker.items = std::move(names);
+		picker.query = std::array<char, 128>{};
 	}
 	const int voice_before = voice_index;
 	picker.placeholder = picker.items.empty() ? "暂无可用音色" : "搜索音色或角色";
 	setEnabled(picker, can_switch && !picker.items.empty());
 	setEnabled(preview, v && v->has_audio);
-	setEnabled(voiceHead.at<Id("refreshVoices")>(), can_switch);
-	setEnabled(voiceHead.at<Id("gotoLibrary")>(), can_switch);
-	setVisible(voiceHead.at<Id("refreshVoices")>(), (compact ? r.w : r.w * 0.55f) > fs * 23.0f);
-	apply_button_style(voiceHead.at<Id("refreshVoices")>(), style_secondary(p, fs), fs);
-	apply_button_style(voiceHead.at<Id("gotoLibrary")>(), style_secondary(p, fs), fs);
+	setEnabled(voiceHead["refreshVoices"_id], can_switch);
+	setEnabled(voiceHead["gotoLibrary"_id], can_switch);
+	setVisible(voiceHead["refreshVoices"_id], (compact ? r.w : r.w * 0.55f) > fs * 23.0f);
+	apply_button_style(voiceHead["refreshVoices"_id], style_secondary(p, fs), fs);
+	apply_button_style(voiceHead["gotoLibrary"_id], style_secondary(p, fs), fs);
 
 	// —— 最近生成 ——
-	auto& recentBody = recentCol.at<Id("recentBody")>();
-	auto& recentEmpty = recentCol.at<Id("recentEmpty")>();
+	auto& recentBody = recentCol["recentBody"_id];
+	auto& recentEmpty = recentCol["recentEmpty"_id];
 	const bool has_results = std::ranges::any_of(a.results, [](const auto& r) { return r.module == "longcat"; });
 	setVisible(recentBody, has_results);
 	setVisible(recentEmpty, !has_results);
 	set_text_color(recentEmpty, p.text_dim);
 
 	// —— 生成参数 ——
-	auto& methodApg = methodRow.at<Id("methodApg")>();
-	auto& methodCfg = methodRow.at<Id("methodCfg")>();
+	auto& methodApg = methodRow["methodApg"_id];
+	auto& methodCfg = methodRow["methodCfg"_id];
 	apply_button_style(methodApg, style_toggle(p, fs, a.cfg.method == 0), fs);
 	apply_button_style(methodCfg, style_toggle(p, fs, a.cfg.method == 1), fs);
 	// 编码器：先同步 shadow，布局后再判断用户是否真的改了下拉
 	encoder_index = a.cfg.encoder;
 	const int encoder_before = encoder_index;
-	setEnabled(paramsCol.at<Id("encoder")>(), can_switch);
+	setEnabled(paramsCol["encoder"_id], can_switch);
 
 	// —— 输出文件：用户输入由 onChange 写回 app.out_name，换音色等外部改动在这里同步 ——
-	auto& outName = outputCol.at<Id("outName")>();
+	auto& outName = outputCol["outName"_id];
 	if (outName.text != a.out_name) outName.setText(a.out_name);
-	set_text_color(outputCol.at<Id("outPath")>(), p.text_dim);
+	set_text_color(outputCol["outPath"_id], p.text_dim);
 
 	// —— 运行：状态 / 模型 / 进度 / 按钮 / 提示（条件显隐全部在这里按帧设置）——
 	const bool active = a.run.active();
@@ -1004,7 +944,7 @@ void StudioPage::draw(const Rect& r) {
 	const std::string model_issue =
 		(!loading && !engine_ready && !engine_failed && !scan.issues.empty()) ? scan.issues.front() : std::string();
 
-	auto& modelLoad = modelRow.at<Id("modelLoad")>();
+	auto& modelLoad = modelRow["modelLoad"_id];
 	if (loading) {
 		modelLoad.label = "取消";
 		apply_button_style(modelLoad, style_secondary(p, fs), fs);
@@ -1012,20 +952,20 @@ void StudioPage::draw(const Rect& r) {
 		modelLoad.label = "重新加载";
 		apply_button_style(modelLoad, style_ghost(p, fs), fs);
 	} else {
-		modelLoad.label = "加载模型";
+		modelLoad.label = model_issue.empty() ? "加载模型" : "模型设置";
 		apply_button_style(modelLoad, style_secondary(p, fs), fs);
 	}
-	setEnabled(modelLoad, a.can_load() || loading);
+	setEnabled(modelLoad, a.can_load() || loading || (!active && !model_issue.empty() && onModelSettings));
 
 	// 卸载：引擎已加载且空闲时出现（ghost 按钮，不与主操作抢视觉）
-	auto& modelUnload = modelRow.at<Id("modelUnload")>();
+	auto& modelUnload = modelRow["modelUnload"_id];
 	setVisible(modelUnload, a.can_unload());
 	apply_button_style(modelUnload, style_ghost(p, fs), fs);
 
 	// 加载进度：阶段文案（左）+ 百分比（右）+ ProgressBar（overlay 同步百分比）
-	auto& loadStage = loadRow.at<Id("loadStage")>();
-	auto& loadPct = loadRow.at<Id("loadPct")>();
-	auto& loadBar = runCol.at<Id("loadBar")>();
+	auto& loadStage = loadRow["loadStage"_id];
+	auto& loadPct = loadRow["loadPct"_id];
+	auto& loadBar = runCol["loadBar"_id];
 	setVisible(loadRow, loading);
 	setVisible(loadBar, loading);
 	if (loading) {
@@ -1039,7 +979,7 @@ void StudioPage::draw(const Rect& r) {
 	}
 
 	// 模型状态副文案：加载中（进度行）/ 失败（错误框）/ 缺文件（提示框）已有时不重复
-	auto& modelSub = runCol.at<Id("modelSub")>();
+	auto& modelSub = runCol["modelSub"_id];
 	const bool show_model_sub = idle && !engine_failed && model_issue.empty();
 	setVisible(modelSub, show_model_sub);
 	if (show_model_sub) {
@@ -1052,7 +992,7 @@ void StudioPage::draw(const Rect& r) {
 	}
 
 	// 缺文件：model_status().issues 第一条（TextWrapped，长问题不被省略）
-	auto& modelIssue = runCol.at<Id("modelIssue")>();
+	auto& modelIssue = runCol["modelIssue"_id];
 	setVisible(modelIssue, !model_issue.empty());
 	if (!model_issue.empty()) {
 		modelIssue.text = model_issue;
@@ -1060,15 +1000,18 @@ void StudioPage::draw(const Rect& r) {
 	}
 
 	// 加载失败：engine.error（TextWrapped 完整展示，多行错误不截断）
-	auto& modelError = runCol.at<Id("modelError")>();
+	auto& modelError = runCol["modelError"_id];
 	setVisible(modelError, engine_failed);
 	if (engine_failed) {
 		modelError.text = a.engine.error.empty() ? "引擎返回错误，请查看运行日志。" : a.engine.error;
 		set_text_color(modelError, p.danger);
 	}
 
-	auto& startRun = actionRow.at<Id("startRun")>();
-	auto& cancelRun = actionRow.at<Id("cancelRun")>();
+	auto& startRun = actionRow["startRun"_id];
+	auto& cancelRun = actionRow["cancelRun"_id];
+	setSizeOverrides(actionRow, {.fixedHEm = 2.08f});
+	setSizeOverrides(startRun, {.fixedW = std::max(fs * 4.f, run_width - fs * 1.92f), .fixedH = fs * 2.08f});
+	setSizeOverrides(cancelRun, mk::sizeOf(startRun));
 	setVisible(startRun, !active);
 	setVisible(cancelRun, active);
 	setEnabled(startRun, a.can_run());
@@ -1077,13 +1020,13 @@ void StudioPage::draw(const Rect& r) {
 
 	setVisible(doneRow, done);
 	if (done) {
-		auto& playLastBtn = doneRow.at<Id("playLast")>();
+		auto& playLastBtn = doneRow["playLast"_id];
 		playLastBtn.label = a.clip_playing ? "停止" : "播放";
 		apply_button_style(playLastBtn, style_secondary(p, fs), fs);
-		styleOf(doneRow.at<Id("openFolder")>()) = style_ghost(p, fs);
+		setStyle(doneRow["openFolder"_id], style_ghost(p, fs));
 	}
 
-	auto& doneLine = runCol.at<Id("doneLine")>();
+	auto& doneLine = runCol["doneLine"_id];
 	setVisible(doneLine, done);
 	if (done) {
 		const ResultItem* result = a.result();
@@ -1094,14 +1037,14 @@ void StudioPage::draw(const Rect& r) {
 		set_text_color(doneLine, p.success);
 	}
 
-	auto& runBar = runCol.at<Id("runBar")>();
-	auto& runInfo = runCol.at<Id("runInfo")>();
+	auto& runBar = runCol["runBar"_id];
+	auto& runInfo = runCol["runInfo"_id];
 	setVisible(phaseRow, active);
 	setVisible(runBar, active);
 	setVisible(runInfo, active);
 	if (active) {
-		auto& runPhase = phaseRow.at<Id("runPhase")>();
-		auto& runPct = phaseRow.at<Id("runPct")>();
+		auto& runPhase = phaseRow["runPhase"_id];
+		auto& runPct = phaseRow["runPct"_id];
 		runPhase.text = phase_title(a.run.phase);
 		set_text_color(runPhase, p.text);
 		char pct[16];
@@ -1150,8 +1093,8 @@ void StudioPage::draw(const Rect& r) {
 		set_text_color(runInfo, p.text_muted);
 	}
 
-	auto& failTitle = runCol.at<Id("failTitle")>();
-	auto& failMsg = runCol.at<Id("failMsg")>();
+	auto& failTitle = runCol["failTitle"_id];
+	auto& failMsg = runCol["failMsg"_id];
 	setVisible(failTitle, run_failed);
 	setVisible(failMsg, run_failed);
 	if (run_failed) {
@@ -1160,19 +1103,19 @@ void StudioPage::draw(const Rect& r) {
 		set_text_color(failMsg, p.text_muted);
 	}
 
-	auto& hintA = runCol.at<Id("hintA")>();
-	auto& hintB = runCol.at<Id("hintB")>();
+	auto& hintA = runCol["hintA"_id];
+	auto& hintB = runCol["hintB"_id];
 	const bool show_hints = idle && !engine_failed;
 	setVisible(hintA, show_hints);
 	setVisible(hintB, show_hints && model_issue.empty());
 	if (show_hints) {
 		if (!model_issue.empty()) {
-			hintA.text = "修复后点「加载模型」重试";
+			hintA.text = "在「模型设置」中选择完整的龙猫模型目录";
 		} else if (engine_ready) {
 			hintA.text = "写下台词后点击「开始生成」";
 			hintB.text = "Ctrl + Enter 开始生成 · Ctrl + L 加载 / 重载模型";
 		} else {
-			hintA.text = "先点上方「加载模型」，再开始生成";
+			hintA.text = "先点「加载模型」，再开始生成";
 			hintB.text = "Ctrl + L 加载 / 重载模型 · Esc 取消加载";
 		}
 		set_text_color(hintA, p.text_muted);
@@ -1181,7 +1124,7 @@ void StudioPage::draw(const Rect& r) {
 
 	// —— 布局（控件树一次性求解）——
     if (compact) {
-        static const std::vector<std::string> views{"台词与音色", "参数与运行"};
+        static const std::vector<std::string> views{"音色与台词", "运行与参数"};
         segmented("##studioView", {r.x, r.y, r.w, fs * 2.15f}, views, compact_view);
         const Rect content{r.x, r.y + view_bar, r.w, std::max(0.f, r.h - view_bar)};
         if (compact_view == 0) layout(left, content);

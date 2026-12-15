@@ -1,4 +1,3 @@
-module voc.gui.application;
 import std;
 import mkui;
 import voc.gui.components;
@@ -96,6 +95,25 @@ float text_width(std::string_view s, float size) {
 	return mk::metrics::textSizeAt(fs, s).x;
 }
 
+// Canvas 还要用截断后的文本定位和绘制，按实际字号测量完整 UTF-8 前缀。
+std::string fit_text(std::string_view text, float width, float size) {
+	if (width <= 0.f) return {};
+	if (text_width(text, size) <= width) return std::string(text);
+	constexpr std::string_view suffix = "...";
+	const float room = width - text_width(suffix, size);
+	if (room < 0.f) return {};
+	std::size_t begin = 0, end = text.size();
+	while (begin < end) {
+		auto cut = std::midpoint(begin, end);
+		while (cut > begin && (static_cast<unsigned char>(text[cut]) & 0xc0) == 0x80) --cut;
+		auto next = cut + 1;
+		while (next < end && (static_cast<unsigned char>(text[next]) & 0xc0) == 0x80) ++next;
+		if (text_width(text.substr(0, next), size) <= room) begin = next;
+		else end = cut;
+	}
+	return std::string(text.substr(0, begin)).append(suffix);
+}
+
 void text(Canvas& dl, Vec2 pos, std::string_view s, Color32 color, float size) {
 	if (s.empty()) return;
 	const float fs = size > 0.0f ? size : default_font_size();
@@ -118,8 +136,9 @@ void text_right(Canvas& dl, const Rect& r, std::string_view s, Color32 color, fl
 
 void text_clipped(Canvas& dl, const Rect& r, std::string_view s, Color32 color, float size) {
 	if (s.empty() || r.w <= 0.0f) return;
-	const std::string shown = Mk::wg2::detail::ellipsize(std::string(s), r.w);
-	text(dl, Vec2{r.x, r.y + (r.h - default_font_size()) * 0.5f}, shown, color, size);
+	const float fs = size > 0.f ? size : default_font_size();
+	const std::string shown = fit_text(s, r.w, fs);
+	text(dl, Vec2{r.x, r.y + (r.h - fs) * 0.5f}, shown, color, size);
 }
 
 float text_wrapped(Canvas& dl, const Rect& r, std::string_view s, Color32 color, float size, int max_lines) {
@@ -376,21 +395,6 @@ void icon_left(Canvas& dl, Icon kind, const Rect& r, float pad, Color32 color) {
 
 // ============ 容器 ============
 
-void card(Canvas& dl, const Rect& r, bool elevated, float rounding) {
-	const Palette& p = pal();
-	const float rad = rounding >= 0.0f ? rounding : 12.0f;
-	if (elevated) {
-		const Color32 sh = rgba(p.shadow, 0.55f);
-		for (int i = 3; i >= 1; --i) {
-			const float d = static_cast<float>(i) * 3.0f;
-			dl.rectFilled(Vec2{r.x - d * 0.4f, r.y + d * 0.6f}, Vec2{r.x + r.w + d * 0.4f, r.y + r.h + d * 0.9f},
-				mk::withAlpha(sh, static_cast<float>(18 - i * 4) / 255.0f), rad + d * 0.4f);
-		}
-	}
-	dl.rectFilled(tl(r), br(r), rgba(p.card), rad);
-	dl.rect(tl(r), br(r), rgba(p.border), rad, 1.0f);
-}
-
 void chip(Canvas& dl, Rect r, std::string_view text, Color32 fg, Color32 bg, float font_size) {
 	const float fs = font_size > 0.0f ? font_size : default_font_size() * 0.72f;
 	const float w = mk::metrics::textSizeAt(fs, text).x + fs * 1.1f;
@@ -430,7 +434,10 @@ void progress_bar(Canvas& dl, const Rect& r, float t, Color32 fg, Color32 bg, bo
 	const float h = std::max(4.0f, r.h);
 	const float rad = h * 0.5f;
 	dl.rectFilled(tl(r), br(r), bg, rad);
-	if (t > 0.001f) {
+	if (animated && t <= .001f) {
+		const float x = r.x + r.w * .36f * (1.f + std::sin(static_cast<float>(mk::metrics::time()) * 3.f));
+		dl.rectFilled({x, r.y}, {x + r.w * .28f, r.y + r.h}, fg, rad);
+	} else if (t > 0.001f) {
 		const float w = std::max(h, r.w * t);
 		dl.rectFilled(tl(r), Vec2{r.x + w, r.y + r.h}, fg, rad);
 		if (animated) {
@@ -471,91 +478,12 @@ void waveform(Canvas& dl, const Rect& r, const Peaks& peaks, Color32 color, floa
 
 // ============ 交互 ============
 
-bool button(const char* id, const Rect& r, std::string_view label, ButtonKind kind, Icon icon_kind, bool enabled) {
-	const Palette& p = pal();
-	const mk::Hit hit = mk::hitTest(id, r);
-	const bool pressed = hit.pressed;
-	const bool hovered = hit.hovered && enabled;
-	const bool held = hit.active && enabled;
-
-	Color32 bg = 0;
-	Color32 border = 0;
-	Color32 fg = rgba(p.text);
-	const float rounding = 9.0f;
-	switch (kind) {
-	case ButtonKind::Primary:
-		bg = !enabled ? rgba(p.accent, is_light_theme() ? 0.16f : 0.28f)
-			: held ? rgba(Vec4{p.accent.x * 0.82f, p.accent.y * 0.82f, p.accent.z * 0.92f, 1.0f})
-			: (hovered ? rgba(Vec4{std::min(1.0f, p.accent.x * 1.12f), std::min(1.0f, p.accent.y * 1.10f), p.accent.z, 1.0f})
-				: rgba(p.accent));
-		fg = enabled ? (is_light_theme() ? mk::color(Vec4{1, 1, 1, 1}) : mk::color(Vec4{.06f, .17f, .15f, 1}))
-			: (is_light_theme() ? rgba(p.text_muted) : mk::color(Vec4{1.0f, 1.0f, 1.0f, 0.5f}));
-		break;
-	case ButtonKind::Secondary:
-		bg = hovered ? rgba(p.hover) : rgba(p.card_alt);
-		border = rgba(p.border, 1.4f);
-		break;
-	case ButtonKind::Ghost:
-		bg = hovered ? rgba(p.hover, 1.6f) : 0;
-		break;
-	case ButtonKind::Danger:
-		bg = hovered ? rgba(Vec4{p.danger.x, p.danger.y, p.danger.z, 0.18f}) : rgba(Vec4{p.danger.x, p.danger.y, p.danger.z, 0.10f});
-		fg = rgba(p.danger);
-		border = rgba(Vec4{p.danger.x, p.danger.y, p.danger.z, 0.35f});
-		break;
-	case ButtonKind::Link:
-		bg = 0;
-		fg = hovered ? rgba(Vec4{p.accent.x, p.accent.y, std::min(1.0f, p.accent.z + 0.08f), 1.0f}) : rgba(p.accent);
-		break;
-	}
-
-	Canvas dl = Canvas::window();
-	if (bg) dl.rectFilled(tl(r), br(r), bg, rounding);
-	if (border) dl.rect(tl(r), br(r), border, rounding, 1.0f);
-	if (!enabled && kind != ButtonKind::Primary) fg = rgba(p.text_dim);
-
-	const float fs = default_font_size();
-	const float icon_size = fs * 1.05f;
-	const float tw = text_width(label, fs);
-	const float iw = icon_kind == Icon::None ? 0.0f : icon_size + (label.empty() ? 0.0f : fs * 0.5f);
-	const float total = tw + iw;
-	float x = r.x + (r.w - total) * 0.5f;
-	const float cy = r.y + r.h * 0.5f;
-	if (icon_kind != Icon::None) {
-		icon(dl, icon_kind, Vec2{x + icon_size * 0.5f, cy}, icon_size, fg);
-		x += icon_size + fs * 0.5f;
-	}
-	if (!label.empty()) {
-		const Vec2 ts = mk::metrics::textSizeAt(fs, label);
-		dl.text(Vec2{x, cy - ts.y * 0.5f}, label, fg, fs);
-	}
-	if (hovered && kind != ButtonKind::Link) mk::setCursor(mk::Cursor::Hand);
-	return pressed && enabled;
-}
-
-bool icon_button(const char* id, const Rect& r, Icon icon_kind, const char* tooltip, bool active) {
-	const Palette& p = pal();
-	const mk::Hit hit = mk::hitTest(id, r);
-	const bool pressed = hit.pressed;
-	const bool hovered = hit.hovered;
-	Canvas dl = Canvas::window();
-	if (active) dl.rectFilled(tl(r), br(r), rgba(p.accent_soft), r.w * 0.28f);
-	else if (hovered) dl.rectFilled(tl(r), br(r), rgba(p.hover, 1.5f), r.w * 0.28f);
-	const Color32 fg = active ? rgba(p.accent) : (hovered ? rgba(p.text) : rgba(p.text_muted));
-	icon(dl, icon_kind, center_of(r), std::min(r.w, r.h) * 0.48f, fg);
-	if (hovered) {
-		mk::setCursor(mk::Cursor::Hand);
-		if (tooltip && *tooltip) mk::metrics::tooltip(tooltip);
-	}
-	return pressed;
-}
-
 bool segmented(const char* id, const Rect& r, const std::vector<std::string>& items, int& index) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float h = r.h;
-	dl.rectFilled(tl(r), br(r), rgba(Vec4{0.0f, 0.0f, 0.0f, 0.20f}), h * 0.5f);
-	dl.rect(tl(r), br(r), rgba(p.border, 1.3f), h * 0.5f, 1.0f);
+	dl.rectFilled(tl(r), br(r), rgba(p.panel), h * .24f);
+	dl.rect(tl(r), br(r), rgba(p.border), h * .24f, 1.f);
 
 	bool changed = false;
 	if (items.empty()) return false;
@@ -568,10 +496,9 @@ bool segmented(const char* id, const Rect& r, const std::vector<std::string>& it
 		const bool pressed = hit.pressed;
 		const bool hovered = hit.hovered;
 		const bool selected = index == i;
-		if (selected) {
-			const Rect inner = inset(seg, 3.0f, 3.0f);
-			dl.rectFilled(tl(inner), br(inner), rgba(p.card), (h - 6.0f) * 0.5f);
-			dl.rect(tl(inner), br(inner), rgba(p.accent, 0.55f), (h - 6.0f) * 0.5f, 1.0f);
+		if (selected || hovered) {
+			const Rect inner = inset(seg, h * .08f, h * .08f);
+			dl.rectFilled(tl(inner), br(inner), rgba(selected ? p.accent_soft : p.hover), h * .18f);
 		}
 		const Color32 fg = selected ? rgba(p.accent) : (hovered ? rgba(p.text) : rgba(p.text_muted));
 		text_center(dl, seg, items[static_cast<std::size_t>(i)], fg, default_font_size() * 0.92f);
@@ -582,10 +509,6 @@ bool segmented(const char* id, const Rect& r, const std::vector<std::string>& it
 		}
 	}
 	return changed;
-}
-
-bool link(const char* id, const Rect& r, std::string_view label) {
-	return button(id, r, label, ButtonKind::Link);
 }
 
 // ============ 滚动列表 ============
@@ -670,6 +593,18 @@ bool scroll_visible(const Rect& view, const Rect& row) {
 
 // ============ 复合 ============
 
+void draw_heading(const Rect& r, std::string_view title, std::string_view subtitle, const Vec4& tint) {
+	auto dl = Canvas::window();
+	const auto& p = pal();
+	const float fs = default_font_size();
+	const float h = subtitle.empty() ? r.h : std::min(fs * 1.32f, r.h * .55f);
+	const float dy = std::min(h * .41f, fs * .52f);
+	dl.rectFilled({r.x, r.y + h * .5f - dy}, {r.x + fs * .16f, r.y + h * .5f + dy}, rgba(p.accent), fs * .08f);
+	text_clipped(dl, {r.x + fs * .57f, r.y, r.w - fs * .57f, h}, title, rgba(p.text), fs * 1.04f);
+	if (!subtitle.empty())
+		text_clipped(dl, {r.x, r.y + h, r.w, r.h - h}, subtitle, rgba(tint), fs * .84f);
+}
+
 void section_title(const Rect& r, std::string_view title, std::string_view subtitle) {
 	Canvas dl = Canvas::window();
 	const Palette& p = pal();
@@ -699,17 +634,28 @@ void empty_state(const Rect& r, int icon_kind, const char* title, const char* su
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = default_font_size();
-	const Vec2 c{r.x + r.w * 0.5f, r.y + r.h * 0.42f};
-	dl.circleFilled(c, fs * 2.6f, rgba(p.card_alt), 48);
-	dl.circle(c, fs * 2.6f, rgba(p.border, 1.5f), 48, 1.0f);
-	icon(dl, static_cast<Icon>(icon_kind), c, fs * 2.0f, rgba(p.text_dim));
-	const Vec2 ts = mk::metrics::textSizeAt(fs, title);
-	dl.text(Vec2{c.x - ts.x * 0.5f, c.y + fs * 3.2f}, title, rgba(p.text_muted), fs);
-	if (subtitle && *subtitle) {
-		const float sub = fs * 0.84f;
-		const Vec2 ss = mk::metrics::textSizeAt(sub, subtitle);
-		dl.text(Vec2{c.x - ss.x * 0.5f, c.y + fs * 4.3f}, subtitle, rgba(p.text_dim), sub);
+	const bool large = r.h > fs * 8.f;
+	const Vec2 c{r.x + r.w * .5f, r.y + r.h * .5f - fs * 1.48f};
+	dl.pushClip(r);
+	if (large) {
+		constexpr float bars[]{.48f, .96f, 1.57f, .86f, .46f, .77f, .38f, .23f};
+		for (float sign : {-1.f, 1.f}) {
+			float x = c.x + sign * fs * 2.66f;
+			for (float height : bars) {
+				const float d = fs * height * .5f;
+				dl.rectFilled({x - fs * .09f, c.y - d}, {x + fs * .09f, c.y + d},
+					rgba(p.accent, height * .3f), fs * .1f);
+				x += sign * fs * .44f;
+			}
+		}
+		dl.circleFilled(c, fs * 1.94f, rgba(p.accent_soft), 48);
+		icon(dl, static_cast<Icon>(icon_kind), c, fs * 1.68f, rgba(p.accent));
 	}
+	const float y = large ? c.y + fs * 2.55f : r.y + r.h * .5f - fs * 1.2f;
+	text_center(dl, {r.x, y, r.w, fs * 1.28f}, title, rgba(p.text), fs);
+	if (subtitle && *subtitle)
+		text_center(dl, {r.x, y + fs * 1.58f, r.w, fs}, subtitle, rgba(p.text_dim), fs * .83f);
+	dl.popClip();
 }
 
 } // namespace voc::ui

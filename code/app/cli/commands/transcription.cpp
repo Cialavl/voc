@@ -103,12 +103,20 @@ int transcribe_command(const std::vector<std::string>& args) {
 }
 
 int ctc_command(const std::vector<std::string>& args) {
+    // R20：诊断例外。本命令直接加载 Wav2Vec2Ctc 做前向/贪心解码，刻意不经过推理服务层
+    // （常规强制对齐走 voc.inference.service.wav2vec2.ctc_align，GPU 由 CtcAlignOptions::allow_gpu
+    // 控制）。这里只用于排查模型/音频问题，不接受 --cpu；如需服务口径请用 voc ctc-refine。
     std::string model_dir;
     std::string probe;
     bool dump = false;
     int seconds = 20;
     for (std::size_t i = 1; i < args.size(); ++i) {
         std::string value;
+        if (args[i] == "--help" || args[i] == "-h") {
+            std::println("用法：voc ctc --model-dir <wav2vec2 目录> [--dump] [--probe <媒体>] [--seconds 20]");
+            std::println("  诊断命令：直接加载模型（绕过推理服务层），不属于常规切片/对齐流程。");
+            return 0;
+        }
         if (args[i] == "--model-dir" && next_value(args, i, value)) model_dir = value;
         else if (args[i] == "--probe" && next_value(args, i, value)) probe = value;
         else if (args[i] == "--seconds" && next_value(args, i, value)) seconds = std::atoi(value.c_str());

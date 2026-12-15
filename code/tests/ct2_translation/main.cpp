@@ -1,7 +1,7 @@
 #include <windows.h>
 #include <cstdio>
 import std;
-import voc.inference.service.ctranslate2.translation_gpu;
+import voc.inference.backends.ctranslate2.translation_gpu;
 
 namespace {
 

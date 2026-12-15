@@ -1,11 +1,11 @@
 import std;
-import gsv;
+import voc.compute.gsv.synthesis_service;
 import voc.workflows.assets.models;
 
 import voc.foundation.paths;
 
 namespace voc::assets {
-using gsv::i18n::gsv_caption;
+using voc::inference::gsv_caption;
 
 namespace {
 void push_weight_candidate(std::vector<WeightCandidate>& out, const std::string& path, std::string label) {

@@ -22,6 +22,9 @@ struct CtcAlignOptions {
     double snap_radius = 0.20; // 吸附到能量谷的搜索半径（秒）
     int tail_chars = 8;        // 上一行取末尾几个字
     int head_chars = 8;        // 下一行取开头几个字
+    // R20：是否允许先尝试 GPU 插件。--cpu（全流程 CPU）时置 false，直接加载 CPU TorchScript，
+    // 不在 GPU 入口上浪费一次失败；默认 true 保持既有行为。
+    bool allow_gpu = true;
 };
 
 struct CtcBoundary {

@@ -34,10 +34,11 @@ struct SynthNetworks {
 // 数据面：所有输入/输出张量都在 CPU（float32/int64 连续内存），与 OfflinePipeline 的
 // 现有 host 张量布局一致；DML EP 内部自行做设备搬运（ORT 语义）。
 //
-// 会话创建策略：
+// 会话创建策略（设备选择与回退由调用方/服务层决定，模型层只按注入策略执行并报告实际提供程序）：
 //   1. 资产缺失 / 版本/签名不匹配 → DmlBackend::load 返回可读错误（CLI 可 --on-fallback cpu）；
-//   2. DML EP 符号缺失或追加失败 → 该会话集回退 CPU EP 并记录 warning（数值仍正确，只是不加速）；
-//   3. 三个会话都建好后再返回，任何一个 CPU 会话都建不起来才算失败。
+//   2. DirectML 运行库不可用、运行库不支持 DirectML 或 DML 会话创建/校验失败 →
+//      仅当调用方通过 DmlOptions::allow_cpu_fallback 明确允许时才改用 CPU EP，否则失败上报；
+//   3. 会话创建并校验成功后才返回；CPU EP 会话也建不起来则失败。
 //
 // 线程：DmlBackend 的 forward 方法内部会调用 Ort::Session::Run（非 const）；同一实例不可被
 // 多个线程同时调用（与现有 models::Synthesizer 等一致，调用方按单线程推理使用）。
@@ -49,9 +50,6 @@ class Synthesizer;
 
 namespace rvc::models::dml {
 
-/// DXGI adapter description for the index used by ONNX Runtime DirectML.
-std::string adapter_name(int index);
-
 /// DML 后端加载参数。
 struct DmlOptions {
     /// 显式 ONNX 资产根（--onnx-dir；空 = <rvc_root>/assets/onnx）。
@@ -60,19 +58,24 @@ struct DmlOptions {
     std::filesystem::path rvc_root;
     /// 目标模型 .pth（决定 <stem>/net_g.onnx）。
     std::filesystem::path model_path;
-    /// 显式 onnxruntime.dll（--dml-ort-dll；空 = RVC_DML_ORT_DLL 环境变量 → 自动搜索）。
+    /// 显式 onnxruntime.dll（--dml-ort-dll；空 = RVC_DML_ORT_DLL 环境变量；仍为空则请求工程 DirectML 运行时）。
     std::filesystem::path ort_dll;
-    /// DML adapter 序号（多显卡机器；默认 0）。
+    /// DML adapter 序号（多显卡机器；默认 0）。设备选择由调用方决定，模型只透传给 ONNX Runtime。
     int adapter_index = 0;
-    /// 是否允许资产缺失时回退（由调用方决定语义；DmlBackend 自己只在 EP 层回退 CPU EP）。
+    /// 兼容保留字段（当前模型加载未使用）；DirectML→CPU 回退策略见 allow_cpu_fallback。
     bool verbose = false;
+    /// DirectML→CPU 回退策略（服务层注入；为空 = 不回退，失败直接返回错误而不是静默改用 CPU）。
+    /// DirectML 运行库不可用、运行库不支持 DirectML，或 DML 会话创建/校验失败时同步调用；
+    /// 参数为失败原因（仅在本次调用期间有效）；返回 true 才改用 CPU EP 继续加载，false 则按失败上报。
+    /// 是否回退、告警如何记录都由注入方决定；模型接口不涉及服务运行时类型。
+    std::function<bool(std::string_view failure)> allow_cpu_fallback;
 };
 
 /// DML 会话集运行期信息（日志/报告用）。
 struct DmlRuntimeInfo {
     std::string ort_version;
     std::string ort_dll_path;
-    std::string execution_provider;  ///< "dml" 或 "cpu"（DML 不可用/失败时回退）
+    std::string execution_provider;  ///< "dml" 或 "cpu"（仅调用方注入并允许回退时为 "cpu"）
     std::filesystem::path onnx_root;
     std::filesystem::path model_dir;
     NetGSignature signature;
@@ -86,7 +89,7 @@ class DmlBackend : public std::enable_shared_from_this<DmlBackend> {
     static std::expected<std::shared_ptr<DmlBackend>, std::string> load(
         const DmlOptions& options, std::shared_ptr<const Synthesizer> model);
     /// 解析资产 → 校验 net_g 签名（与 .pth config 对拍）→ 动态加载 ORT → 建三个会话。
-    /// 失败返回可读错误（缺资产时含导出脚本提示）；EP 层回退只产生 warning，不失败。
+    /// 失败返回可读错误（缺资产时含导出脚本提示）；只有注入的 allow_cpu_fallback 同意时才回退 CPU EP。
     static std::expected<std::shared_ptr<DmlBackend>, std::string> load(
         const DmlOptions& options, const ExpectedSignature& expected);
     static std::expected<std::shared_ptr<DmlBackend>, std::string> load(

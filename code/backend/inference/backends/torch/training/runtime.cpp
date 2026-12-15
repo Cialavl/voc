@@ -4,14 +4,15 @@ module;
 #include <torch/cuda.h>
 #include <torch/types.h>
 
+#include "parallel.h"
+
 module voc.compute.runtime;
 import std;
-import rvc.training.parallel;
 
 namespace voc::compute {
 bool cuda_available() { return torch::cuda::is_available(); }
 std::size_t cuda_device_count() { return torch::cuda::device_count(); }
-void validate_devices(std::string_view spec) { rvc::train::parse_training_devices(spec); }
+void validate_devices(std::string_view spec) { voc::torch_backend::parse_training_devices(spec); }
 
 struct Permutations::State {
     at::Generator generator;

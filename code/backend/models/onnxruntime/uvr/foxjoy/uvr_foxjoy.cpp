@@ -6,7 +6,7 @@ module;
 
 module voc.models.uvr.foxjoy.uvr_foxjoy;
 import std;
-import voc.models.detail.audio_batch;
+import voc.audio.batch.detail;
 import voc.inference.backends.onnxruntime;
 import gsv.paths;
 import gsv.utf8.paths;
@@ -111,19 +111,31 @@ FoxJoy::FoxJoy(const std::filesystem::path& weights, std::string_view device)
 
 FoxJoy::~FoxJoy() = default;
 
-Tensor FoxJoy::reverb(const Tensor& stereo, std::stop_token stop) const {
-    const auto length = stereo.size(1);
-    auto reverberation = torch::empty_like(stereo);
+std::vector<float> FoxJoy::reverb(std::span<const float> stereo, std::stop_token stop) const {
+    if (stereo.empty()) return {};
+    if (stereo.size() % 2 != 0) throw std::invalid_argument("FoxJoy 立体声输入必须是 L/R 交错采样");
+    const auto samples = static_cast<std::int64_t>(stereo.size() / 2);
+    const auto input = torch::from_blob(const_cast<float*>(stereo.data()), {2, samples},
+                                        torch::kFloat32).clone();
+    const auto length = samples;
+    auto reverberation = torch::empty_like(input);
     for (std::int64_t start = 0; start < length; start += kSegment) {
         detail::check_audio_batch_stop(stop);
         const auto left = start == 0 ? 0 : kMargin;
         const auto end = std::min(start + kSegment + kMargin, length);
         const auto quantity = end == length ? length - start : kSegment;
-        const auto relative = model_->process_segment(stereo.slice(1, start - left, end), stop);
+        const auto relative = model_->process_segment(input.slice(1, start - left, end), stop);
         reverberation.slice(1, start, start + quantity).copy_(relative.slice(1, left, left + quantity));
         if (end == length) break;
     }
-    return reverberation;
+    const auto cpu = reverberation.to(torch::kCPU, torch::kFloat32).contiguous();
+    const float* data = cpu.data_ptr<float>();
+    std::vector<float> result(stereo.size());
+    for (std::int64_t i = 0; i < samples; ++i) {
+        result[static_cast<std::size_t>(2 * i)] = data[i];
+        result[static_cast<std::size_t>(2 * i + 1)] = data[samples + i];
+    }
+    return result;
 }
 
 } // namespace gsv::train

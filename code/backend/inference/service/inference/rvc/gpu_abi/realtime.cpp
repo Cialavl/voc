@@ -5,6 +5,7 @@ module;
 module voc.inference.service.rvc.gpu_abi;
 import std;
 import voc.inference.service.rvc;
+import voc.inference.service.rvc.rules;
 
 extern "C++" {
 namespace {
@@ -34,11 +35,27 @@ extern "C" __declspec(dllexport) void voc_rvc_realtime_destroy(void* raw) {
     delete static_cast<Handle*>(raw);
 }
 
-extern "C" __declspec(dllexport) int voc_rvc_realtime_start(void* raw, const VocRvcRealtimeConfigC* config,
-                                                           char* error, int error_size) {
+// R01 实时启动 v2：先校验空指针、config_size、api_version 与 struct_size，全部通过后才读取其他字段并启动宿主；
+// 不匹配时在打开音频设备/加载模型之前返回“接口版本不兼容/必须与主程序同版本重建”。
+extern "C" __declspec(dllexport) int voc_rvc_realtime_start_v2(void* raw, const VocRvcRealtimeConfigC* config,
+                                                               int config_size, char* error, int error_size) {
     auto* handle = static_cast<Handle*>(raw);
     if (handle == nullptr || config == nullptr) {
         copy_text(error, error_size, "实时模块收到空参数");
+        return 0;
+    }
+    if (config_size < static_cast<int>(sizeof(VocRvcRealtimeConfigC))) {
+        copy_text(error, error_size,
+                  "RVC 实时 GPU 插件接口布局不兼容：配置大小 " + std::to_string(config_size) +
+                      " 小于本端要求 " + std::to_string(sizeof(VocRvcRealtimeConfigC)) +
+                      "，必须与主程序同版本重建");
+        return 0;
+    }
+    if (auto valid = voc::validate_rvc_gpu_abi_header(config->api_version, config->struct_size,
+                                                      sizeof(VocRvcRealtimeConfigC), VOC_RVC_GPU_API_VERSION,
+                                                      "RVC 实时 GPU 插件");
+        !valid) {
+        copy_text(error, error_size, valid.error());
         return 0;
     }
     voc::audio::RealtimeHostConfig request;
@@ -63,6 +80,7 @@ extern "C" __declspec(dllexport) int voc_rvc_realtime_start(void* raw, const Voc
     request.output_denoise = config->output_denoise != 0;
     request.mode = config->mode;
     request.use_cuda = config->use_cuda != 0;
+    request.automatic_device = config->automatic_device != 0;
     request.use_directml_features = config->use_directml_features != 0;
     request.device_index = config->device_index;
     request.fp16_mode = text_of(config->fp16_mode);
@@ -70,7 +88,9 @@ extern "C" __declspec(dllexport) int voc_rvc_realtime_start(void* raw, const Voc
     request.capture_wet = text_of(config->capture_wet);
     request.capture_dry = text_of(config->capture_dry);
     if (!handle->host.start(request)) {
-        copy_text(error, error_size, "实时 GPU 宿主启动失败（已有任务）");
+        const std::string detail = handle->host.stats().error;
+        copy_text(error, error_size, detail.empty() ? "实时 GPU 宿主启动失败（已有任务）"
+                                                     : "实时 GPU 宿主启动失败：" + detail);
         return 0;
     }
     return 1;

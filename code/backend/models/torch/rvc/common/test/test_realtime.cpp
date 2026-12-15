@@ -25,6 +25,7 @@ import rvc.models.rmvpe;
 import rvc.models.synthesizer;
 import rvc.pipeline;
 import rvc.testing;
+import voc.foundation.gpu_adapter;
 
 namespace {
 
@@ -241,7 +242,7 @@ int run() {
         config.directml_features = std::move(*backend);
         if (params.f0_method == 1) config.fcpe_path = options.rvc_root / "assets/onnx/fcpe.onnx";
         std::printf("[realtime] DirectML %s, f0_method=%d\n",
-                    rvc::models::dml::adapter_name(*adapter).c_str(), params.f0_method);
+                    voc::gpu::adapter_name(*adapter).c_str(), params.f0_method);
     }
 
     ReferenceNoiseProvider provider(noises);

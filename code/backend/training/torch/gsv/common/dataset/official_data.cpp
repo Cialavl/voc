@@ -2,7 +2,7 @@ module voc.compute.gsv.manifest;
 import std;
 import gsv.core;
 import gsv.frontend.data;
-import gsv.utf8.paths;
+import voc.foundation.text;
 
 extern "C++" {
 namespace gsv::train {
@@ -14,11 +14,13 @@ std::string trim_cr(std::string line) {
     return line;
 }
 
+std::string to_utf8(const std::filesystem::path& path) { return voc::wide_to_utf8(path.wstring()); }
+
 } // namespace
 
 void warn_dataset_contents(const std::filesystem::path& experiment) {
     const auto warn = [&](const char* entry, const char* message) {
-        gsv::log::warn("{}：{}", message, gsv::utf8::to_utf8(experiment / entry));
+        gsv::log::warn("{}：{}", message, to_utf8(experiment / entry));
     };
     for (const auto* name : {"3-bert","4-cnhubert","5-wav32k"}) {
         std::error_code ec;
@@ -56,7 +58,7 @@ std::vector<std::string> split_tabs(const std::string& line) {
 std::vector<Name2TextEntry> read_name2text(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        throw std::runtime_error("无法读取 2-name2text.txt: " + gsv::utf8::to_utf8(path));
+        throw std::runtime_error("无法读取 2-name2text.txt: " + to_utf8(path));
     }
     std::vector<Name2TextEntry> entries;
     std::string line;
@@ -74,7 +76,7 @@ std::vector<Name2TextEntry> read_name2text(const std::filesystem::path& path) {
 std::vector<Name2SemanticEntry> read_name2semantic(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        throw std::runtime_error("无法读取 6-name2semantic.tsv: " + gsv::utf8::to_utf8(path));
+        throw std::runtime_error("无法读取 6-name2semantic.tsv: " + to_utf8(path));
     }
     std::vector<Name2SemanticEntry> entries;
     std::string line;
