@@ -232,6 +232,11 @@ bool SliceProject::apply(const SliceEdit& edit, int& selection, std::string& err
         prev.confirmed = false;
         cuts.erase(cuts.begin() + i);
         next = i - 1;
+    } else if (edit.action == SliceAction::EditText) {
+        // 修改识别的文本：导出始终读 text；识别展示非空时同步为修订文本，避免界面和导出分叉。
+        cut.text = trim_text(edit.text);
+        if (!cut.recognized_text.empty()) cut.recognized_text = cut.text;
+        cut.confirmed = true;
     } else if (edit.action == SliceAction::Split) {
         if (edit.first - a < kEditRate / 20 || b - edit.first < kEditRate / 20)
             return fail("播放头两侧各需至少 50 ms");
@@ -272,7 +277,9 @@ bool SliceProject::apply(const SliceEdit& edit, int& selection, std::string& err
         if (right) { cuts[i + 1].start = seconds(last); cuts[i + 1].confirmed = false; }
         cut.start = seconds(first);
         cut.end = seconds(last);
+        const auto previous_text = trim_text(cut.text);
         cut.text = trim_text(edit.text);
+        if (cut.text != previous_text && !cut.recognized_text.empty()) cut.recognized_text = cut.text;
         cut.confirmed = true;
     }
     selection = next;

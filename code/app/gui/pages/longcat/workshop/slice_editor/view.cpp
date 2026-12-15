@@ -394,6 +394,7 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
 
     can_edit = !importing && !a.slice.running && !asr_running && !preprocess_running && !audio_loading;
     const bool split = editing && draft.action == SliceAction::Split;
+    const bool edit_text = editing && draft.action == SliceAction::EditText;
     const bool idle = can_edit && !editing;
     const bool has_row = selected >= 0 && selected < static_cast<int>(project.cuts.size());
     setEnabled(analyze, idle && !characters.empty() && (force_asr || script_error.empty()));
@@ -413,15 +414,16 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     excluded.name = std::format("未收录 ({})", project.excluded.size());
     setVisible(excluded, !project.excluded.empty() && !busy);
     setEnabled(review["listen"_id], idle && has_row && project.valid());
+    setEnabled(review["editText"_id], idle && has_row);
     setEnabled(review["adjust"_id], idle && has_row && project.valid());
     setEnabled(review["merge"_id], idle && selected > 0);
     setEnabled(review["undo"_id], idle && !history.empty());
-    setVisible(controls["swFirst"_id], editing && !split);
-    setVisible(controls["swLast"_id], editing && !split);
+    setVisible(controls["swFirst"_id], editing && !split && !edit_text);
+    setVisible(controls["swLast"_id], editing && !split && !edit_text);
     auto& edit = controls["swEdit"_id];
     setVisible(edit, editing);
     setVisible(review, !editing && !busy && (!project.cuts.empty() || !project.excluded.empty() || !history.empty()));
-    setVisible(edit["link"_id], !split);
+    setVisible(edit["link"_id], !split && !edit_text);
     setVisible(edit["right"_id], split);
     auto& footer = controls["swFooter"_id];
     setVisible(footer, !editing && !busy);

@@ -12,12 +12,13 @@ bool SliceWorkbenchPage::check_timeline(const std::string& directory) {
     using namespace Mk::wg2;
     if (!can_edit || !project.valid() || project.cuts.empty()) return false;
     const auto original = project.cuts;
-    const auto same = [&](const auto& cuts) {
-        return std::ranges::equal(original, cuts, [](const SliceCut& a, const SliceCut& b) {
+    const auto matches = [](const auto& expected, const auto& cuts) {
+        return std::ranges::equal(expected, cuts, [](const SliceCut& a, const SliceCut& b) {
             return a.start == b.start && a.end == b.end && a.text == b.text && a.id == b.id &&
                    a.source_block == b.source_block && a.recognized_text == b.recognized_text;
         });
     };
+    const auto same = [&](const auto& cuts) { return matches(original, cuts); };
     // 同文、漏句与乱序回调：按原文段号定位，草稿不写回工程。
     const auto original_script = script_blocks;
     script_blocks = {"同一句", "未匹配", "同一句"};
@@ -120,7 +121,27 @@ bool SliceWorkbenchPage::check_timeline(const std::string& directory) {
     edit["apply"_id].onClick();
     if (SliceProject::sample(project.cuts[0].start) != SliceProject::sample(original[0].start) + 240) return false;
     review["undo"_id].onClick();
-    return same(project.cuts);
+    const auto diagnose = [](const char* message) { std::println("[slice-check] {}", message); return false; };
+    if (!same(project.cuts)) return diagnose("边界撤销未恢复原工程");
+    // 「修改文本」直接编辑当前显示的识别文本，应用后展示与导出同步；撤销恢复原识别转写。
+    project.cuts[0].recognized_text = "原始识别文本";
+    const auto with_recognized = project.cuts;
+    select_cut(0, true);
+    review["editText"_id].onClick();
+    if (draft.row != 0) return diagnose("修改文本未进入第 0 行编辑态");
+    if (draft.action != SliceAction::EditText) return diagnose("修改文本动作不是 EditText");
+    if (edit["text"_id].text != "原始识别文本") return diagnose("编辑框初值不是当前识别文本");
+    edit["text"_id].text = "人工修订的识别文本";
+    edit["apply"_id].onClick();
+    if (draft.row >= 0) return diagnose("保存修改后仍处于编辑态");
+    if (project.cuts[0].text != "人工修订的识别文本") return diagnose("导出台词未更新为修订文本");
+    if (project.cuts[0].recognized_text != "人工修订的识别文本") return diagnose("识别展示未同步为修订文本");
+    if (project.cuts[0].start != original[0].start || project.cuts[0].end != original[0].end) return diagnose("修改文本改变了区间");
+    review["undo"_id].onClick();
+    if (!matches(with_recognized, project.cuts)) return diagnose("撤销未恢复原识别转写");
+    project.cuts[0].recognized_text.clear();
+    if (!same(original)) return diagnose("清理测试识别文本后未复原工程");
+    return true;
 }
 
 } // namespace voc::ui

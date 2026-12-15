@@ -94,6 +94,7 @@ inline auto reviewRowUI() {
         checkBox("excluded"_id),
         spacer("grow"_id),
         button("listen"_id, "试听选中"),
+        button("editText"_id, "修改文本"),
         button("adjust"_id, "调整边界"),
         button("merge"_id, "合并到上一段"),
         button("undo"_id, "撤销"));

@@ -215,6 +215,53 @@ void check_editing(const Events& events, const std::string& tmp) {
         loaded.cuts[0].start == p.cuts[0].start && loaded.cuts[0].end == p.cuts[0].end &&
         loaded.cuts[0].source_block == 7, "切片目录采样范围与原文段号往返");
 
+    // 修改识别文本：只更新文字，不改采样区间；识别展示与导出同时采用修订后的文本。
+    int edited_row = 0;
+    SliceProject edited = p;
+    error.clear();
+    const SliceEdit text_edit{SliceAction::EditText, 0, 0, 0, "  人工修订的识别文本  ", {}};
+    const bool text_edited = edited.apply(text_edit, edited_row, error);
+    report(events, text_edited && edited_row == 0 && edited.cuts[0].text == "人工修订的识别文本" &&
+        edited.cuts[0].recognized_text == "人工修订的识别文本" && edited.cuts[0].confirmed &&
+        edited.cuts[0].start == p.cuts[0].start && edited.cuts[0].end == p.cuts[0].end &&
+        edited.cuts[0].source_block == 7, "修改识别文本同步展示与导出台词且保留区间", error);
+    const auto text_root = path_join(tmp, "edit_text_export");
+    const auto text_longcat = path_join(text_root, "longcat");
+    const auto text_gsv = path_join(text_root, "gsv");
+    const auto text_voices = path_join(text_root, "voices");
+    int text_packs = 0;
+    error.clear();
+    const bool text_exported = edited.export_longcat(text_longcat, "test", error) &&
+        edited.export_gsv(text_gsv, "test", "zh", error) &&
+        edited.export_voice_pack(text_voices, "test", text_packs, error);
+    bool pack_text_matches = false;
+    for (const auto& entry : list_directory(text_voices)) {
+        if (!entry.directory) continue;
+        pack_text_matches = trim_copy(read_text_file(path_join(entry.path, "source.txt"))) == "人工修订的识别文本";
+        break;
+    }
+    report(events, text_exported && text_packs == 1 &&
+        trim_copy(read_text_file(path_join(text_longcat, "test/1_0ms/source.txt"))) == "人工修订的识别文本" &&
+        read_text_file(path_join(text_gsv, "slices.list")).find("|zh|人工修订的识别文本") != std::string::npos &&
+        pack_text_matches, "龙猫切片、GSV 清单与音色包导出采用修改后的识别文本", error);
+
+    // 仅调整边界时保留分析时的识别转写；在调整面板手动改台词时，识别展示也同步为修订文本。
+    int boundary_row = 0;
+    const auto first_sample = SliceProject::sample(p.cuts[0].start);
+    const auto last_sample = SliceProject::sample(p.cuts[0].end);
+    SliceEdit boundary_edit{SliceAction::Adjust, 0, first_sample, last_sample, "test", {}};
+    SliceProject boundary_only = p;
+    error.clear();
+    const bool boundary_kept = boundary_only.apply(boundary_edit, boundary_row, error);
+    report(events, boundary_kept && boundary_only.cuts[0].text == "test" &&
+        boundary_only.cuts[0].recognized_text == "heard", "仅调整边界不改写识别转写", error);
+    SliceProject manual_fix = p;
+    boundary_edit.text = "手动修订的导出台词";
+    error.clear();
+    const bool fix_applied = manual_fix.apply(boundary_edit, boundary_row, error);
+    report(events, fix_applied && manual_fix.cuts[0].text == "手动修订的导出台词" &&
+        manual_fix.cuts[0].recognized_text == "手动修订的导出台词", "调整时手动修改台词同步识别文本", error);
+
     // 工作台提交只读 PCM 后不应再尝试从虚拟文件名解码。
     Options options;
     options.raw_dir = path_join(tmp, "raw");

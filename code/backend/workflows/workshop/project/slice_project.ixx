@@ -28,7 +28,7 @@ struct SliceCut {
     bool confirmed = false;
     std::string review_reason;
     int source_block = 0;  // 原台词段号，从 1 起，0 表示无原文或合并了不同段
-    std::string recognized_text;  // 分析时的转写，导出仍使用可编辑的 text
+    std::string recognized_text;  // 识别展示文本：分析时的转写；人工修订后与导出 text 同步
 
     double duration() const { return end > start ? end - start : 0.0; }
 };
@@ -302,7 +302,7 @@ struct SliceSamples {
     static std::shared_ptr<const SliceSamples> analyze(std::vector<float> mono);
 };
 
-enum class SliceAction { Adjust, Split, Remove, MergePrevious };
+enum class SliceAction { Adjust, Split, Remove, MergePrevious, EditText };
 
 struct SliceEdit {
     SliceAction action = SliceAction::Adjust;

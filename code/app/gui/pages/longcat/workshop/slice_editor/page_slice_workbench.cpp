@@ -271,6 +271,7 @@ void SliceWorkbenchPage::bind(DesktopApp& a) {
         const auto& cut = project.cuts[selected];
         play_range(cut.start, cut.end, kSpeedValues[speed_index]);
     });
+    review["editText"_id].onClick([this] { begin_edit(SliceAction::EditText); });
     review["adjust"_id].onClick([this] { begin_edit(SliceAction::Adjust); });
     review["merge"_id].onClick([this] { begin_edit(SliceAction::MergePrevious); });
     review["undo"_id].onClick([this] { undo_edit(); });
@@ -328,6 +329,7 @@ void SliceWorkbenchPage::begin_edit(SliceAction action) {
     auto& controls = root["swSheet"_id]["swControls"_id];
     auto& edit = controls["swEdit"_id];
     const bool split = action == SliceAction::Split;
+    const bool edit_text = action == SliceAction::EditText;
     if (split) {
         draft.first = SliceProject::sample(playhead);
         if (playhead - cut.start < .05 || cut.end - playhead < .05) {
@@ -338,11 +340,14 @@ void SliceWorkbenchPage::begin_edit(SliceAction action) {
     }
     controls["swFirst"_id]["ms"_id].text = display_position(draft.first);
     controls["swLast"_id]["ms"_id].text = display_position(draft.last);
-    edit["caption"_id].text = split ? "左 / 右台词" : std::format("第 {} 段", selected + 1);
-    edit["text"_id].text = cut.text;
-    edit["text"_id].placeholder = split ? "左段台词" : "对应台词";
+    edit["caption"_id].text = split ? "左 / 右台词" : edit_text ?
+        std::format("第 {} 段 · 修改识别文本", selected + 1) : std::format("第 {} 段", selected + 1);
+    // 「修改文本」编辑当前显示的识别文本（旧工程无独立转写时为台词），修订后同时成为导出台词。
+    edit["text"_id].text = edit_text && !cut.recognized_text.empty() ? cut.recognized_text : cut.text;
+    edit["text"_id].placeholder = split ? "左段台词" :
+        edit_text ? "修改后的识别文本（导出以此为准）" : "对应台词";
     edit["right"_id].text.clear();
-    edit["apply"_id].label = split ? "确认切分" : "应用";
+    edit["apply"_id].label = split ? "确认切分" : edit_text ? "保存修改" : "应用";
     requestFrame();
 }
 
