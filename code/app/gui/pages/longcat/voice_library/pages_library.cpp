@@ -308,6 +308,7 @@ void LibraryPage::draw(const Rect& r) {
 	if (!app) return;
 	DesktopApp& a = *app;
 	const float fs = metrics::fontSize();
+	const bool stacked = r.w < fs * 39.f;   // 与下方上下分栏条件一致，窄窗详情只保留核心内容
 
 	// —— 逐帧同步：字号相关几何（字体缩放后跟随）；卡片内外边距统一走 style_card ——
 	root.spacing = fs * 0.9f;
@@ -318,13 +319,16 @@ void LibraryPage::draw(const Rect& r) {
 
 	auto& detailCard = root["libDetailCard"_id];
 	style_card(detailCard, fs);
-	detailCard["libDetailCol"_id].spacing = fs * 0.55f;
+	detailCard["libDetailCol"_id].spacing = stacked ? fs * 0.30f : fs * 0.55f;
 
 	auto& listCol = listCard["libCol"_id];
 	auto& detailCol = detailCard["libDetailCol"_id];
 	listCol["libHead"_id].spacing = fs * 0.45f;
 	detailCol["libActions"_id].spacing = fs * 0.55f;
 	detailCol["libBottom"_id].spacing = fs * 0.55f;
+	// 窄窗去掉容器与外层操作行叠加的 WindowPadding；宽窗保持原布局。
+	detailCol.marginX = detailCol.marginY = stacked ? 0.0f : -1.0f;
+	detailCol["libActions"_id].marginX = detailCol["libActions"_id].marginY = stacked ? 0.0f : -1.0f;
 
 	// —— 标题行：音色数量随扫描结果变化 ——
 	int usable = 0;
@@ -353,8 +357,9 @@ void LibraryPage::draw(const Rect& r) {
 	setVisible(detailCol["libWave"_id], hasVoice);
 	setVisible(detailCol["libPlayer"_id], hasVoice);
 	setVisible(detailCol["libActions"_id], hasVoice);
-	setVisible(detailCol["libText"_id], hasVoice);
-	setVisible(detailCol["libBottom"_id], hasVoice);
+	setVisible(detailCol["libText"_id], hasVoice && !stacked);
+	// 窄窗上下分栏时详情卡只分到约半屏高：隐藏次要的目录行与长台词，保留身份、波形和核心操作。
+	setVisible(detailCol["libBottom"_id], hasVoice && !stacked);
 
 	// 试听按钮：文案随播放状态切换；「设为当前音色」在音色不可用时禁用
 	const std::string src = hasVoice ? path_join(v->dir, "source.wav") : std::string();
@@ -403,8 +408,20 @@ void LibraryPage::draw(const Rect& r) {
 	if (a.library.voices.empty()) layout(listCard, r);
 	else {
 		Rect list = r;
-		auto detail = r.w < fs * 39.f ? cut_bottom(list, r.h * .52f, fs * .8f)
+		auto detail = stacked ? cut_bottom(list, r.h * .52f, fs * .8f)
 			: cut_right(list, std::min(r.w * .43f, fs * 27.f), fs * .8f);
+		if (stacked && hasVoice) {
+			const float inner_h = std::max(0.0f, detail.h - fs * 0.76f * 2.0f);
+			const float fixed_h = fs * (3.1f + 1.9f + 1.6f) + 3.0f * detailCol.spacing;
+			setSizeOverrides(detailCol["libHeadInfo"_id], {.fixedH = fs * 3.1f});
+			setSizeOverrides(detailCol["libWave"_id],
+				{.fixedH = std::clamp(inner_h - fixed_h, fs * 1.6f, fs * 4.2f)});
+			setSizeOverrides(detailCol["libActions"_id], {.fixedH = fs * 1.6f});
+		} else {
+			setSizeOverrides(detailCol["libHeadInfo"_id], {.fixedHEm = 3.4f});
+			setSizeOverrides(detailCol["libWave"_id], {.fixedHEm = 4.2f});
+			setSizeOverrides(detailCol["libActions"_id], {});
+		}
 		layout(listCard, list);
 		layout(detailCard, detail);
 	}

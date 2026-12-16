@@ -518,6 +518,14 @@ void ResultsPage::draw(const Rect& r) {
 	previewCol.spacing = fs * 0.55f;
 	auto& previewBody = previewCol["resPreviewBody"_id];
 	previewBody.spacing = fs * 0.55f;
+	// 窄窗上下分栏时预览卡只有约半屏高：保留文件名、元信息、波形、试听与操作，
+	// 收起次要详情行并压缩波形高度，避免内容溢出卡片盖住底部状态栏。
+	const bool stacked = r.w < fs * 39.f;
+	mk::setVisible(previewBody["resEngine"_id], !stacked);
+	mk::setVisible(previewBody["resRate"_id], !stacked);
+	mk::setVisible(previewBody["resWhere"_id], !stacked);
+	mk::setVisible(previewBody["resFill"_id], !stacked);
+	mk::setVisible(previewBody["resPath"_id], !stacked);
 
 	// 预览显隐：有选中记录 → 预览内容；否则 → 空状态
 	mk::setVisible(previewBody, sel != nullptr);
@@ -576,8 +584,28 @@ void ResultsPage::draw(const Rect& r) {
 	if (visible.empty()) mk::layout(listCard, r);
 	else {
 		Rect list = r;
-		auto preview = r.w < fs * 39.f ? cut_bottom(list, r.h * .52f, fs * .8f)
+		auto preview = stacked ? cut_bottom(list, r.h * .52f, fs * .8f)
 			: cut_right(list, std::min(r.w * .44f, fs * 29.f), fs * .8f);
+		if (stacked) {
+			// 紧凑排版：容器和外层操作行不再叠加默认 WindowPadding，把高度留给波形和按钮。
+			previewCol.marginX = previewCol.marginY = 0.0f;
+			previewBody.marginX = previewBody.marginY = 0.0f;
+			auto& actionsRow = previewBody["resActions"_id];
+			actionsRow.marginX = actionsRow.marginY = 0.0f;
+			previewBody.spacing = fs * 0.25f;
+			const float inner_h = std::max(0.0f, preview.h - fs * 0.76f * 2.0f);
+			const float fixed_h = fs * (kNameRowH + kMetaRowH + kPlayerRowH + 1.60f) + 4.0f * previewBody.spacing;
+			const float wave_h = std::clamp(inner_h - fixed_h - fs * 0.10f, fs * 1.5f, fs * kWaveRowH);
+			mk::setSizeOverrides(previewBody["resWave"_id], {.fixedH = wave_h});
+			mk::setSizeOverrides(actionsRow, {.fixedH = fs * 1.60f});
+		} else {
+			previewCol.marginX = previewCol.marginY = -1.0f;
+			previewBody.marginX = previewBody.marginY = -1.0f;
+			auto& actionsRow = previewBody["resActions"_id];
+			actionsRow.marginX = actionsRow.marginY = -1.0f;
+			mk::setSizeOverrides(actionsRow, {});
+			mk::setSizeOverrides(previewBody["resWave"_id], {.fixedHEm = kWaveRowH});
+		}
 		mk::layout(listCard, list);
 		mk::layout(previewCard, preview);
 	}

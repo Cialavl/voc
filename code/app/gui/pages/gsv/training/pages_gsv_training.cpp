@@ -219,6 +219,18 @@ void GsvTrainingPanel::draw(const Rect& rect, const std::string& suggested_datas
     schedule["save"_id].value = &params.save_every;
     auto& device = form["trainDevice"_id];
     device.spacing = fs * 0.55f;
+    // 标签按文案自身宽度占位；窄窗让组合框/滑条分享剩余空间，不能把“总轮次/批量/保存间隔/设备/精度”压成省略号。
+    const auto pin_label = [fs](auto& caption) {
+        setSizeOverrides(caption, {.fixedW = metrics::textSize(caption.text.get()).x + fs * 0.30f});
+    };
+    pin_label(mode["kindLabel"_id]);
+    pin_label(mode["versionLabel"_id]);
+    pin_label(mode["rankLabel"_id]);
+    pin_label(schedule["epochsLabel"_id]);
+    pin_label(schedule["batchLabel"_id]);
+    pin_label(schedule["saveLabel"_id]);
+    pin_label(device["deviceLabel"_id]);
+    pin_label(device["ampLabel"_id]);
     setVisible(device["grad"_id], kind_ != 0);
     setVisible(device["dpo"_id], kind_ == 0);
     auto& save = form["trainSave"_id];

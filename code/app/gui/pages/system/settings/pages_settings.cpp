@@ -586,8 +586,13 @@ void SettingsPage::bind(DesktopApp& a) {
 		col["abModel"_id].value = "LongCat-AudioDiT-3.5B";
 		col["abSpec"_id].key = "输出规格";
 		col["abSpec"_id].value = "24 kHz · 16 bit · 单声道";
-		col["abCfg"_id].key = "设置文件";
-		col["abCfg"_id].value = a.cfg.settings_path();
+		// 路径较长时使用与设置页其它目录相同的行控件：标签不被挤掉，路径省略显示并可直接打开。
+		auto& cfgRow = col["abCfg"_id];
+		cfgRow.label = "设置文件";
+		cfgRow.compact = true;
+		cfgRow.valueFn = [&a] { return a.cfg.settings_path(); };
+		cfgRow.onOpen = [&a] { open_path(a, a.cfg.settings_path()); };
+		cfgRow.showBrowse = false;
 		setStretch(col["aboutFill"_id], 1.0f);
 
 		setStretch(col["aboutBtns1"_id]["aboutGrow1"_id], 1.0f);
@@ -917,9 +922,6 @@ void SettingsPage::draw(const Rect& r) {
 		std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(scale_percent + 0.5f));
 		lookCol["scaleInfo"_id].value = buf;
 	}
-
-	// —— 关于：设置文件路径 ——
-	aboutCard["aboutCol"_id]["abCfg"_id].value = a.cfg.settings_path();
 
 	layout(root, r);
 

@@ -135,6 +135,7 @@ void SliceWorkbenchPage::navigate(const TimelineInput& input) {
 void SliceWorkbenchPage::draw(const Rect& rect) {
     if (!app) return;
     const float fs = metrics::fontSize();
+    const bool compact = rect.w < fs * 46.f;
     DesktopApp& a = *app;
     // R18：配置改为后台加载后，页面可能在 cfg 就绪前完成 bind；目录仍为空时在首帧后补上
     // （只补默认值，不覆盖用户已经选择/清空的路径）。
@@ -313,7 +314,7 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     const bool editing = draft.row >= 0;
     const bool settings = !editing && (!project.valid() || expand_settings);
     auto& toggle = controls["swPlayRow"_id]["swSettings"_id];
-    toggle.label = settings ? "收起设置" : "素材设置";
+    toggle.label = compact ? (settings ? "收起" : "设置") : (settings ? "收起设置" : "素材设置");
     setVisible(toggle, project.valid() && !editing);
     setVisible(controls["swTitle"_id], settings);
     setVisible(raw, settings);
@@ -342,12 +343,23 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     setSizeOverrides(controls["swPlayRow"_id]["swSpeed"_id], {.fixedW = fs * 5.2f});
     auto& play = controls["swPlayRow"_id]["swPlay"_id];
     setEnabled(play, project.valid());
-    play.label = preparing_preview ? "准备试听…" : playing ? "重新播放" : "播放区间";
+    play.label = compact ? (preparing_preview ? "准备中…" : playing ? "重播" : "播放")
+                         : (preparing_preview ? "准备试听…" : playing ? "重新播放" : "播放区间");
     auto& stop = controls["swPlayRow"_id]["swStop"_id];
     setEnabled(stop, playing || preparing_preview);
     auto& time = controls["swPlayRow"_id]["swTime"_id];
-    time.text = "播放头 " + format_time(playhead) + " / " + format_time(project.duration()) +
+    time.text = std::string(compact ? "" : "播放头 ") + format_time(playhead) + " / " + format_time(project.duration()) +
         (project.valid() ? "" : " · 未加载音频");
+    // 窄窗仍保证标签可读：倍速与边界单位不被省略号吞掉，时间去掉冗余前缀，输入框/滑条承担伸缩。
+    setSizeOverrides(controls["swPlayRow"_id]["swSpeedLabel"_id],
+        {.fixedW = metrics::textSize("倍速").x + fs * 0.20f});
+    const auto pin_edge_caption = [&](auto& edge, const char* wide, const char* narrow) {
+        auto& caption = edge["caption"_id];
+        caption.text = compact ? narrow : wide;
+        setSizeOverrides(caption, {.fixedW = metrics::textSize(caption.text.get()).x + fs * 0.15f});
+    };
+    pin_edge_caption(controls["swFirst"_id], "起点 (ms)", "起点 ms");
+    pin_edge_caption(controls["swLast"_id], "终点 (ms)", "终点 ms");
 
     // 状态文本
     auto& status = controls["swStatus"_id];

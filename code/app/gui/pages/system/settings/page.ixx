@@ -202,7 +202,7 @@ inline auto aboutColUI() {
         customWidget("abModel"_id, [] { return InfoRow{}; }),
         customWidget("abSpec"_id, [] { return InfoRow{}; }),
         spacer("aboutGap"_id),
-        customWidget("abCfg"_id, [] { return InfoRow{}; }),
+        customWidget("abCfg"_id, [] { return PathRow{}; }),
         spacer("aboutFill"_id),
         row("aboutBtns1"_id).children(
             button("docs"_id, "打开文档"),

@@ -170,7 +170,7 @@ void TrainPage::bind(DesktopApp& a) {
 		head.subtitle = "纯 C++/LibTorch：素材 → 特征 → 微调 net_g → 导出 .pth";
 
 		auto& media = col["trainMedia"_id];
-		media.label = "训练素材（单文件；或用下面两行选目录：单说话人目录 / 多说话人根）";
+		media.label = "训练素材（单文件；或用下方训练目录）";
 		media.valueFn = [&a] {
 			return a.cfg.rvc_train_media.empty() ? std::string("（未选择）") : a.cfg.rvc_train_media;
 		};
@@ -187,8 +187,7 @@ void TrainPage::bind(DesktopApp& a) {
 		// 多说话人：目录结构 = <名称>_<ID>_<重复次数>/<音频…>（官方 multispeaker_manifest 约定）；
 		// 选择目录后 media_path 指向该目录，训练 runner 自动扫描并进入多说话人模式。
 		auto& mediaDir = col["trainMediaDirRow"_id];
-		mediaDir["trainMediaDirLabel"_id].text =
-			"训练目录（单说话人=目录内音频；多说话人=名称_ID_重复次数 子目录，ID 0~109）";
+		mediaDir["trainMediaDirLabel"_id].text = "训练目录（单/多说话人）";
 		mediaDir["trainMediaDirLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		auto& mediaDirPick = mediaDir["trainMediaDirPick"_id];
 		mediaDirPick.onClick([&a] {
@@ -531,7 +530,8 @@ void TrainPage::bind(DesktopApp& a) {
 
 		auto& hint = col["trainHint"_id];
 		hint.text = "默认使用 RVC v2 40 kHz 的 G 和 D 权重。可分别选择官方训练底模。"
-			"训练集类型：自动 = 先按多说话人目录（名称_ID_重复次数）识别，否则整目录当单说话人；"
+			"训练素材可为单个文件，或用训练目录选择单说话人目录/多说话人子目录（名称_ID_重复次数，ID 0~109）。"
+			"训练集类型：自动 = 先按多说话人目录识别，否则整目录当单说话人；"
 			"多说话人按官方口径 emb_g 常量 110 行。保存频率 save_every_epoch 控制检查点间隔（G≈431MB + D≈817MB @48k）。"
 			"AMP 默认 auto（官方 dtype 规则），仅 CUDA 训练可用；GPU 数据缓存预算 0=不限，超出显存自动回退。";
 		hint.textColor = mk::ColorSlot::TextDisabled;
