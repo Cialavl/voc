@@ -16,6 +16,9 @@ MainWindow::MainWindow(DesktopApp& app, AnnotationEditor& annotation) : app_(&ap
 void MainWindow::init() {
     auto& app = *app_;
     auto& host = window.host();
+    // 窗口尺寸变化只调整布局可用空间，不按尺寸比例缩放字号和控件几何；
+    // 整体界面缩放只由设置页的 font_scale 显式触发 rescale。
+    host.setAutoScaleFont(false);
     host.setVsync(true);
     window.addAuxFont(.85f);
     configure_locale_font(host);

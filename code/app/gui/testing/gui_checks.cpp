@@ -99,6 +99,29 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
         auto* window = main.get();
         return app.catalog_ready() && window && window->ready();
     });
+    const float original_scale = app.cfg.font_scale;
+    const float base_font = kDesignFontSize * original_scale * Mk::wg2::dpiScale();
+    const float probe_scale = original_scale <= 1.2f ? original_scale * 1.25f : original_scale * 0.8f;
+    checks.action([&, base_font] {
+        // 窗口夹具覆盖 1240×850、1760×1040 和 800×720；尺寸只影响可用排版空间，
+        // 字号必须保持为“设计字号 × 设置页界面缩放 × 当前 DPI”，不能随窗口宽高变化。
+        const float actual = main.getWindow()->fontSize();
+        if (std::abs(actual - base_font) > 0.05f) {
+            std::cerr << "[voc] UI scale follows window size: expected font " << base_font << " px, got " << actual << " px\n";
+            passed = false;
+        }
+    });
+    // 关闭窗口尺寸自适应后，设置页的“界面缩放”仍须显式触发整体缩放并在重置后恢复。
+    checks.action([&] { app.cfg.font_scale = probe_scale; });
+    checks.until("manual UI scale", 5, [&, probe_font = base_font * probe_scale / original_scale] {
+        const float actual = main.getWindow()->fontSize();
+        if (std::abs(actual - probe_font) <= 0.05f) return true;
+        return false;
+    });
+    checks.action([&] { app.cfg.font_scale = original_scale; });
+    checks.until("manual UI scale reset", 5, [&, base_font] {
+        return std::abs(main.getWindow()->fontSize() - base_font) <= 0.05f;
+    });
     if (const char* manifest = std::getenv("VOC_GUI_ANNOTATION_LIST")) {
         checks.action([&, list = std::string(manifest)] {
             main.get()->pages().gsv.annotation_panel.open_review(list);

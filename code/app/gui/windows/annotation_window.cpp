@@ -47,6 +47,8 @@ struct AnnotationWindow {
     auto& dialogs() { return window["dialogs"_id]; }
 
     void init() {
+        // 与主窗口一致：调整窗口大小只重排控件，不缩放标注窗口的字号和元素。
+        window.host().setAutoScaleFont(false);
         configure_locale_font(window.host());
         window.host().setVsync(true);
         window.setFrameLimit(60.f);
