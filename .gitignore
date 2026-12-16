@@ -8,6 +8,9 @@
 /imgui.ini
 /*.log
 /logs/
+/*.dmp
+/*.zip
+/*.7z
 
 # CMake and Ninja build trees, local presets and in-source build outputs
 /code/build/
@@ -25,25 +28,47 @@ build-*.ninja
 .ninja_log
 /code/.cmake/api/
 /code/Testing/
+/.cmake/api/
+/Testing/
+/_deps/
+/code/_deps/
+/btest/
 
-# MSVC binaries and precompiled modules
+# Compiled binaries and precompiled modules
 *.exe
 *.dll
 *.lib
 *.exp
 *.ifc
 *.bmi
+*.obj
+*.pdb
+*.ilk
+*.pch
+*.cubin
 
 # Local editor settings and tooling caches
 /.vs/
-**/.vscode/settings.json
-**/.vscode/ipch/
-.cache/clangd/
+.vscode/
+.cache/
 .venv/
 .pixi/
 .pytest_cache/
+__pycache__/
+*.py[cod]
 Thumbs.db
 Desktop.ini
+.DS_Store
+
+# Local credentials and environment overrides
+.env
+.env.*
+!.env.example
+!.env.sample
+*.key
+*.pem
+*.p12
+*.pfx
 
 # Local configuration, model weights, recordings and generated work
 /config/
@@ -53,3 +78,16 @@ Desktop.ini
 /input/
 /output/
 /training/
+/Retrieval-based-Voice-Conversion-WebUI/
+/*.wav
+/*.flac
+/*.mp3
+/*.onnx
+/*.pt
+/*.pth
+/*.ckpt
+/*.safetensors
+/*.gguf
+
+# Original screenshot contains local user paths
+/docs/images/工作台-切片.png
