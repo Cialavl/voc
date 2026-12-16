@@ -1,7 +1,6 @@
 export module voc.gui.pages.longcat.workshop.slice_editor.page_slice_workbench;
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.foundation.file_identity;
 import voc.models.audio_batch;
 export import voc.audio.playback.preview;
@@ -175,13 +174,14 @@ inline auto layout() {
 struct SliceWorkbenchPage {
     static constexpr int destination = screen::Slices;
 
-    SliceWorkbenchPage();
-    SliceWorkbenchPage(const SliceWorkbenchPage&) = delete;
-    SliceWorkbenchPage& operator=(const SliceWorkbenchPage&) = delete;
+    voc::App& workflows;
+    DialogService& dialogs;
+    const WindowAppearance& appearance;
+
+    explicit SliceWorkbenchPage(voc::App& app, DialogService& files, const WindowAppearance& native)
+        : workflows(app), dialogs(files), appearance(native) {}
     decltype(auto) operator[](auto key) & { return root[key]; }
 
-	using Model = SliceModel;
-	Model* model_{};
     struct Summary {
         const std::string& text;
         bool busy;
@@ -200,7 +200,14 @@ struct SliceWorkbenchPage {
 	std::string character;
 	bool was_analyzing = false;
 	std::string last_error;
-	std::string scanned_raw;
+    tasks::Latest<std::vector<std::string>> role_scan;
+    bool scanning_roles = false;
+    struct Transcript {
+        std::string path, error;
+        std::vector<std::string> blocks;
+    };
+    tasks::Latest<Transcript> script_job;
+    bool reading_script = false, notify_script = false;
     // 原文只读，按切片流水线的空行规则分段。行号不随过滤和漏句变化。
     std::string script_path, script_error;
     std::vector<std::string> script_blocks;
@@ -213,53 +220,54 @@ struct SliceWorkbenchPage {
 	bool use_uvr = false;
 	bool use_denoise = false;
 	std::string denoise_weight;
-	std::string scanned_uvr_dir;
+    using Presets = std::vector<std::pair<std::string, std::filesystem::path>>;
+    tasks::Latest<Presets> preset_job;
+    std::optional<std::string> scanned_uvr_dir;
+    bool scanning_presets = false;
 	std::vector<std::string> uvr_preset_names;
 	std::vector<const char*> uvr_preset_ptrs;
 	std::vector<std::filesystem::path> uvr_preset_paths;
 	int uvr_preset_index = 0;
 	int preprocess_device_index = 0;
-	std::atomic<bool> preprocess_running{false};
-	std::atomic<bool> preprocess_done{false};
-	std::string preprocess_phase;
-	std::string preprocess_error;
-	std::string processed_media;
-	std::string preprocess_text_path;
-	std::mutex preprocess_mutex;
-	std::atomic<bool> asr_running{false};
-	std::atomic<bool> asr_done{false};
-	std::string asr_phase;
-	std::string asr_error;
-	std::vector<SliceCut> asr_cuts;
+    // 控件只在窗口线程更新。耗时任务只读输入快照，完成后交回结果。
+    struct Phase {
+        std::mutex mutex;
+        std::string text;
+        void set(std::string value) {
+            const std::scoped_lock lock(mutex);
+            text = std::move(value);
+        }
+        std::string read() {
+            const std::scoped_lock lock(mutex);
+            return text;
+        }
+    };
+    std::shared_ptr<Phase> phase;
+    bool preprocess_running = false, asr_running = false;
+    std::string processed_media, preprocess_text_path;
+    tasks::Latest<std::string> preprocess_job;
+    tasks::Latest<std::vector<SliceCut>> asr_job;
 	std::vector<SliceCut> draft_cuts;   // 流式展示的草稿区间
 	std::string last_analysis_summary;   // 最近一次分析/导入的完成摘要，状态栏持久显示
 	int draft_done = 0;
 	int draft_total = 0;
 	int draft_stage = 0;
-	std::mutex asr_mutex;
-	bool json_loaded = false;
+	bool startup_pending = true;
 	bool export_test_done = false;
-	bool import_test_done = false;
-	bool voice_test_done = false;
+	bool export_requested = false;
 
 	// 异步载入音频 + 峰值/频谱（避免点「分析」时 UI 线程解码卡死）
-	std::atomic<bool> audio_loading{false};
-	std::atomic<bool> audio_ready{false};
-	std::atomic<bool> audio_failed{false};
-	std::string audio_path_pending;
-	std::string audio_error;
-	int audio_pending_action = 0;   // 1 = 独立 ASR，2 = 有台词对齐
-	FileIdentity source_identity, pending_identity;
-	std::string audio_next_path;     // 载入中再次换目录时排队，避免 UI 线程同步解码/join
-	int audio_next_action = 0;
-	bool audio_next_reset_project = false;
-	std::shared_ptr<const SliceSamples> loaded_pcm;
-	SliceAudioInfo loaded_info;
-	std::vector<float> loaded_peaks;
-	std::vector<float> loaded_spectrum;
-	int loaded_spectrum_columns = 0;
-	int loaded_spectrum_bands = 12;
-	std::mutex audio_mutex;
+    struct Decoded {
+        FileIdentity identity;
+        std::shared_ptr<const SliceSamples> pcm;
+        SliceAudioInfo info;
+        std::vector<float> peaks, spectrum;
+        int columns = 0;
+    };
+    tasks::Latest<Decoded> decode_job;
+    bool audio_loading = false;
+    int audio_pending_action = 0;
+    FileIdentity source_identity;
 	std::vector<float> peak_values;
 	std::vector<float> spectrum;   // columns × bands 的归一化对数幅度
 	int spectrum_columns = 0;
@@ -296,7 +304,7 @@ struct SliceWorkbenchPage {
     bool exporting = false;
     tasks::Latest<SliceProject> import_job;
     bool importing = false;
-    // R18：切片分析前的准备（角色列表/媒体查找/原稿读取/精修快照）放到后台任务。
+    // 切片分析前的准备（角色列表/媒体查找/原稿读取/精修快照）放到后台任务。
     // 主线程只在轮询里应用结果，并按 analysis_generation 丢弃过期结果（目录/角色已切换）。
     struct AnalysisPrep {
         std::uint64_t generation = 0;
@@ -304,8 +312,7 @@ struct SliceWorkbenchPage {
         std::vector<std::string> characters;
         std::string character;
         std::string media_path;
-        std::string script_path, script_error;
-        std::vector<std::string> script_blocks;
+        Transcript transcript;
         std::string snapshot_path, snapshot_error;
         std::string text_path;
         std::string exception;
@@ -328,13 +335,14 @@ struct SliceWorkbenchPage {
 	Mk::wg2::ChromeSlot chromeSlot{};
 
 	void configure();
-	~SliceWorkbenchPage();
+    void update();
 	void draw(const Rect& rect);
 	bool check_timeline(const std::string& directory);
 
 private:
 	void rescan_characters();
-    void load_script(const std::string& media = {});
+    void load_script(const std::string& media = {}, bool notify = false);
+    void poll_sources();
     void rebuild_links();
     void focus_row(int index);
     void select_script(int block);
@@ -354,7 +362,7 @@ private:
 	void clear_loaded_audio();
 	void reset_loaded_audio_state();
 	void begin_audio_load(const std::string& media_path, int pending_action = 0);
-	void start_pending_audio_load();
+    void cancel_analysis();
 	void poll_audio_load();
 	void play_selected(double speed);
 	void draw_timeline(const Rect& area);
@@ -372,8 +380,9 @@ private:
 	int selected_row() const;
 	void select_cut(int index, bool center_texts);
 
-    // Destroy workers before the state receiving their completions.
-    tasks::Lane asr_thread, preprocess_thread, audio_thread;
+    void run_startup_actions();
+    tasks::Latest<bool> check_export;
+    bool checking_export = false;
 };
 
 } // namespace voc::ui

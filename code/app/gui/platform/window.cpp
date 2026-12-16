@@ -8,33 +8,39 @@ import std;
 extern "C++" {
 namespace voc::ui {
 namespace {
-HWND g_native_window = nullptr;
-HICON g_icon = nullptr;
-
 COLORREF to_colorref(unsigned r, unsigned g, unsigned b) {
 	return static_cast<COLORREF>(r | (g << 8) | (b << 16));
 }
 } // namespace
 
-void set_native_window(std::uintptr_t handle) {
-	if (g_icon) {
-		SendMessageW(g_native_window, WM_SETICON, ICON_SMALL, 0);
-		SendMessageW(g_native_window, WM_SETICON, ICON_BIG, 0);
-		DestroyIcon(std::exchange(g_icon, nullptr));
-	}
-	g_native_window = reinterpret_cast<HWND>(handle);
+void report_window_error() {
+	MessageBoxW(nullptr, L"无法启动工作台。请检查显卡驱动和 Vulkan 运行环境。", L"声匠", MB_OK | MB_ICONERROR);
 }
 
-bool main_window_has_pointer() {
+WindowAppearance::~WindowAppearance() { bind(0); }
+
+void WindowAppearance::bind(std::uintptr_t handle) {
+	if (icon_) {
+		const auto hwnd = reinterpret_cast<HWND>(handle_);
+		SendMessageW(hwnd, WM_SETICON, ICON_SMALL, 0);
+		SendMessageW(hwnd, WM_SETICON, ICON_BIG, 0);
+		DestroyIcon(reinterpret_cast<HICON>(std::exchange(icon_, 0)));
+	}
+	handle_ = handle;
+	if (handle_) apply_icon();
+}
+
+bool WindowAppearance::has_pointer() const {
+	const auto hwnd = reinterpret_cast<HWND>(handle_);
 	POINT cursor{};
 	RECT bounds{};
-	return g_native_window && GetForegroundWindow() == g_native_window &&
-		GetCursorPos(&cursor) && ScreenToClient(g_native_window, &cursor) &&
-		GetClientRect(g_native_window, &bounds) && PtInRect(&bounds, cursor);
+	return hwnd && GetForegroundWindow() == hwnd &&
+		GetCursorPos(&cursor) && ScreenToClient(hwnd, &cursor) &&
+		GetClientRect(hwnd, &bounds) && PtInRect(&bounds, cursor);
 }
 
-void apply_native_window_theme(bool light_theme) {
-	const HWND hwnd = g_native_window;
+void WindowAppearance::apply_theme(bool light_theme) const {
+	const auto hwnd = reinterpret_cast<HWND>(handle_);
 	if (hwnd == nullptr) return;
 	// Windows 11：标题栏/边框/文字跟随应用主题；旧系统忽略这些属性（返回失败无副作用）
 	const BOOL dark = light_theme ? FALSE : TRUE;
@@ -50,8 +56,8 @@ void apply_native_window_theme(bool light_theme) {
 }
 
 // 程序化窗口图标：圆角渐变方块 + 五根波形柱（不依赖外部图片资源）
-void apply_window_icon() {
-	if (!g_native_window || g_icon) return;
+void WindowAppearance::apply_icon() {
+	const auto hwnd = reinterpret_cast<HWND>(handle_);
 	constexpr int N = 64;
 	// Win32 图标使用自上而下的预乘 BGRA，独立于 MKUI 的渲染上下文。
 	BITMAPINFO info{};
@@ -111,13 +117,13 @@ void apply_window_icon() {
 	const auto mask = CreateBitmap(N, N, 1, 1, mask_bits.data());
 	if (mask) {
 		ICONINFO icon{TRUE, 0, 0, mask, color};
-		g_icon = CreateIconIndirect(&icon);
+		icon_ = reinterpret_cast<std::uintptr_t>(CreateIconIndirect(&icon));
 		DeleteObject(mask);
 	}
 	DeleteObject(color);
-	if (g_icon) {
-		SendMessageW(g_native_window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(g_icon));
-		SendMessageW(g_native_window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(g_icon));
+	if (icon_) {
+		SendMessageW(hwnd, WM_SETICON, ICON_BIG, static_cast<LPARAM>(icon_));
+		SendMessageW(hwnd, WM_SETICON, ICON_SMALL, static_cast<LPARAM>(icon_));
 	}
 }
 

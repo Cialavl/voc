@@ -6,7 +6,6 @@ export import voc.gui.page_catalog;
 export extern "C++" {
 namespace voc::ui {
 using Mk::ui::operator""_id;
-class MainWindow;
 
 namespace main_ui {
 using namespace Mk::ui;
@@ -26,6 +25,7 @@ inline auto monitorUI() {
         card("summary"_id).child(column("facts"_id).margin(0).children(
             label("heading"_id, ""), ellipsisLabel("state"_id),
             customWidget("one"_id, [] { return InfoRow{}; }), customWidget("two"_id, [] { return InfoRow{}; }), customWidget("three"_id, [] { return InfoRow{}; }),
+            customWidget("four"_id, [] { return InfoRow{}; }),
             button("related"_id, ""))),
         card("recent"_id).child(column("events"_id).margin(0).children(
             row("head"_id).margin(0).children(label("heading"_id, "任务日志"),
@@ -82,7 +82,7 @@ inline auto layout(auto& owner) {
         toolbarUI(),
         overlay("body"_id).margin(0).children(
             row("content"_id).margin(0).children(catalog_ui::layout(owner),
-                catalog_ui::outputUI(owner.results), monitorUI()),
+                catalog_ui::outputUI(owner.workflows), monitorUI()),
             customWidget("notices"_id, [&feedback = owner.feedback()] { return Notices{feedback}; })),
         statusUI());
 }

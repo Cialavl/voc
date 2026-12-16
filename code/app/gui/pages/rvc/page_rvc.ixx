@@ -1,7 +1,6 @@
 export module voc.gui.pages.rvc.page_rvc;
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.inference.service.rvc.model_tools;
 export import voc.gui.components;
 
@@ -418,16 +417,16 @@ inline auto layout() {
 struct RvcPage {
     static constexpr int destination = screen::Conversion;
 
-    RvcPage();
-    RvcPage(const RvcPage&) = delete;
-    RvcPage& operator=(const RvcPage&) = delete;
-    ~RvcPage();
+    using CatalogScan = tasks::Latest<std::vector<std::string>>;
+    voc::App& workflows;
+    DialogService& dialogs;
 
-	using Model = ConversionModel;
-	Model* model_{};
+    explicit RvcPage(voc::App& app, DialogService& files) : workflows(app), dialogs(files) {}
+
 	int tab_index = 0;
 
 	int device_index = 0;
+    int applied_device_ = 0;
 	// f0 提取方法下拉：0 = rmvpe（默认）, 1 = pm（Praat AC 移植）
 	int f0_index = 0;
 	int applied_f0_index_ = -1;
@@ -471,13 +470,18 @@ struct RvcPage {
 	std::string tool_extract_info_;
 	bool tool_extract_no_half_ = false;
 
-	decltype(Mk::ui::part(rvc_ui::layout())) root{rvc_ui::layout()};
-	Mk::wg2::ChromeSlot chromeSlot{};
-
-	void configure();
-	void draw(const Rect& r);
+    Mk::View<RvcPage> ui;
+    auto layout() { return rvc_ui::layout(); }
+    void init() {
+        ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { configure(); });
+    }
+    void refresh(float height);
 
 private:
+    Mk::EventSubscription ready_;
+    std::unique_ptr<CatalogScan> catalog_scan_ = std::make_unique<CatalogScan>();
+    void configure();
+
     void setup_conversion();
     void setup_model_tools();
     std::string faq_text() const;
@@ -485,7 +489,7 @@ private:
 	void refresh_inference_models();
     void poll_inference_models();
     bool scanning_catalog_ = false;
-    tasks::Latest<std::vector<std::string>> catalog_scan_;
+
 	void setup_separation();
 	void draw_separation(float fs);
 	void start_separation();

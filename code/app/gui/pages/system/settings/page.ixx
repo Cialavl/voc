@@ -1,7 +1,6 @@
 export module voc.gui.pages.system.settings.page;
 import std;
 import mkui;
-import voc.gui.page_models;
 export import voc.gui.components;
 
 export extern "C++" {
@@ -255,16 +254,14 @@ inline auto layout() {
 struct SettingsPage {
     static constexpr int destination = screen::Settings;
 
-    SettingsPage();
-    SettingsPage(const SettingsPage&) = delete;
-    SettingsPage& operator=(const SettingsPage&) = delete;
-    ~SettingsPage();
+    voc::App& workflows;
+    DialogService& dialogs;
+
+    explicit SettingsPage(voc::App& app, DialogService& files) : workflows(app), dialogs(files) {}
     decltype(auto) operator[](auto key) & { return root[key]; }
 
     std::function<void()> onQuit;
 
-	using Model = SettingsModel;
-	Model* model_{};
 
 	// 设置只维护一组路径和设备控件。业务切换仅改变可见性，扫描结果由工作流提供。
 	enum Business { Clone, Synthesis, Conversion, Recognition, Enhancement, BusinessCount };

@@ -1,7 +1,6 @@
 export module voc.gui.pages.longcat.workshop.voice_batch.page_factory;
 import std;
 import mkui;
-import voc.gui.page_models;
 export import voc.gui.components;
 
 export extern "C++" {
@@ -43,19 +42,10 @@ inline auto layout() {
 struct FactoryPage {
     static constexpr int destination = screen::Factory;
 
-    FactoryPage();
-    FactoryPage(const FactoryPage&) = delete;
-    FactoryPage& operator=(const FactoryPage&) = delete;
-    ~FactoryPage();
-
-	using Model = FactoryModel;
-	Model* model_{};
-
-	decltype(Mk::ui::part(factory_ui::layout())) root{factory_ui::layout()};
-	Mk::wg2::ChromeSlot chromeSlot{};
-
-	void configure();
-	void draw(const Rect& r);
+    Mk::View<FactoryPage> ui;
+    auto layout() { return factory_ui::layout(); }
+    void connect(voc::App& app, DialogService& dialogs);
+    void refresh(const FactoryState& task, const AppConfig& config);
 };
 
 } // namespace voc::ui

@@ -10,6 +10,19 @@ import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc::ui {
+int run_realtime_check() {
+    voc::App workflows;
+    StartupHooks hooks;
+    workflows.init([&] { hooks.apply(workflows); });
+    while (workflows.config_loading()) {
+        workflows.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const int result = workflows.run_realtime_selftest();
+    workflows.shutdown();
+    return result;
+}
+
 void StartupHooks::apply(voc::App& app) {
     // RVC 变声页的自动化钩子（与 VOC_GUI_AUTORUN 同思路，便于无人工 GUI 冒烟）
     if (const std::string input = env_utf8("VOC_RVC_INPUT"); !input.empty())

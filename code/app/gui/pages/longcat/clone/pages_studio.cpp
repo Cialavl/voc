@@ -4,15 +4,14 @@
 //   - 布局/控件全部走 mkui（HBox/VBox/Card/Spacer/Label/Button/SliderInt/SliderF/Combo/
 //     ProgressBar/InputTextMultiline/InputTextString/TextLink/TextWrapped/ChildRegion），
 //     不直接调用底层图形 API；
-//   - 输入控件事件驱动：onChange 直接写 StudioModel（台词 / 输出名）或标记 dirty，不再每帧快照比较；
-//     外部对 StudioModel 的改动（打开 / 示例 / 清空 / 粘贴 / 拖入 / 换音色）在 draw 开头同步进控件；
+//   - 输入控件事件驱动：onChange 直接写 voc::App（台词 / 输出名）或标记 dirty，不再每帧快照比较；
+//     外部对 voc::App 的改动（打开 / 示例 / 清空 / 粘贴 / 拖入 / 换音色）在 draw 开头同步进控件；
 //   - 自绘（头像 / chips / 徽章 / 最近生成行 / 阶段条 / 模型状态行）只出现在 ChildRegion.body
-//     渲染回调里，回调内复用 ui/widgets.h 的绘制函数；
+//     渲染回调里，回调内复用 components/widgets.cpp 的绘制函数；
 //   - 控件对象长期存活在 root 里，状态由 wg2 按控件 ID 登记，不每帧临时构造。
 //
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.longcat.clone.page_studio;
 import voc.gui.platform;
@@ -46,7 +45,7 @@ std::string clipboard_text() {
 
 // ============================ 回调（自绘） ============================
 
-void preview_voice(StudioModel& app) {
+void preview_voice(voc::App& app) {
 	const VoiceProfile* v = app.voice();
 	const std::string src = v ? path_join(v->dir, "source.wav") : std::string();
 	const bool playing = app.clip_playing && !src.empty() && app.clip_path == src;
@@ -68,7 +67,7 @@ void preview_voice(StudioModel& app) {
 	}
 }
 
-void click_recent(StudioModel& app, const ResultItem& r) {
+void click_recent(voc::App& app, const ResultItem& r) {
 	if (app.clip_playing && app.clip_path == r.path) {
 		stop_playback();
 		app.clip_playing = false;
@@ -79,7 +78,7 @@ void click_recent(StudioModel& app, const ResultItem& r) {
 	app.select_result(r.path);
 }
 
-void play_last(StudioModel& app) {
+void play_last(voc::App& app) {
 	const ResultItem* r = app.result();
 	if (app.clip_playing) {
 		stop_playback();
@@ -92,12 +91,12 @@ void play_last(StudioModel& app) {
 	}
 }
 
-void open_output_dir(StudioModel& app) {
+void open_output_dir(voc::App& app) {
 	open_path(app, path_join(app.cfg.output_dir, "longcat"));
 }
 
 // 当前音色信息区：头像 + 名称 + chips + 参考台词/音频（自绘，ChildRegion.body 内调用）
-void draw_voice_body(StudioModel& app) {
+void draw_voice_body(voc::App& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -150,7 +149,7 @@ void draw_voice_body(StudioModel& app) {
 }
 
 // 最近生成列表：前 3 条自绘行，点击播放并选中（自绘，ChildRegion.body 内调用）
-void draw_recent_body(StudioModel& app) {
+void draw_recent_body(voc::App& app) {
 	if (app.results.empty()) return;
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
@@ -203,7 +202,7 @@ void draw_recent_body(StudioModel& app) {
 }
 
 // 运行状态徽标：右上角 chip（自绘，ChildRegion.body 内调用）
-void draw_state_chip(StudioModel& app) {
+void draw_state_chip(voc::App& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -245,7 +244,7 @@ void draw_state_chip(StudioModel& app) {
 }
 
 // 模型状态行：状态点 + 标题（第一行）+ 模型包摘要（第二行）（自绘，ChildRegion.body 内调用）
-void draw_model_info(StudioModel& app, const ModelStatus& scan) {
+void draw_model_info(voc::App& app, const ModelStatus& scan) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -290,7 +289,7 @@ void draw_model_info(StudioModel& app, const ModelStatus& scan) {
 		title_color = rgba(p.warning);
 	}
 
-	// 摘要：优先用扫描到的 dit 包名（尺寸不符时才补 LT/TL）；扫描不到时退回 StudioModel::model_summary()
+	// 摘要：优先用扫描到的 dit 包名（尺寸不符时才补 LT/TL）；扫描不到时退回 voc::App::model_summary()
 	std::string summary;
 	if (!scan.package.empty()) {
 		summary = scan.package;
@@ -353,7 +352,7 @@ void draw_stage_stepper(Canvas& dl, const Rect& r, int stage, bool running, floa
 	}
 }
 
-void draw_stage_body(StudioModel& app) {
+void draw_stage_body(voc::App& app) {
 	const float fs = metrics::fontSize();
 	const Vec2 cp = metrics::cursorScreenPos();
 	const Vec2 avail = metrics::availRegion();
@@ -413,12 +412,9 @@ void ScriptEditor::draw(const Rect& r) {
 
 // ============================ 构造 ============================
 
-StudioPage::StudioPage() = default;
-StudioPage::~StudioPage() = default;
 
 void StudioPage::configure() {
-	auto& a = *model_;
-	StudioModel* ap = &a;
+	auto& a = workflows;
 
 	auto flat = [](auto& box) {
 		box.marginX = 0.0f;
@@ -450,8 +446,8 @@ void StudioPage::configure() {
 	setStretch(scriptHead["scriptHeadGrow"_id], 1.0f);
 
 	auto& openTxt = scriptHead["openTxt"_id];
-	openTxt.onClick([&a] {
-		a.files.pick_text_file([&a](const std::string& path) { a.import_script(path); });
+	openTxt.onClick([this, &a] {
+		dialogs.pick_text_file([&a](const std::string& path) { a.import_script(path); });
 	});
 	scriptHead["sampleText"_id].onClick([&a] { a.script = kSampleScript; });
 
@@ -505,7 +501,7 @@ void StudioPage::configure() {
 	voiceBody.border = false;
 	voiceBody.padding = Vec2(0.0f, 0.0f);
 	voiceBody.flags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
-	voiceBody.body = [ap](const Vec2&) { draw_voice_body(*ap); };
+	voiceBody.body = [&a](const Vec2&) { draw_voice_body(a); };
 
 	// —— 最近生成卡 ——
 	auto& recentCard = left["recentCard"_id];
@@ -529,7 +525,7 @@ void StudioPage::configure() {
 	recentBody.padding = Vec2(0.0f, 0.0f);
 	recentBody.flags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 	setStretch(recentBody, 1.0f);
-	recentBody.body = [ap](const Vec2&) { draw_recent_body(*ap); };
+	recentBody.body = [&a](const Vec2&) { draw_recent_body(a); };
 
 	// ================= 右列：参数 / 输出 / 运行 =================
 	auto& right = root["studioRight"_id];
@@ -623,7 +619,7 @@ void StudioPage::configure() {
 	flat(outputCol);
 	outputCol["outputTitle"_id].title = "输出文件";
 
-	// 输出文件名：InputTextString 走原生 CallbackResize，长度不再受限；onChange 直接写回 StudioModel。
+	// 输出文件名：InputTextString 走原生 CallbackResize，长度不再受限；onChange 直接写回 voc::App。
 	// name 留空 = 无可见标签；frameWidthFor 对空标签不扣宽，输入框铺满卡片。
 	auto& outName = outputCol["outName"_id];
 	outName.name = "";
@@ -651,7 +647,7 @@ void StudioPage::configure() {
 	stateChip.padding = Vec2(0.0f, 0.0f);
 	stateChip.flags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 	setSizeOverrides(stateChip, {.fixedWEm = 5.4f});
-	stateChip.body = [ap](const Vec2&) { draw_state_chip(*ap); };
+	stateChip.body = [&a](const Vec2&) { draw_state_chip(a); };
 
 	// 模型行：自绘状态点 + 两行摘要（draw_model_info），右侧「加载 / 重新加载」+ 就绪时「卸载」
 	auto& modelRow = runCol["modelRow"_id];
@@ -663,7 +659,7 @@ void StudioPage::configure() {
 	modelInfo.padding = Vec2(0.0f, 0.0f);
 	modelInfo.flags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 	setStretch(modelInfo, 1.0f);
-	modelInfo.body = [this](const Vec2&) { if (model_) draw_model_info(*model_, model_->models.longcat); };
+	modelInfo.body = [this](const Vec2&) { draw_model_info(workflows, workflows.models.longcat); };
 
 	auto& modelLoad = modelRow["modelLoad"_id];
 	setSizeOverrides(modelLoad, {.fixedWEm = 5.8f, .fixedHEm = 1.32f});   // 在 2em 高的模型行里垂直居中（按钮自然高 = 1.32em）
@@ -690,7 +686,6 @@ void StudioPage::configure() {
 	setStretch(loadRow["loadGrow"_id], 1.0f);
 
 	auto& loadBar = runCol["loadBar"_id];
-	loadBar.fractionFn = [ap] { return ap->engine.progress; };
 	// 1.1em（> 1em）：ImGui 的 ProgressBar 自带百分比文字，条高 < 1em 会被上下裁掉
 	setSizeOverrides(loadBar, {.fixedHEm = 1.1f});
 
@@ -727,7 +722,6 @@ void StudioPage::configure() {
 	setStretch(phaseRow["phaseGrow"_id], 1.0f);
 
 	auto& runBar = runCol["runBar"_id];
-	runBar.fractionFn = [ap] { return ap->run.shown; };
 	// 同上：1.1em 保证百分比文字完整
 	setSizeOverrides(runBar, {.fixedHEm = 1.1f});
 
@@ -739,14 +733,13 @@ void StudioPage::configure() {
 	stageBody.padding = Vec2(0.0f, 0.0f);
 	stageBody.flags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 	setStretch(stageBody, 1.0f);
-	stageBody.body = [ap](const Vec2&) { draw_stage_body(*ap); };
+	stageBody.body = [&a](const Vec2&) { draw_stage_body(a); };
 }
 
 // ============================ 绘制（逐帧同步 + 布局） ============================
 
 void StudioPage::draw(const Rect& r) {
-	if (!model_) return;
-	StudioModel& a = *model_;
+	voc::App& a = workflows;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
@@ -849,7 +842,7 @@ void StudioPage::draw(const Rect& r) {
 	auto& modelInfo = modelRow["modelInfo"_id];
 	modelInfo.height = fs * 2.0f;
 
-	// —— 台词：StudioModel 是唯一来源；打开 / 示例 / 清空 / 粘贴 / 拖入等外部改动在这里同步 ——
+	// —— 台词：voc::App 是唯一来源；打开 / 示例 / 清空 / 粘贴 / 拖入等外部改动在这里同步 ——
 	// （用户输入由 editor.onChange 直接写回 app.script，不需要逐帧双向同步）
 	auto& editor = scriptCol["scriptEdit"_id];
 	if (a.script != editor.text()) editor.setText(a.script);
@@ -1051,7 +1044,7 @@ void StudioPage::draw(const Rect& r) {
 		runPhase.text = phase_title(a.run.phase);
 		set_text_color(runPhase, p.text);
 		char pct[16];
-		std::snprintf(pct, sizeof(pct), "%d%%", static_cast<int>(a.run.shown * 100.0f));
+		std::snprintf(pct, sizeof(pct), "%d%%", static_cast<int>(progress * 100.0f));
 		runPct.text = pct;
 		set_text_color(runPct, p.accent);
 		// 多段时进度条上同步显示「第几段」，避免只看百分比不知道进行到哪段

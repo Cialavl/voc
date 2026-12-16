@@ -118,28 +118,28 @@ void for_tools(auto& bar, auto apply) {
 
 } // namespace
 
-ResultsPage& MainWindow::module_output() {
-    return window["body"_id]["content"_id]["moduleOutput"_id]["panel"_id].ui.root();
+ResultsPage& Workbench::module_output() {
+    return window["body"_id]["content"_id]["moduleOutput"_id];
 }
 
-int MainWindow::sidebar_page() const {
+int Workbench::sidebar_page() const {
     const int leaf = window["body"_id]["content"_id]["book"_id].current.get();
     return static_cast<int>(std::ranges::find(indices_, leaf) - indices_.begin());
 }
 
-int MainWindow::current_page() const {
+int Workbench::current_page() const {
     const int page = sidebar_page();
     return page == output_origin_ ? screen::ModuleResults : page;
 }
 
-void MainWindow::select_page(int page) {
+void Workbench::select_page(int page) {
     if (page < 0 || page >= screen::Count) return;
     output_origin_ = -1;
     window["body"_id]["content"_id]["book"_id].select(indices_[page]);
     window.requestFrame();
 }
 
-void MainWindow::open(const Destination& target) {
+void Workbench::open(const Destination& target) {
     if (target.page == screen::ModuleResults) {
         output_origin_ = sidebar_page();
         module_output().filter = target.filter;
@@ -152,7 +152,7 @@ void MainWindow::open(const Destination& target) {
     if (target.page == screen::Gsv) pages().gsv.select_view(target.view);
 }
 
-bool MainWindow::selected(const Destination& target) {
+bool Workbench::selected(const Destination& target) {
     if (target.page != current_page()) return false;
     switch (target.page) {
     case screen::Results: return pages().results.filter == target.filter;
@@ -163,7 +163,7 @@ bool MainWindow::selected(const Destination& target) {
     }
 }
 
-void MainWindow::bind_navigation() {
+void Workbench::bind_navigation() {
     auto& bar = window["toolbar"_id];
     auto& content = window["body"_id]["content"_id];
     auto& book = content["book"_id];
@@ -211,7 +211,7 @@ void MainWindow::bind_navigation() {
     lines.onActivate = [this](int) { open(system_tools[0]); };
 }
 
-void MainWindow::sync_navigation(float width, float height) {
+void Workbench::sync_navigation(float width, float height) {
     auto& app = workflows;
     auto& bar = window["toolbar"_id];
     auto& content = window["body"_id]["content"_id];
@@ -229,7 +229,16 @@ void MainWindow::sync_navigation(float width, float height) {
     const bool local_output = current == screen::ModuleResults;
     // 重新从目录进入工作区输出时显示全部记录，各筛选范围的滚动位置保留在页面中。
     if (routed_ == screen::Results && current != screen::Results) pages().results.filter.clear();
-    if (current == screen::Log) pages().log.refresh();
+    // 普通表单交由 MKUI 布局。只在活动页同步属性和异步任务进度。
+    const float body_height = std::max(0.f, height * fs - mk::hintOf(bar, {}).h
+        - mk::hintOf(window["status"_id], {}).h - 2.f * fs * .65f);
+    switch (current) {
+    case screen::Factory: pages().factory.refresh(app.factory, app.cfg); break;
+    case screen::Conversion: pages().conversion.refresh(body_height); break;
+    case screen::Realtime: pages().realtime.refresh(body_height); break;
+    case screen::Training: pages().training.refresh(body_height); break;
+    case screen::Log: pages().log.refresh(); break;
+    }
     if (local_output || current == screen::Results) {
         auto& output = local_output ? module_output() : pages().results;
         output.sync_list(routed_ != current);
@@ -243,7 +252,6 @@ void MainWindow::sync_navigation(float width, float height) {
     mk::setVisible(book, !local_output || menu_open_);
     mk::setSizeOverrides(book, local_output ? mk::SizeOverrides{.fixedWEm = kSidebarWidth} : mk::SizeOverrides{});
     mk::setVisible(book.nav(), menu_open_);
-    if (current != screen::Slices) pages().editor.leave_preview();
     if (current != screen::Gsv) pages().gsv.leave();
     const float pad = fs * .67f;
     if (layout_font_size_ != fs) {
@@ -311,7 +319,7 @@ void MainWindow::sync_navigation(float width, float height) {
     mk::setSizeOverrides(monitor, {.fixedWEm = std::clamp(width * .24f, 16.f, 22.f)});
     auto& summary = monitor["summary"_id];
     style_card(summary, fs);
-    mk::setSizeOverrides(summary, {.fixedHEm = 13.7f});
+    mk::setSizeOverrides(summary, {.fixedHEm = data.facts[3].first.empty() ? 13.7f : 15.6f});
     auto& facts = summary["facts"_id];
     facts.spacing = fs * .38f;
     facts["heading"_id].text = std::string(data.title);
@@ -324,6 +332,9 @@ void MainWindow::sync_navigation(float width, float height) {
     update(facts["one"_id], 0);
     update(facts["two"_id], 1);
     update(facts["three"_id], 2);
+    auto& fourth = facts["four"_id];
+    mk::setVisible(fourth, !data.facts[3].first.empty());
+    if (!data.facts[3].first.empty()) update(fourth, 3);
     auto& related = facts["related"_id];
     related.label = data.next == &output_tools[0] ? "全部输出" : data.next->label;
     apply_button_style(related, style_secondary(p, fs), fs);

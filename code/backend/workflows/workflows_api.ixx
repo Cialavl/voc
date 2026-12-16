@@ -43,7 +43,7 @@ struct RunState {
 	double started_at = 0.0;
 	double ended_at = 0.0;
 	float progress = 0.0f;   // 目标进度 0..1
-	float shown = 0.0f;      // 动画进度 0..1（UI 平滑）
+
 	bool ok = false;
 	std::string error;
 	std::string out_path;
@@ -85,7 +85,7 @@ struct RvcState {
 	bool running = false;
 	std::string phase = "待命";   // 阶段文案（准备 / 加载模型 / 推理中 / 完成）
 	float progress = 0.0f;        // 目标进度 0..1
-	float shown = 0.0f;           // 动画进度（UI 平滑）
+
 	bool done = false;
 	bool failed = false;
 	std::string error;
@@ -111,7 +111,7 @@ struct RvcTrainState {
 	bool running = false;
 	std::string phase = "待命";
 	float progress = 0.0f;
-	float shown = 0.0f;
+
 	bool done = false;
 	bool failed = false;
 	bool cancelled = false;
@@ -201,7 +201,7 @@ struct GsvState {
 	std::string phase_text;
 	bool running = false;       // 加载/编码参考音/生成任一阶段进行中
 	float progress = 0.0f;      // 目标进度 0..1
-	float shown = 0.0f;         // 动画进度（UI 平滑）
+
 	bool done = false;
 	bool failed = false;
 	bool loaded = false;        // gsv 模型已加载
@@ -268,6 +268,7 @@ struct App : public AppLog, public AppFeedback {
 	AppConfig cfg;
 	VoiceLibrary library;
 	std::size_t library_revision = 0;
+    std::size_t results_revision = 0;
 	inference::longcat::LongCatSession runner;   // LongCat 服务会话：后台任务/事件队列由服务拥有，宿主线程 drain
 	FactoryRunner factory_runner;
 	FactoryState factory;
@@ -444,6 +445,8 @@ public:
 	std::string suggested_out_name() const;
 	std::string text_trimmed() const;
 	bool can_run() const;
+    bool editing_locked() const { return runner.busy() || run.active() || factory.active(); }
+    bool can_select_voice() const { return !editing_locked() && !engine.loading(); }
 
     bool initial_voices_loading() const { return initial_voice_scan_; }
     bool initial_results_loading() const { return initial_result_scan_; }
@@ -545,7 +548,7 @@ concept RvcToolSurface = requires(A& a, const A& ca, RvcModelToolOptions options
 	{ a.rvc_tool_runner } -> std::same_as<RvcModelToolRunner&>;
 	{ ca.rvc_tool_runner.busy() } -> std::same_as<bool>;
 	{ a.rvc_tool.running } -> std::same_as<bool&>;
-	{ a.rvc_tool.shown } -> std::same_as<float&>;
+	{ a.rvc_tool.progress } -> std::same_as<float&>;
 	{ a.rvc_tool.phase } -> std::same_as<std::string&>;
 	{ a.rvc_tool.lines } -> std::same_as<std::deque<LogLine>&>;
 	{ a.start_rvc_model_tool(std::move(options)) } -> std::same_as<bool>;

@@ -2,7 +2,7 @@ export module voc.gui.main_window;
 import std;
 import mkui;
 import voc.gui.startup_hooks;
-import voc.gui.page_models;
+import voc.gui.ui_dispatcher;
 import voc.gui.annotation_window;
 export import voc.gui.main_layout;
 
@@ -11,35 +11,25 @@ namespace voc::ui {
 
 struct RvcTrainingFinished {};
 
-class MainWindow {
+class Workbench {
 public:
     static constexpr auto title = "声匠 · 音频工作台";
-    // 框架在装配根布局后向该成员注入视图，必须对 Mk::Window<MainWindow> 可访问。
-    Mk::View<MainWindow> window;
+    // 框架在装配根布局后向该成员注入视图，必须对 Mk::Window<Workbench> 可访问。
+    Mk::View<Workbench> window;
 
     // MKUI 在最终地址构造主窗。所有连接都借用本实例中先于布局创建的成员。
     voc::App workflows;
+    ProgressAnimation progress;
     DialogService files;
+    WindowAppearance appearance;
     AnnotationEditor annotation;
-    StudioModel studio{workflows, files};
-    LibraryModel library{workflows};
-    SliceModel slices{workflows, files};
-    FactoryModel factory{workflows, files};
-    SynthesisModel synthesis{workflows, files};
-    GsvTrainingModel gsv_training{workflows, files};
-    ConversionModel conversion{workflows, files};
-    RealtimeModel realtime{workflows, files};
-    TrainingModel training{workflows, files};
-    ResultsModel results{workflows};
-    SettingsModel settings{workflows, files};
-
-    MainWindow();
-    ~MainWindow();
+    Workbench();
+    ~Workbench();
     AppLog& log() { return workflows; }
     AppFeedback& feedback() { return workflows; }
     auto layout() { return main_ui::layout(*this); }
     void init();
-    void attach(Mk::Window<MainWindow>& owner);
+    void attach(Mk::Window<Workbench>& owner);
     void onMessage(RvcTrainingFinished);
     void onMessage(CloseMainWindow) { window.close(); }
     bool ready() const { return pages_.has_value(); }

@@ -21,13 +21,13 @@ class GuiChecks {
     using Clock = std::chrono::steady_clock;
     using Step = std::move_only_function<bool()>;
     std::deque<Step> steps_;
-    Mk::WindowRef<MainWindow> main_;
+    Mk::WindowRef<Workbench> main_;
     const std::string& directory_;
     WindowCapture capture_;
     bool finished_ = false;
 
 public:
-    GuiChecks(Mk::WindowRef<MainWindow> main, const std::string& directory)
+    GuiChecks(Mk::WindowRef<Workbench> main, const std::string& directory)
         : main_(main), directory_(directory) {}
 
     void action(std::move_only_function<void()> fn) {
@@ -126,7 +126,7 @@ bool client_is(HWND hwnd, int width, int height) {
 // 在同一进程内逐帧拖动窗口边框，验证实时重排、紧凑断点、字体稳定和渲染尺寸恢复，
 // 不再只验证三个独立启动的静态窗口。由 VOC_GUI_RESIZE_CHECK 单独启用，
 // 不改变常规截图用例的帧数与预期数量。
-bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, voc::App& app,
+bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, voc::App& app,
     const std::string& directory, bool passed) {
     using Clock = std::chrono::steady_clock;
     struct Sweep {
@@ -437,7 +437,8 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, voc::A
                 search_field().setText("布局");
                 Mk::wg2::requestFocus(search_field());
             } else if (auto* current = main.get()->pages().results.current) {
-                current->list.scroll = 64.f;
+                current->scroll = 64.f;
+                current->restore_scroll = true;
             }
         });
         checks.each(name, 120, [&, library, height, name, lo = 0, hi = 0, next = 0,
@@ -474,7 +475,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, voc::A
                     fail(std::format("{} 搜索框焦点或文本丢失", name));
             } else {
                 const auto* current = main.get()->pages().results.current;
-                if (!current || current->list.scroll != 64.f) fail(std::format("{} 列表滚动位置丢失", name));
+                if (!current || current->scroll != 64.f) fail(std::format("{} 列表滚动位置丢失", name));
             }
             if (selected.empty() || selection != selected) fail(std::format("{} 选中项丢失", name));
             if (step < 0) {
@@ -655,7 +656,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, voc::A
 
 } // namespace
 
-bool run_gui_checks(Mk::WindowRef<MainWindow> main, voc::App& app, const std::string& directory) {
+bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::string& directory) {
     if (directory.empty() || !voc::ensure_directory(directory)) {
         std::cerr << "[voc] cannot create GUI screenshot directory\n";
         main.close();
@@ -913,7 +914,8 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, voc::App& app, const std::st
             }
             remembered = clip->path;
             app.select_result(remembered);
-            output.current->list.scroll = 64.f;
+            output.current->scroll = 64.f;
+            output.current->restore_scroll = true;
         });
     }
     checks.action([&] { main.get()->open(gsv_tools[0]); });
@@ -922,10 +924,13 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, voc::App& app, const std::st
     check_output(gsv_output, screen::Gsv, "语音工作台", 3, 1);
     checks.action([&] { main.get()->open(longcat_tools[1]); });
     checks.action([&] { main.get()->window["toolbar"_id]["fifth"_id].onClick(); });
-    checks.until("LongCat output restoration", 5, [&] {
+    checks.until("LongCat output restoration", 5, [&, submitted = false]() mutable {
         auto* state = main.get()->module_output().current;
-        return main.get()->selected(longcat_output) && main.get()->sidebar_page() == screen::Library &&
-               (remembered.empty() || (state && state->list.scroll == 64.f && app.selected_result == remembered));
+        if (!main.get()->selected(longcat_output) || main.get()->sidebar_page() != screen::Library) return false;
+        if (remembered.empty()) return true;
+        // 等列表提交恢复请求，再等一帧读回 MKUI 已应用的位置。
+        if (!state || state->restore_scroll || !std::exchange(submitted, true)) return false;
+        return state->scroll == 64.f && app.selected_result == remembered;
     });
     checks.action([&] { content()["book"_id].select(workspace_output); });
     checks.until("workspace output from sidebar", 5, [&] {

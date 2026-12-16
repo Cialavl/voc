@@ -1,10 +1,9 @@
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 ConversionModel::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 voc::App::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.audio.buffer.audio_clip;
 import voc.gui.components;
 import voc.gui.platform;
@@ -41,8 +40,8 @@ const char* const kHalfItems[3] = {"auto（官方规则自动）", "on（强制 
 }
 
 void RvcPage::setup_conversion() {
-	auto& col = root["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcParamsCol"_id]["rvcTabConvert"_id]["rvcConvertTabWrap"_id]["rvcConvertScroll"_id]["rvcConvertCol"_id];
-	auto& a = *model_;
+	auto& col = ui["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcParamsCol"_id]["rvcTabConvert"_id]["rvcConvertTabWrap"_id]["rvcConvertScroll"_id]["rvcConvertCol"_id];
+	auto& a = workflows;
 	auto& head = col["rvcParamsTitle"_id];
 	head.title = "RVC 变声";
 	head.subtitle = "用 RVC 模型把任意音频转成目标音色（进程内推理，无需 Python）";
@@ -56,7 +55,7 @@ void RvcPage::setup_conversion() {
 	model_menu["rvcModelPreset"_id].current = &catalog_index_;
 	model_menu["rvcModelRefresh"_id].onClick([this] { refresh_inference_models(); });
 	model_menu["rvcModelUnload"_id].onClick([this, &a] {
-		if (!a.unload_model()) return;
+		if (!a.rvc_runner.unload_model()) return;
 		a.cfg.rvc_model.clear();
 		a.cfg.rvc_index.clear();
 		a.dirty_settings = true;
@@ -80,14 +79,14 @@ void RvcPage::setup_conversion() {
 	input.showOpen = false;
 	input.onBrowse = [this, &a] {
 		if (!batch_mode_) {
-			a.files.pick_file([&a](const std::string& path) {
+			dialogs.pick_file([&a](const std::string& path) {
 				if (!is_supported_input_ext(path)) return;
 				a.rvc_input = path;
 				a.rvc_inputs.clear();
 			}, "选择输入音频", {{kInputFilters, kInputPatterns}});
 			return;
 		}
-		a.files.pick_files([&a](std::vector<std::string> paths) {
+		dialogs.pick_files([&a](std::vector<std::string> paths) {
 			if (paths.empty()) return;
 			if (!std::ranges::all_of(paths, is_supported_input_ext)) {
 				a.toast("RVC 输入支持 wav/flac/mp3/m4a/aac/wma 等（其它格式可先用工具转换）");
@@ -106,8 +105,8 @@ void RvcPage::setup_conversion() {
 	overwrite.name = "覆盖已生成文件（批量）";
 	overwrite.checked = &a.rvc_batch_overwrite;
 	auto& pick_dir = col["rvcPickDir"_id];
-	pick_dir.onClick([&a] {
-		a.files.pick_folder([&a](const std::string& path) {
+	pick_dir.onClick([this, &a] {
+		dialogs.pick_folder([&a](const std::string& path) {
 			if (path.empty()) return;
 			a.rvc_input = path;
 			a.rvc_inputs.clear();
@@ -123,8 +122,8 @@ void RvcPage::setup_conversion() {
 		a.dirty_settings = true;
 	};
 	auto& batch_browse = batch_output["rvcBatchOutputBrowse"_id];
-	batch_browse.onClick([&a] {
-		a.files.pick_folder([&a](const std::string& path) {
+	batch_browse.onClick([this, &a] {
+		dialogs.pick_folder([&a](const std::string& path) {
 			if (path.empty()) return;
 			a.cfg.rvc_batch_output_dir = path;
 			a.dirty_settings = true;
@@ -135,8 +134,8 @@ void RvcPage::setup_conversion() {
 	root_row.label = "RVC 包根目录（含 assets/hubert_base、assets/rmvpe）";
 	root_row.valueFn = [&a] { return a.cfg.rvc_root.empty() ? std::string("（未设置）") : a.cfg.rvc_root; };
 	root_row.showOpen = false;
-	root_row.onBrowse = [&a] {
-		a.files.pick_folder([&a](const std::string& path) {
+	root_row.onBrowse = [this, &a] {
+		dialogs.pick_folder([&a](const std::string& path) {
 			if (path.empty()) return;
 			a.cfg.rvc_root = path;
 			a.dirty_settings = true;
@@ -148,8 +147,8 @@ void RvcPage::setup_conversion() {
 	model.label = "RVC 模型（.pth）";
 	model.valueFn = [&a] { return a.cfg.rvc_model.empty() ? std::string("（未设置）") : a.cfg.rvc_model; };
 	model.showOpen = false;
-	model.onBrowse = [&a] {
-		a.files.pick_file([&a](const std::string& path) {
+	model.onBrowse = [this, &a] {
+		dialogs.pick_file([&a](const std::string& path) {
 			if (path.empty()) return;
 			if (path_extension(path) != ".pth") {
 				a.toast("请选择 .pth 模型");
@@ -165,8 +164,8 @@ void RvcPage::setup_conversion() {
 	index.label = "索引 .index（可选；留空 = 按模型名 + 说话人自动匹配 added 索引）";
 	index.valueFn = [&a] { return a.cfg.rvc_index.empty() ? std::string("（不使用）") : a.cfg.rvc_index; };
 	index.showOpen = false;
-	index.onBrowse = [&a] {
-		a.files.pick_file([&a](const std::string& path) {
+	index.onBrowse = [this, &a] {
+		dialogs.pick_file([&a](const std::string& path) {
 			if (path.empty()) return;
 			a.cfg.rvc_index = path;
 			a.dirty_settings = true;
@@ -375,7 +374,7 @@ void RvcPage::setup_conversion() {
 
 	setStretch(col["rvcParamsFill"_id], 1.0f);
 
-	auto& actions = root["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcActions"_id];
+	auto& actions = ui["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcActions"_id];
 	actions["rvcRun"_id].onClick([&a] { a.start_rvc(); });
 	actions["rvcCancel"_id].onClick([&a] { a.cancel_rvc(); });
 	actions["rvcOpenOut"_id].onClick([&a] {
@@ -386,26 +385,26 @@ void RvcPage::setup_conversion() {
 }
 
 void RvcPage::switch_conversion_mode(bool batch) {
-	if (batch == batch_mode_ || model_->rvc.running || model_->files.busy()) return;
+	if (batch == batch_mode_ || workflows.rvc.running || dialogs.busy()) return;
 	if (batch) {
-		single_input_ = std::move(model_->rvc_input);
-		model_->rvc_input = std::move(batch_directory_);
-		model_->rvc_inputs = std::move(batch_files_);
+		single_input_ = std::move(workflows.rvc_input);
+		workflows.rvc_input = std::move(batch_directory_);
+		workflows.rvc_inputs = std::move(batch_files_);
 	} else {
-		batch_directory_ = std::move(model_->rvc_input);
-		batch_files_ = std::move(model_->rvc_inputs);
-		model_->rvc_input = std::move(single_input_);
-		model_->rvc_inputs.clear();
+		batch_directory_ = std::move(workflows.rvc_input);
+		batch_files_ = std::move(workflows.rvc_inputs);
+		workflows.rvc_input = std::move(single_input_);
+		workflows.rvc_inputs.clear();
 	}
 	batch_mode_ = batch;
 	requestFrame();
 }
 
 void RvcPage::refresh_inference_models() {
-    catalog_root_ = model_->cfg.rvc_root;
-    catalog_model_ = model_->cfg.rvc_model;
+    catalog_root_ = workflows.cfg.rvc_root;
+    catalog_model_ = workflows.cfg.rvc_model;
     scanning_catalog_ = true;
-    catalog_scan_.submit([root = catalog_root_](std::stop_token stop) {
+    catalog_scan_->submit([root = catalog_root_](std::stop_token stop) {
         namespace fs = std::filesystem;
         std::vector<std::string> paths{std::string{}};
         // 与 AppConfig::auto_rvc_model 的默认加载顺序一致：先 models，再 assets/weights。
@@ -426,14 +425,14 @@ void RvcPage::refresh_inference_models() {
 }
 
 void RvcPage::poll_inference_models() {
-    auto result = catalog_scan_.poll();
+    auto result = catalog_scan_->poll();
     if (!result) {
         if (scanning_catalog_) requestFrame();
         return;
     }
     scanning_catalog_ = false;
     if (!result->first) {
-        model_->toast("无法读取变声音色目录");
+        workflows.toast("无法读取变声音色目录");
         return;
     }
     catalog_paths_ = std::move(*result->first);
@@ -446,7 +445,7 @@ void RvcPage::poll_inference_models() {
 		catalog_labels_.push_back(path_filename(catalog_paths_[i]));
 	catalog_items_.clear();
 	for (const auto& label : catalog_labels_) catalog_items_.push_back(label.c_str());
-	auto& combo = root["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcParamsCol"_id]["rvcTabConvert"_id]["rvcConvertTabWrap"_id]["rvcConvertScroll"_id]["rvcConvertCol"_id]["rvcModelMenu"_id]["rvcModelPreset"_id];
+	auto& combo = ui["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcParamsCol"_id]["rvcTabConvert"_id]["rvcConvertTabWrap"_id]["rvcConvertScroll"_id]["rvcConvertCol"_id]["rvcModelMenu"_id]["rvcModelPreset"_id];
 	combo.items = catalog_items_.data();
 	combo.count = static_cast<int>(catalog_items_.size());
 }

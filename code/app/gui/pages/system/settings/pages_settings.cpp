@@ -1,7 +1,6 @@
 // 模型路径、推理设备与资源检查按业务集中显示。生成参数在声音克隆工作区。
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.system.settings.page;
 import voc.gui.platform;
@@ -69,11 +68,9 @@ std::string model_path_text(const std::string& current, const std::string& auto_
 
 // ============================ 构造：静态绑定（文案 / 回调 / 指针） ============================
 
-SettingsPage::SettingsPage() = default;
-SettingsPage::~SettingsPage() = default;
 
 void SettingsPage::configure() {
-	auto& a = *model_;
+	auto& a = workflows;
 	// 数值镜像初始化（cfg 是 double，控件要 float/int）
 	scale_percent = a.cfg.font_scale * 100.0f;
 	min_conf = static_cast<float>(a.cfg.min_confidence * 100.0);
@@ -113,8 +110,8 @@ void SettingsPage::configure() {
 		rowRoot.compact = true;
 		rowRoot.valueFn = [&a] { return a.cfg.root.empty() ? std::string("（未设置）") : a.cfg.root; };
 		rowRoot.onOpen = [&a] { open_path(a, a.cfg.root); };
-		rowRoot.onBrowse = [&a] {
-			a.files.pick_folder([&a](const std::string& path) {
+		rowRoot.onBrowse = [this, &a] {
+			dialogs.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.root = path;
 				a.dirty_settings = true;
@@ -129,8 +126,8 @@ void SettingsPage::configure() {
 			return a.cfg.voices_dir.empty() ? std::string("（未设置）") : a.cfg.voices_dir;
 		};
 		rowVoices.onOpen = [&a] { open_path(a, a.cfg.voices_dir); };
-		rowVoices.onBrowse = [&a] {
-			a.files.pick_folder([&a](const std::string& path) {
+		rowVoices.onBrowse = [this, &a] {
+			dialogs.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.voices_dir = path;
 				a.dirty_settings = true;
@@ -146,8 +143,8 @@ void SettingsPage::configure() {
 			return a.cfg.output_dir.empty() ? std::string("（未设置）") : a.cfg.output_dir;
 		};
 		rowOut.onOpen = [&a] { open_path(a, a.cfg.output_dir); };
-		rowOut.onBrowse = [&a] {
-			a.files.pick_folder([&a](const std::string& path) {
+		rowOut.onBrowse = [this, &a] {
+			dialogs.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.output_dir = path;
 				a.dirty_settings = true;
@@ -251,14 +248,14 @@ void SettingsPage::configure() {
 		auto& unload = actions["modelUnload"_id];
 		unload.onClick([&a] { a.unload_engine(); });
 
-		const auto bind_folder = [&a](auto& row, const char* label, std::string AppConfig::*field,
+		const auto bind_folder = [this, &a](auto& row, const char* label, std::string AppConfig::*field,
 			const char* toast_text, bool reload_engine) {
 			row.label = label;
 			row.compact = true;
 			row.valueFn = [&a, field] { return model_path_text(a.cfg.*field, a.models.automatic.*field); };
 			row.onOpen = [&a, field] { open_path(a, a.cfg.*field); };
-			row.onBrowse = [&a, field, toast_text, reload_engine, label] {
-				a.files.pick_folder([&a, field, toast_text, reload_engine](const std::string& path) {
+			row.onBrowse = [this, &a, field, toast_text, reload_engine, label] {
+				dialogs.pick_folder([&a, field, toast_text, reload_engine](const std::string& path) {
 					if (path.empty()) return;
 					if (reload_engine && a.editing_locked()) {
 						a.toast("请等当前任务结束后再修改模型目录");
@@ -285,14 +282,14 @@ void SettingsPage::configure() {
 		bind_folder(col["mlRowRvcRoot"_id], "RVC 包根目录（assets）", &AppConfig::rvc_root,
 			"RVC 包根目录已更新", false);
 
-		const auto bind_file = [&a](auto& row, const char* label, std::string AppConfig::*field,
+		const auto bind_file = [this, &a](auto& row, const char* label, std::string AppConfig::*field,
 			const char* filter, const char* toast_text) {
 			row.label = label;
 			row.compact = true;
 			row.valueFn = [&a, field] { return model_path_text(a.cfg.*field, a.models.automatic.*field); };
 			row.onOpen = [&a, field] { open_path(a, a.cfg.*field); };
-			row.onBrowse = [&a, field, filter, toast_text, label] {
-				a.files.pick_file([&a, field, toast_text](const std::string& path) {
+			row.onBrowse = [this, &a, field, filter, toast_text, label] {
+				dialogs.pick_file([&a, field, toast_text](const std::string& path) {
 					if (path.empty()) return;
 					a.cfg.*field = path;
 					a.dirty_settings = true;
@@ -317,8 +314,8 @@ void SettingsPage::configure() {
 			return a.cfg.whisper_model.empty() ? std::string("（未设置：用启发式切分）") : a.cfg.whisper_model;
 		};
 		whisper.onOpen = [&a] { open_path(a, a.cfg.whisper_model); };
-		whisper.onBrowse = [&a] {
-			a.files.pick_file([&a](const std::string& path) {
+		whisper.onBrowse = [this, &a] {
+			dialogs.pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.whisper_model = path;
 				a.dirty_settings = true;
@@ -333,8 +330,8 @@ void SettingsPage::configure() {
 			return a.cfg.vad_model.empty() ? std::string("（未设置：用能量法）") : a.cfg.vad_model;
 		};
 		vad.onOpen = [&a] { open_path(a, a.cfg.vad_model); };
-		vad.onBrowse = [&a] {
-			a.files.pick_file([&a](const std::string& path) {
+		vad.onBrowse = [this, &a] {
+			dialogs.pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.vad_model = path;
 				a.dirty_settings = true;
@@ -349,8 +346,8 @@ void SettingsPage::configure() {
 			return a.cfg.ctc_model.empty() ? std::string("（未设置：不精修切点）") : a.cfg.ctc_model;
 		};
 		ctc.onOpen = [&a] { open_path(a, a.cfg.ctc_model); };
-		ctc.onBrowse = [&a] {
-			a.files.pick_file([&a](const std::string& path) {
+		ctc.onBrowse = [this, &a] {
+			dialogs.pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.ctc_model = path;
 				a.dirty_settings = true;
@@ -650,8 +647,7 @@ void SettingsPage::configure() {
 // ============================ 绘制（逐帧同步 + 布局） ============================
 
 void SettingsPage::draw(const Rect& r) {
-	if (!model_) return;
-	SettingsModel& a = *model_;
+	voc::App& a = workflows;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 

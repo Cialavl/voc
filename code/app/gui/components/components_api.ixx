@@ -1,7 +1,8 @@
 export module voc.gui.components;
 import std;
 import mkui;
-import voc.gui.page_models;
+export import voc.gui.destinations;
+export import voc.gui.platform;
 export import voc.gui.shared_page_layout_templates.form_with_results;
 export import voc.audio.buffer.audio_clip;
 export import voc.gui.theme;
@@ -17,7 +18,7 @@ using Mk::wg2::Size;
 using Mk::wg2::Policy;
 namespace mk = Mk::wg2;
 
-bool open_path(const Messages& messages, const std::string& path);
+bool open_path(voc::App& messages, const std::string& path);
 
 // ============================================================================
 // mkui(wg2) 通用小件
@@ -320,23 +321,20 @@ void waveform(Canvas& dl, const Rect& r, const Peaks& peaks, Color32 color, floa
 // —— 交互控件（内部走 mkui hitTest） ——
 bool segmented(const char* id, const Rect& r, const std::vector<std::string>& items, int& index);
 
-// —— 滚动列表（自管滚动状态） ——
-struct ScrollList {
-	float scroll = 0.0f;
-	float content_h = 0.0f;
-	float view_h = 0.0f;
-	bool overflow = false;
-	// 滚动条拖拽状态（跨帧保持：调用方应把这个对象持久化，不要每帧重新构造）
-	bool dragging = false;
-	float drag_offset = 0.0f;   // 按下时鼠标相对滑块顶部的偏移
-};
-
-// 开始：滚轮 + 滚动条 + 裁剪区；返回可用内容区（已避开滚动条）
-Rect scroll_begin(const char* id, const Rect& view, float content_h, ScrollList& st, Canvas& dl);
-void scroll_end(Canvas& dl);
-// 行矩形 / 是否在视口内
-Rect scroll_row(const Rect& content, const ScrollList& st, float top_offset, float h);
-bool scroll_visible(const Rect& view, const Rect& row);
+// 自绘行保留头像和命中区域，滚动、裁剪和行定位交给 MKUI 的 ChildRegion。
+template<class Draw>
+void draw_visible_rows(const Rect& view, int count, float height, Draw draw) {
+    using namespace Mk::wg2;
+    const float body = std::max(1.f, height - backend::Style().itemSpacing.y);
+    ListClipper clipper;
+    clipper.begin(count, body + backend::Style().itemSpacing.y);
+    while (clipper.step()) {
+        for (int row = clipper.displayStart(); row < clipper.displayEnd(); ++row) {
+            draw(row, Rect{view.x, metrics::cursorScreenPos().y, view.w, height});
+            backend::Dummy({1.f, body});
+        }
+    }
+}
 
 // —— 复合块 ——
 void section_title(const Rect& r, std::string_view title, std::string_view subtitle);

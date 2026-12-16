@@ -1,6 +1,5 @@
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.rvc.training.page_train;
 import voc.gui.platform;
@@ -144,25 +143,23 @@ void draw_train_diagnostics(const RvcTrainDiagnostics& data) {
 
 } // namespace
 
-TrainPage::TrainPage() = default;
-TrainPage::~TrainPage() = default;
 
 void TrainPage::configure() {
-	auto& a = *model_;
-	device_index = std::clamp(a.cfg.rvc_train_device, 0, 2);
+	auto& a = workflows;
+	device_index = applied_device_index_ = std::clamp(a.cfg.rvc_train_device, 0, 2);
 	applied_f0_method_ = a.cfg.rvc_train_f0_method;
 	dataset_mode_index = std::clamp(a.cfg.rvc_train_dataset_mode, 0, 3);
 	applied_dataset_mode_index_ = dataset_mode_index;
 	amp_mode_index = std::clamp(a.cfg.rvc_train_amp_mode, 0, 2);
 	applied_amp_mode_index_ = amp_mode_index;
 
-	root.marginX = 0.0f;
-	root.marginY = 0.0f;
-	setStretch(root["trainParamsCard"_id], 1.0f);
+	ui.root().marginX = 0.0f;
+	ui.root().marginY = 0.0f;
+	setStretch(ui["trainParamsCard"_id], 1.0f);
 
 	// —— 左：资源 + 参数 + 操作 ——
 	{
-		auto& card = root["trainParamsCard"_id];
+		auto& card = ui["trainParamsCard"_id];
 		auto& col = card["trainParamsBody"_id]["trainParamsScroll"_id]["trainParamsCol"_id];
 
 		auto& head = col["trainParamsTitle"_id];
@@ -175,8 +172,8 @@ void TrainPage::configure() {
 			return a.cfg.rvc_train_media.empty() ? std::string("（未选择）") : a.cfg.rvc_train_media;
 		};
 		media.showOpen = false;
-		media.onBrowse = [&a] {
-			a.files.pick_file([&a](const std::string& path) {
+		media.onBrowse = [this, &a] {
+			dialogs.pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.rvc_train_media = path;
 				a.dirty_settings = true;
@@ -190,8 +187,8 @@ void TrainPage::configure() {
 		mediaDir["trainMediaDirLabel"_id].text = "训练目录（单/多说话人）";
 		mediaDir["trainMediaDirLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		auto& mediaDirPick = mediaDir["trainMediaDirPick"_id];
-		mediaDirPick.onClick([&a] {
-			a.files.pick_folder([&a](const std::string& path) {
+		mediaDirPick.onClick([this, &a] {
+			dialogs.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.rvc_train_media = path;
 				a.dirty_settings = true;
@@ -222,8 +219,8 @@ void TrainPage::configure() {
 			return a.cfg.rvc_train_dataset.empty() ? std::string("（未设置）") : a.cfg.rvc_train_dataset;
 		};
 		dataset.showOpen = false;
-		dataset.onBrowse = [&a] {
-			a.files.pick_folder([&a](const std::string& path) {
+		dataset.onBrowse = [this, &a] {
+			dialogs.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.rvc_train_dataset = path;
 				a.dirty_settings = true;
@@ -239,7 +236,7 @@ void TrainPage::configure() {
 		speaker_path.onChange = [this](const std::string& value) { speaker_rows_[speaker_row_].path = value; };
 		auto& browse = path_row["trainSpeakerBrowse"_id];
 		browse.onClick([this] {
-			model_->files.pick_folder([this, row = speaker_row_, source = speaker_source_](const std::string& path) {
+			dialogs.pick_folder([this, row = speaker_row_, source = speaker_source_](const std::string& path) {
 				if (!path.empty() && source == speaker_source_ && row < speaker_rows_.size())
 					speaker_rows_[row].path = path;
 			}, "选择该说话人的音频目录");
@@ -275,8 +272,8 @@ void TrainPage::configure() {
 			return a.cfg.rvc_train_output.empty() ? std::string("（未设置）") : a.cfg.rvc_train_output;
 		};
 		output.showOpen = false;
-		output.onBrowse = [&a] {
-			a.files.pick_folder([&a](const std::string& path) {
+		output.onBrowse = [this, &a] {
+			dialogs.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.rvc_train_output = path;
 				a.dirty_settings = true;
@@ -289,8 +286,8 @@ void TrainPage::configure() {
 		baseRow.valueFn = [&a] { return a.rvc_train_base_path(); };
 		baseRow.openLabel = "用默认";
 		baseRow.onOpen = [&a] { a.cfg.rvc_train_base_model.clear(); a.dirty_settings = true; };
-		baseRow.onBrowse = [&a] {
-			a.files.pick_file([&a](const std::string& path) {
+		baseRow.onBrowse = [this, &a] {
+			dialogs.pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.rvc_train_base_model = path;
 				a.dirty_settings = true;
@@ -306,8 +303,8 @@ void TrainPage::configure() {
 		};
 		discriminator.openLabel = "用默认";
 		discriminator.onOpen = [&a] { a.cfg.rvc_train_discriminator_base.clear(); a.dirty_settings = true; };
-		discriminator.onBrowse = [&a] {
-			a.files.pick_file([&a](const std::string& path) {
+		discriminator.onBrowse = [this, &a] {
+			dialogs.pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.rvc_train_discriminator_base = path;
 				a.dirty_settings = true;
@@ -564,15 +561,15 @@ void TrainPage::configure() {
 }
 
 void TrainPage::save_speaker_rows() {
-	if (speaker_source_.empty() || speaker_manifest_.busy()) return;
-	speaker_manifest_.save(speaker_source_, speaker_rows_);
+	if (speaker_source_.empty() || speaker_manifest_->busy()) return;
+	speaker_manifest_->save(speaker_source_, speaker_rows_);
 	speaker_status_ = "正在扫描音频并保存清单…";
 }
 
 void TrainPage::draw_speaker_editor(float fs) {
-	auto& editor = root["trainParamsCard"_id]["trainParamsBody"_id]["trainParamsScroll"_id]["trainParamsCol"_id]["trainSpeakerEditor"_id];
+	auto& editor = ui["trainParamsCard"_id]["trainParamsBody"_id]["trainParamsScroll"_id]["trainParamsCol"_id]["trainSpeakerEditor"_id];
 	editor.spacing = fs * kFormGapEm;
-	const auto& dataset_dir = model_->cfg.rvc_train_dataset;
+	const auto& dataset_dir = workflows.cfg.rvc_train_dataset;
 	const auto source = dataset_dir.empty() ? std::string{} : rvc_speaker_source_path(dataset_dir);
 	if (source != speaker_source_) {
 		if (!speaker_source_.empty()) {
@@ -581,20 +578,20 @@ void TrainPage::draw_speaker_editor(float fs) {
 		}
 		speaker_source_ = source;
 		if (source.empty()) {
-			speaker_manifest_.cancel();
+			speaker_manifest_->cancel();
 			speaker_status_.clear();
 		} else {
-			speaker_manifest_.load(source);
+			speaker_manifest_->load(source);
 			speaker_status_ = "正在读取清单…";
 		}
 	}
-	if (auto update = speaker_manifest_.poll()) {
+	if (auto update = speaker_manifest_->poll()) {
 		if (!update->rows.empty()) {
 			speaker_rows_ = std::move(update->rows);
 			speaker_row_ = 0;
 		}
 		speaker_status_ = std::move(update->message);
-		if (update->saved) model_->toast(speaker_status_);
+		if (update->saved) workflows.toast(speaker_status_);
 	}
 	const auto& row = speaker_rows_[speaker_row_];
 	auto& path_row = editor["trainSpeakerPathRow"_id];
@@ -607,7 +604,7 @@ void TrainPage::draw_speaker_editor(float fs) {
 	sync_text(editor["trainSpeakerRepeat"_id], row.repeat);
 	editor["trainSpeakerPosition"_id].text = std::format("第 {} 行 / 共 {} 行", speaker_row_ + 1, speaker_rows_.size());
 
-	const bool ready = !model_->rvc_train.running && !model_->files.busy() && !speaker_manifest_.busy();
+	const bool ready = !workflows.rvc_train.running && !dialogs.busy() && !speaker_manifest_->busy();
 	setEnabled(path_row["trainSpeakerPath"_id], ready);
 	setEnabled(editor["trainSpeakerName"_id], ready);
 	setEnabled(editor["trainSpeakerId"_id], ready);
@@ -626,22 +623,44 @@ void TrainPage::draw_speaker_editor(float fs) {
 	setVisible(status, !status.text.empty());
 }
 
-void TrainPage::draw(const Rect& r) {
-	if (!model_) return;
-	TrainingModel& a = *model_;
+void TrainPage::refresh(float height) {
+	voc::App& a = workflows;
+
+	if (device_index != applied_device_index_) {
+		a.cfg.rvc_train_device = device_index;
+		applied_device_index_ = device_index;
+		a.dirty_settings = true;
+	}
+	if (a.cfg.rvc_train_f0_method != applied_f0_method_) {
+		applied_f0_method_ = a.cfg.rvc_train_f0_method;
+		a.dirty_settings = true;
+	}
+	// 训练集类型（单说话人目录 / 多说话人根 / 自动）→ cfg + runner
+	if (dataset_mode_index != applied_dataset_mode_index_) {
+		a.cfg.rvc_train_dataset_mode = std::clamp(dataset_mode_index, 0, 3);
+		applied_dataset_mode_index_ = dataset_mode_index;
+		a.dirty_settings = true;
+	}
+	// AMP 三态 → cfg（旧 bool 字段同步镜像，兼容既有存档/runner 回退路径）
+	if (amp_mode_index != applied_amp_mode_index_) {
+		a.cfg.rvc_train_amp_mode = std::clamp(amp_mode_index, 0, 2);
+		a.cfg.rvc_train_use_amp = a.cfg.rvc_train_amp_mode == 1;
+		applied_amp_mode_index_ = amp_mode_index;
+		a.dirty_settings = true;
+	}
 	device_index = applied_device_index_ = a.cfg.rvc_train_device;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
-	root.spacing = fs * 0.90f;
-	auto& paramsCard = root["trainParamsCard"_id];
+	ui.root().spacing = fs * 0.90f;
+	auto& paramsCard = ui["trainParamsCard"_id];
 	style_card(paramsCard, fs);
 
 	auto& params_scroll = paramsCard["trainParamsBody"_id]["trainParamsScroll"_id];
 	{
 		// 参数卡内容超出时页内滚动（与变声页/语音合成页一致）
 		const float pad = fs * 0.45f;
-		params_scroll.height = std::max(fs * 3.f, r.h - fs * 5.5f);
+		params_scroll.height = std::max(fs * 3.f, height - fs * 5.5f);
 		params_scroll.border = false;
 		params_scroll.padding = Vec2{pad, pad};
 		params_scroll.spacing = fs * 0.30f;
@@ -679,7 +698,7 @@ void TrainPage::draw(const Rect& r) {
 		setEnabled(params["trainStage"_id], !a.rvc_train.running);
 		setEnabled(params["trainSaveLatest"_id], !a.rvc_train.running);
 		setEnabled(params["trainSaveWeights"_id], !a.rvc_train.running);
-		setEnabled(run, (!edit_speakers || !speaker_manifest_.busy()) && a.rvc_train_can_run(stage));
+		setEnabled(run, (!edit_speakers || !speaker_manifest_->busy()) && a.rvc_train_can_run(stage));
 		apply_button_style(run, style_primary(p, fs), fs);
 
 		auto& cancel = actions["trainCancel"_id];
@@ -691,7 +710,7 @@ void TrainPage::draw(const Rect& r) {
 		open.label = "输出目录";
 		apply_button_style(open, style_secondary(p, fs), fs);
 		auto& logs = actions["trainOpenLogs"_id];
-		setVisible(logs, is_directory(a.rvc_train.checkpoint_dir));
+		setVisible(logs, !a.rvc_train.checkpoint_dir.empty());
 		apply_button_style(logs, style_secondary(p, fs), fs);
 
 		auto& use = actions["trainUseModel"_id];
@@ -785,31 +804,6 @@ void TrainPage::draw(const Rect& r) {
 		auto& cacheMb = budgetRow["trainCacheMaxMb"_id];
 		setEnabled(cacheMb, perf_available && cache_on && !a.rvc_train.running);
 		set_text_color(budgetRow["trainCacheBudgetLabel"_id], p.text_dim);
-	}
-
-	layout(root, r);
-
-	if (device_index != applied_device_index_) {
-		a.cfg.rvc_train_device = device_index;
-		applied_device_index_ = device_index;
-		a.dirty_settings = true;
-	}
-	if (a.cfg.rvc_train_f0_method != applied_f0_method_) {
-		applied_f0_method_ = a.cfg.rvc_train_f0_method;
-		a.dirty_settings = true;
-	}
-	// 训练集类型（单说话人目录 / 多说话人根 / 自动）→ cfg + runner
-	if (dataset_mode_index != applied_dataset_mode_index_) {
-		a.cfg.rvc_train_dataset_mode = std::clamp(dataset_mode_index, 0, 3);
-		applied_dataset_mode_index_ = dataset_mode_index;
-		a.dirty_settings = true;
-	}
-	// AMP 三态 → cfg（旧 bool 字段同步镜像，兼容既有存档/runner 回退路径）
-	if (amp_mode_index != applied_amp_mode_index_) {
-		a.cfg.rvc_train_amp_mode = std::clamp(amp_mode_index, 0, 2);
-		a.cfg.rvc_train_use_amp = a.cfg.rvc_train_amp_mode == 1;
-		applied_amp_mode_index_ = amp_mode_index;
-		a.dirty_settings = true;
 	}
 }
 

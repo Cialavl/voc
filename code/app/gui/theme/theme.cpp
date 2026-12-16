@@ -26,14 +26,8 @@ const Palette light{
 };
 } // namespace
 
-bool g_light = false;
-
-const Palette& pal() { return g_light ? light : dark; }
-bool is_light_theme() { return g_light; }
-
-void set_palette_for(bool light) {
-	g_light = light;
-}
+bool is_light_theme() { return Mk::engine().mainWindow().defaultTheme().windowBg == light.bg; }
+const Palette& pal() { return is_light_theme() ? light : dark; }
 
 Mk::wg2::WidgetStyle style_secondary(const Palette& p, float fs) {
     Mk::wg2::WidgetStyle s;

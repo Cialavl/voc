@@ -1,7 +1,6 @@
 export module voc.gui.pages.outputs.page_results;
 import std;
 import mkui;
-import voc.gui.page_models;
 export import voc.gui.components;
 
 export extern "C++" {
@@ -71,13 +70,10 @@ inline auto layout() {
 struct ResultsPage {
     static constexpr int destination = screen::Results;
 
-    ResultsPage();
-    ResultsPage(const ResultsPage&) = delete;
-    ResultsPage& operator=(const ResultsPage&) = delete;
-    ~ResultsPage();
+    voc::App& workflows;
 
-	using Model = ResultsModel;
-	Model* model_{};
+    explicit ResultsPage(voc::App& app) : workflows(app) {}
+
     std::string filter;
     bool shows(const ResultItem& item) const { return filter.empty() || filter == item.module; }
 
@@ -90,13 +86,16 @@ struct ResultsPage {
 	std::string pending_delete;
 
     struct ListState {
-        ScrollList list;
+        float scroll = 0.f;
+        bool restore_scroll = true;
         std::string selection;
     };
     // 仅保存界面状态。音频、波形和扫描结果仍由应用统一管理。
     std::map<std::string, ListState> lists;
     ListState* current = nullptr;
-    std::vector<const ResultItem*> visible;
+    std::vector<std::size_t> visible;
+    std::optional<std::size_t> revision;
+    std::string listed_filter, subtitle;
 
     void sync_list(bool entering);
 	void configure();

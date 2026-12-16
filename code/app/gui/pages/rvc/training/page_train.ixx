@@ -1,7 +1,6 @@
 export module voc.gui.pages.rvc.training.page_train;
 import std;
 import mkui;
-import voc.gui.page_models;
 export import voc.gui.components;
 export import voc.gui.shared_page_layout_templates.form_with_results;
 export import voc.workflows.conversion.speaker_manifest;
@@ -254,13 +253,11 @@ inline auto layout() {
 struct TrainPage {
     static constexpr int destination = screen::Training;
 
-    TrainPage();
-    TrainPage(const TrainPage&) = delete;
-    TrainPage& operator=(const TrainPage&) = delete;
-    ~TrainPage();
+    voc::App& workflows;
+    DialogService& dialogs;
 
-	using Model = TrainingModel;
-	Model* model_{};
+    explicit TrainPage(voc::App& app, DialogService& files) : workflows(app), dialogs(files) {}
+
 	std::function<void()> onConversion;
 	int device_index = 0;
 	int applied_device_index_ = -1;
@@ -275,15 +272,19 @@ struct TrainPage {
 	std::size_t speaker_row_ = 0;
 	std::string speaker_source_;
 	std::string speaker_status_;
-	SpeakerManifestJob speaker_manifest_;
 
-	decltype(Mk::ui::part(train_ui::layout())) root{train_ui::layout()};
-	Mk::wg2::ChromeSlot chromeSlot{};
-
-	void configure();
-	void draw(const Rect& r);
+    Mk::View<TrainPage> ui;
+    auto layout() { return train_ui::layout(); }
+    void init() {
+        ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { configure(); });
+    }
+    void refresh(float height);
 
 private:
+    Mk::EventSubscription ready_;
+    std::unique_ptr<SpeakerManifestJob> speaker_manifest_ = std::make_unique<SpeakerManifestJob>();
+    void configure();
+
 	void draw_speaker_editor(float fs);
 	void save_speaker_rows();
 };

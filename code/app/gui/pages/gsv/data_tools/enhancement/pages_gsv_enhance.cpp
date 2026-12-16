@@ -1,6 +1,5 @@
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.gsv.data_tools.enhancement.page_gsv_enhance;
 import voc.gui.pages.gsv.gsv_i18n;
@@ -32,23 +31,23 @@ std::string weight_extension(const std::filesystem::path& path) {
 	return text;
 }
 
-void set_folder_row(auto& row, DataFiles& app, const char* label, std::string& path, bool open = true) {
+void set_folder_row(auto& row, voc::App& app, DialogService& dialogs, const char* label, std::string& path, bool open = true) {
 	row.label = label;
 	row.valueFn = [&path] { return path; };
 	row.showOpen = open;
 	row.onOpen = [&app, &path] { open_path(app, path); };
-	row.onBrowse = [&app, label, &path] {
-		app.files.pick_folder([&path](const std::string& chosen) { if (!chosen.empty()) path = chosen; }, label);
+	row.onBrowse = [&dialogs, label, &path] {
+		dialogs.pick_folder([&path](const std::string& chosen) { if (!chosen.empty()) path = chosen; }, label);
 	};
 }
 
-void set_model_row(DataFiles& app, auto& row, const char* label, std::string& path, const char* hint,
+void set_model_row(voc::App& app, DialogService& dialogs, auto& row, const char* label, std::string& path, const char* hint,
 	std::vector<FileDialog::Filter> filters, std::function<void()> on_change = {}) {
 	row.label = label;
 	row.showOpen = false;
 	row.valueFn = [&path, hint] { return path.empty() ? std::string(hint) : path; };
-	row.onBrowse = [&app, label, &path, filters = std::move(filters), on_change = std::move(on_change)] {
-		app.files.pick_file([&path, on_change](const std::string& chosen) {
+	row.onBrowse = [&dialogs, label, &path, filters = std::move(filters), on_change = std::move(on_change)] {
+		dialogs.pick_file([&path, on_change](const std::string& chosen) {
 			if (chosen.empty()) return;
 			path = chosen;
 			if (on_change) on_change();
@@ -66,8 +65,8 @@ void set_slider(auto& slider, int& value, int minimum, int maximum, const char* 
 
 } // namespace
 
-void GsvEnhancePanel::bind(DataFiles& app) {
-	app_ = &app;
+void GsvEnhancePanel::configure(DialogService& dialogs) {
+    auto& app = app_;
 	models_dir_ = app.cfg.gsv_uvr.empty() ? AppConfig::auto_gsv_uvr() : app.cfg.gsv_uvr;
 	project_root_ = app.cfg.gsv_root;
 	project_uvr_ = app.cfg.gsv_uvr;
@@ -76,7 +75,7 @@ void GsvEnhancePanel::bind(DataFiles& app) {
 	denoise_dir_ = path_join(path_join(app.cfg.output_dir, "gsv"), "denoise");
 	const auto default_denoise = AppConfig::auto_denoise_model(app.cfg.gsv_root);
 	if (path_exists(default_denoise)) denoise_weight_ = default_denoise;
-	auto& form = panel_["enhanceScroll"_id]["enhanceForm"_id];
+	auto& form = ui["enhanceScroll"_id]["enhanceForm"_id];
 	auto& input = form["input"_id];
 	input.label = gsv_caption("输入音频或目录", "音频自动切分输入路径，可文件可文件夹");
 	input.openLabel = gsv_caption("选目录");
@@ -85,34 +84,34 @@ void GsvEnhancePanel::bind(DataFiles& app) {
 		if (paths.empty()) return std::string{};
 		return paths.size() == 1 ? paths.front() : gsv_format("已选择 {} 个文件", paths.size());
 	};
-	input.onOpen = [this] {
+	input.onOpen = [this, &dialogs] {
 		auto& paths = uvr_ ? uvr_inputs_ : denoise_inputs_;
-		app_->files.pick_folder([&paths](const std::string& chosen) { if (!chosen.empty()) paths = {chosen}; }, gsv_caption("选择输入目录"));
+		dialogs.pick_folder([&paths](const std::string& chosen) { if (!chosen.empty()) paths = {chosen}; }, gsv_caption("选择输入目录"));
 	};
-	input.onBrowse = [this] {
+	input.onBrowse = [this, &dialogs] {
 		auto& paths = uvr_ ? uvr_inputs_ : denoise_inputs_;
-		app_->files.pick_files([&paths](std::vector<std::string> chosen) { if (!chosen.empty()) paths = std::move(chosen); },
+		dialogs.pick_files([&paths](std::vector<std::string> chosen) { if (!chosen.empty()) paths = std::move(chosen); },
 			gsv_caption("选择输入音频"), {{gsv_caption("音频文件"), "*.wav;*.wave;*.flac;*.mp3;*.m4a;*.aac;*.wma"}, {gsv_caption("所有文件"), "*.*"}});
 	};
-	set_folder_row(form["modelsDirectory"_id], *app_, gsv_caption("UVR5 模型目录"), models_dir_, false);
+	set_folder_row(form["modelsDirectory"_id], app, dialogs, gsv_caption("UVR5 模型目录"), models_dir_, false);
 	auto& models = form["enhanceModels"_id];
 	models["preset"_id].current = &preset_;
 	setStretch(models["preset"_id], 1.0f);
 	models["refresh"_id].onClick([this] { scan_pending_ = true; });
-	set_model_row(*app_, form["uvrWeight"_id], gsv_caption("UVR5 权重"), uvr_weight_, gsv_caption("选择 .pth、.ckpt 或 .onnx"),
+	set_model_row(app, dialogs, form["uvrWeight"_id], gsv_caption("UVR5 权重"), uvr_weight_, gsv_caption("选择 .pth、.ckpt 或 .onnx"),
 		{{gsv_caption("UVR5 权重"), "*.pth;*.ckpt;*.onnx"}, {gsv_caption("所有文件"), "*.*"}}, [this] { preset_ = 0; });
-	set_model_row(*app_, form["roformerConfig"_id], gsv_caption("Roformer 配置"), config_, gsv_caption("自动读取同名 YAML"),
+	set_model_row(app, dialogs, form["roformerConfig"_id], gsv_caption("Roformer 配置"), config_, gsv_caption("自动读取同名 YAML"),
 		{{gsv_caption("YAML 配置"), "*.yaml;*.yml"}});
-	set_model_row(*app_, form["denoiseWeight"_id], gsv_caption("FRCRN 权重"), denoise_weight_, gsv_caption("选择 pytorch_model.bin"),
+	set_model_row(app, dialogs, form["denoiseWeight"_id], gsv_caption("FRCRN 权重"), denoise_weight_, gsv_caption("选择 pytorch_model.bin"),
 		{{gsv_caption("FRCRN 权重"), "*.bin;*.pth;*.pt"}, {gsv_caption("所有文件"), "*.*"}});
 	auto& stems = form["enhanceStems"_id];
 	stems["vocal"_id].name = gsv_caption("输出人声或主轨");
 	stems["vocal"_id].checked = &write_vocal_;
 	stems["instrument"_id].name = gsv_caption("输出伴奏或残差");
 	stems["instrument"_id].checked = &write_instrument_;
-	set_folder_row(form["vocalOutput"_id], *app_, gsv_caption("人声或主轨输出"), vocal_dir_);
-	set_folder_row(form["instrumentOutput"_id], *app_, gsv_caption("伴奏或残差输出"), instrument_dir_);
-	set_folder_row(form["denoiseOutput"_id], *app_, gsv_caption("降噪输出目录"), denoise_dir_);
+	set_folder_row(form["vocalOutput"_id], app, dialogs, gsv_caption("人声或主轨输出"), vocal_dir_);
+	set_folder_row(form["instrumentOutput"_id], app, dialogs, gsv_caption("伴奏或残差输出"), instrument_dir_);
+	set_folder_row(form["denoiseOutput"_id], app, dialogs, gsv_caption("降噪输出目录"), denoise_dir_);
 	auto& parameters = form["enhanceParameters"_id];
 	parameters["device"_id].items = kDevices;
 	setStretch(parameters["device"_id], 1.0f);
@@ -133,21 +132,21 @@ void GsvEnhancePanel::refresh_presets() {
 	submitted_dir_ = models_dir_;
 	scan_pending_ = false;
 	preset_error_.clear();
-	preset_scan_.submit([dir = models_dir_](std::stop_token stop) {
+	preset_scan_->submit([dir = models_dir_](std::stop_token stop) {
 		return gsv::train::list_uvr_presets(to_path(dir), stop);
 	});
 }
 
 void GsvEnhancePanel::leave_presets() {
 	if (!submitted_dir_) return;
-	preset_scan_.cancel();
+	preset_scan_->cancel();
 	submitted_dir_.reset();
 	scan_pending_ = true;
 }
 
 void GsvEnhancePanel::poll_presets() {
 	if (!submitted_dir_) return;
-	auto outcome = preset_scan_.poll();
+	auto outcome = preset_scan_->poll();
 	if (!outcome) {
 		requestFrame();
 		return;
@@ -205,18 +204,18 @@ void GsvEnhancePanel::start() {
 			denoise_request.output = to_path(denoise_dir_);
 			denoise_request.device = kDeviceValues[denoise_device_];
 		}
-		job_.start(uvr, std::move(uvr_request), std::move(denoise_request));
-    } catch (const std::exception& error) { job_.fail(error.what()); }
+		job_->start(uvr, std::move(uvr_request), std::move(denoise_request));
+    } catch (const std::exception& error) { job_->fail(error.what()); }
 }
 
-void GsvEnhancePanel::cancel() { job_.cancel(); }
+void GsvEnhancePanel::cancel() { job_->cancel(); }
 
 void GsvEnhancePanel::draw(const Rect& rect, bool uvr) {
 	uvr_ = uvr;
 	if (uvr) {
-		if (project_root_ != app_->cfg.gsv_root || project_uvr_ != app_->cfg.gsv_uvr) {
-			project_root_ = app_->cfg.gsv_root;
-			project_uvr_ = app_->cfg.gsv_uvr;
+		if (project_root_ != app_.cfg.gsv_root || project_uvr_ != app_.cfg.gsv_uvr) {
+			project_root_ = app_.cfg.gsv_root;
+			project_uvr_ = app_.cfg.gsv_uvr;
 			models_dir_ = project_uvr_.empty() ? AppConfig::auto_gsv_uvr() : project_uvr_;
 			scan_pending_ = true;
 		}
@@ -226,12 +225,12 @@ void GsvEnhancePanel::draw(const Rect& rect, bool uvr) {
 	} else {
 		leave_presets();
 	}
-	const auto state = job_.snapshot();
+	const auto state = job_->snapshot();
 	const bool active_tab = state.uvr == uvr;
 	if (state.running) requestFrame();
 	const float fs = metrics::fontSize();
-	style_card(panel_, fs);
-	auto& scroll = panel_["enhanceScroll"_id];
+	style_card(ui.root(), fs);
+	auto& scroll = ui["enhanceScroll"_id];
 	scroll.height = std::max(0.0f, rect.h - fs * 2.0f);
 	scroll.border = false;   // 外层已有 Card，避免卡片里再套一圈边框
 	scroll.padding = Vec2{fs * 0.6f, fs * 0.4f};
@@ -305,7 +304,7 @@ void GsvEnhancePanel::draw(const Rect& rect, bool uvr) {
 	if (uvr && !preset_error_.empty()) message += "\n" + preset_error_;
 	if (uvr && submitted_dir_) message += "\n" + std::string(gsv_caption("正在扫描模型预设"));
 	status.text = std::move(message);
-	layout(panel_, rect);
+	Mk::wg2::layout(ui.root(), rect);
 }
 
 } // namespace voc::ui

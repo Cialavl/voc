@@ -13,6 +13,9 @@ enum PageId : int {
 
 export namespace voc::ui {
 
+// 异步配置已写入工作流。组件在自己的窗口内接收一次通知。
+struct WorkspaceReady {};
+
 enum class Workspace { LongCat, Gsv, Rvc, Outputs, System };
 
 struct Destination {

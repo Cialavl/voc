@@ -1,7 +1,6 @@
 export module voc.gui.pages.longcat.voice_library.page_library;
 import std;
 import mkui;
-import voc.gui.page_models;
 export import voc.gui.components;
 
 export extern "C++" {
@@ -77,14 +76,15 @@ inline auto layout() {
 struct LibraryPage {
     static constexpr int destination = screen::Library;
 
-    LibraryPage();
-    LibraryPage(const LibraryPage&) = delete;
-    LibraryPage& operator=(const LibraryPage&) = delete;
-    ~LibraryPage();
+    voc::App& workflows;
 
-	using Model = LibraryModel;
-	Model* model_{};
+    explicit LibraryPage(voc::App& app) : workflows(app) {}
+
     std::string character;
+    std::optional<std::size_t> revision;
+    std::vector<std::string> roles;
+    std::string query, listed_role, lib_subtitle;
+    std::vector<int> indices;
     std::function<void()> onStudio;
 
 	decltype(Mk::ui::part(library_ui::layout())) root{library_ui::layout()};

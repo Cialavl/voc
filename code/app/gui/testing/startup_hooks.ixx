@@ -4,6 +4,8 @@ import voc.workflows;
 
 export namespace voc::ui {
 
+int run_realtime_check();
+
 // 仅在启动选项中安排自动操作。无窗口自检也能复用这些参数。
 class StartupHooks {
 public:

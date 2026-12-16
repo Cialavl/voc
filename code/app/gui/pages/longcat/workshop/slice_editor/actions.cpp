@@ -44,50 +44,104 @@ std::string find_media(const std::string& dir) {
     }
     return best;
 }
+
+std::string task_error(std::exception_ptr failure) {
+    try {
+        std::rethrow_exception(failure);
+    } catch (const std::exception& ex) {
+        return ex.what();
+    } catch (...) {
+        return "未知错误";
+    }
 }
 
-SliceWorkbenchPage::~SliceWorkbenchPage() {
-    asr_thread.cancel();
-    preprocess_thread.cancel();
-    audio_thread.cancel();
+std::vector<std::string> scan_roles(const std::string& directory) {
+    std::vector<std::string> roles;
+    if (is_directory(directory)) {
+        for (const auto& entry : list_directory(directory))
+            if (entry.directory) roles.push_back(entry.name);
+    }
+    std::ranges::sort(roles);
+    return roles;
+}
+
+SliceWorkbenchPage::Transcript read_transcript(const std::string& root, const std::string& role, const std::string& media) {
+    SliceWorkbenchPage::Transcript script;
+    if (!media.empty() && is_directory(path_parent(media)))
+        script.path = slice_analysis::find_transcript(path_parent(media), media, role, script.error);
+    const auto dir = path_join(root, role);
+    if (script.path.empty() && script.error.empty() && !role.empty() && is_directory(dir))
+        script.path = slice_analysis::find_transcript(dir, find_media(dir), role, script.error);
+    if (!script.path.empty()) {
+        script.blocks = vocsp::split_blocks(read_text_file(script.path));
+        if (script.blocks.empty()) script.error = "原文为空或无法读取，请检查 TXT 文件";
+    }
+    return script;
+}
 }
 
 void SliceWorkbenchPage::rescan_characters() {
     characters.clear();
-    if (is_directory(raw_dir)) {
-        for (const auto& entry : list_directory(raw_dir))
-            if (entry.directory) characters.push_back(entry.name);
-    }
-    std::sort(characters.begin(), characters.end());
     character_items.clear();
-    for (const std::string& name : characters) character_items.push_back(name.c_str());
-    if (characters.empty()) character_index = 0;
-    else character_index = std::clamp(character_index, 0, static_cast<int>(characters.size()) - 1);
-}
-
-void SliceWorkbenchPage::load_script(const std::string& media) {
+    script_job.cancel();
+    reading_script = false;
     script_path.clear();
     script_error.clear();
     script_blocks.clear();
+    rebuild_links();
+    scanning_roles = true;
+    role_scan.submit([dir = raw_dir](std::stop_token) { return scan_roles(dir); });
+}
+
+void SliceWorkbenchPage::load_script(const std::string& media, bool notify) {
+    script_path.clear();
+    script_error.clear();
+    script_blocks.clear();
+    rebuild_links();
     text_scroll = 0.f;
     show_excluded = false;
-    try {
-        // 导入工程优先找原音频旁的台词。预处理音频在临时目录，回到素材目录取原稿。
-        const auto dir = path_join(project.raw_dir.empty() ? raw_dir : project.raw_dir, character);
-        const auto source = media.empty() ? project.audio.source_path : media;
-        if (!source.empty() && source != processed_media && is_directory(path_parent(source)))
-            script_path = slice_analysis::find_transcript(path_parent(source), source, character, script_error);
-        if (script_path.empty() && script_error.empty() && !character.empty() && is_directory(dir))
-            script_path = slice_analysis::find_transcript(dir, find_media(dir), character, script_error);
-        if (!script_path.empty()) {
-            script_blocks = vocsp::split_blocks(read_text_file(script_path));
-            if (script_blocks.empty()) script_error = "原文为空或无法读取，请检查 TXT 文件";
+    reading_script = true;
+    notify_script = notify;
+    auto source = media.empty() ? project.audio.source_path : media;
+    if (source == processed_media) source.clear();
+    script_job.submit([raw = project.raw_dir.empty() ? raw_dir : project.raw_dir,
+                       role = character, source](std::stop_token) {
+        return read_transcript(raw, role, source);
+    });
+}
+
+void SliceWorkbenchPage::poll_sources() {
+    if (scanning_roles) {
+        if (auto result = role_scan.poll()) {
+            scanning_roles = false;
+            if (!result->first) {
+                last_error = "读取角色失败：" + task_error(result->second);
+                return;
+            }
+            characters = std::move(*result->first);
+            if (!character.empty() && std::ranges::find(characters, character) == characters.end())
+                characters.push_back(character);
+            character_items.clear();
+            for (const auto& name : characters) character_items.push_back(name.c_str());
+            const auto item = std::ranges::find(characters, character);
+            character_index = item == characters.end() ? 0 : static_cast<int>(item - characters.begin());
         }
-    } catch (const std::exception& ex) {
-        script_error = std::string("读取台词失败：") + ex.what();
     }
+    if (!reading_script) return;
+    auto result = script_job.poll();
+    if (!result) return;
+    reading_script = false;
+    if (result->first) {
+        script_path = std::move(result->first->path);
+        script_error = std::move(result->first->error);
+        script_blocks = std::move(result->first->blocks);
+    } else script_error = "读取台词失败：" + task_error(result->second);
     rebuild_links();
     center_text_selection = true;
+    if (!notify_script) return;
+    if (!script_error.empty()) workflows.toast(script_error);
+    else if (script_blocks.empty()) workflows.toast("未找到原文，请把 TXT 放在音频旁");
+    else workflows.toast(std::format("已读取 {} 段原文", script_blocks.size()));
 }
 
 void SliceWorkbenchPage::rebuild_links() {
@@ -126,7 +180,7 @@ void SliceWorkbenchPage::select_script(int block) {
     if (block < 0 || block >= static_cast<int>(script_rows.size()) || draft.row >= 0) return;
     const int row = script_rows[block];
     if (row < 0) {
-        model_->toast(was_analyzing ? "正在对齐，请等待这一句的识别结果" :
+        workflows.toast(was_analyzing ? "正在对齐，请等待这一句的识别结果" :
             project.cuts.empty() ? "点击「按原文对齐」生成对应区间" : "这句原文还没有对应区间");
         return;
     }
@@ -136,18 +190,13 @@ void SliceWorkbenchPage::select_script(int block) {
 }
 
 void SliceWorkbenchPage::start_analysis() {
-    if (model_->slice.running || preprocess_running.load() || asr_running.load() || preparing_analysis) return;
-    if (draft.row >= 0 || importing || audio_loading) return;
+    if (workflows.slice.running || preprocess_running || asr_running || preparing_analysis) return;
+    if (draft.row >= 0 || importing || audio_loading || scanning_roles || scanning_presets) return;
     draft_cuts.clear();
     draft_done = 0;
     draft_total = 0;
     draft_stage = 0;
-    if (!is_directory(raw_dir)) {
-        last_error = "原始素材目录不存在";
-        return;
-    }
-    // R18：角色/媒体扫描、原稿读取与分析前快照写入都移到后台任务（大目录/慢存储不再阻塞 UI）。
-    // 提交时冻结本次请求的输入（目录、角色、开关、工程快照），返回时按代次决定是否应用。
+    // 冻结输入，目录扫描、台词读取和精修快照都在后台完成。
     const std::uint64_t generation = ++analysis_generation;
     preparing_analysis = true;
     last_error.clear();
@@ -170,13 +219,9 @@ void SliceWorkbenchPage::start_analysis() {
         prep.force_asr = force;
         prep.use_preprocess = use_preprocess;
         try {
-            if (is_directory(raw)) {
-                for (const auto& entry : list_directory(raw))
-                    if (entry.directory) prep.characters.push_back(entry.name);
-            }
-            std::sort(prep.characters.begin(), prep.characters.end());
+            prep.characters = scan_roles(raw);
             if (prep.characters.empty()) {
-                prep.script_error = "目录下没有角色子文件夹";
+                prep.transcript.error = "目录下没有角色子文件夹";
                 return prep;
             }
             if (!current_character.empty() &&
@@ -189,25 +234,13 @@ void SliceWorkbenchPage::start_analysis() {
             const std::string role_dir = path_join(raw, prep.character);
             prep.media_path = find_media(role_dir);
             if (prep.media_path.empty()) {
-                prep.script_error = "该角色目录下没有可解码的媒体文件";
+                prep.transcript.error = "该角色目录下没有可解码的媒体文件";
                 return prep;
             }
-            // 与 load_script 相同的原稿查找规则（优先媒体旁同名 TXT，再角色目录），只是在后台读文件。
-            const auto script_dir = path_join(snapshot.raw_dir.empty() ? raw : snapshot.raw_dir, prep.character);
-            std::string script_error;
-            if (!prep.media_path.empty() && is_directory(path_parent(prep.media_path)))
-                prep.script_path = slice_analysis::find_transcript(path_parent(prep.media_path), prep.media_path,
-                                                                   prep.character, script_error);
-            if (prep.script_path.empty() && script_error.empty() && is_directory(script_dir))
-                prep.script_path = slice_analysis::find_transcript(script_dir, find_media(script_dir),
-                                                                   prep.character, script_error);
-            prep.script_error = script_error;
-            if (!prep.script_path.empty()) {
-                prep.script_blocks = vocsp::split_blocks(read_text_file(prep.script_path));
-                if (prep.script_blocks.empty()) prep.script_error = "原文为空或无法读取，请检查 TXT 文件";
-            }
-            if (!force && !prep.script_error.empty()) return prep;
-            prep.text_path = force ? std::string{} : prep.script_path;
+            prep.transcript = read_transcript(snapshot.raw_dir.empty() ? raw : snapshot.raw_dir,
+                                              prep.character, prep.media_path);
+            if (!force && !prep.transcript.error.empty()) return prep;
+            prep.text_path = force ? std::string{} : prep.transcript.path;
             if (snapshot_needed) {
                 const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
                 const std::string path = path_join(out, std::format("before-analysis-{}.json", stamp));
@@ -258,6 +291,9 @@ void SliceWorkbenchPage::poll_analysis_prepare() {
 }
 
 void SliceWorkbenchPage::apply_analysis_prep(AnalysisPrep prep) {
+    role_scan.cancel();
+    script_job.cancel();
+    scanning_roles = reading_script = false;
     characters = std::move(prep.characters);
     character_items.clear();
     for (const auto& name : characters) character_items.push_back(name.c_str());
@@ -271,9 +307,9 @@ void SliceWorkbenchPage::apply_analysis_prep(AnalysisPrep prep) {
         character_index = it == characters.end() ? 0 : static_cast<int>(it - characters.begin());
     }
     // 后台已读好原稿：直接替换脚本状态（不再在 UI 线程读文件/扫目录）。
-    script_path = prep.script_path;
-    script_error = prep.script_error;
-    script_blocks = std::move(prep.script_blocks);
+    script_path = prep.transcript.path;
+    script_error = prep.transcript.error;
+    script_blocks = std::move(prep.transcript.blocks);
     rebuild_links();
     center_text_selection = true;
     if (!prep.force_asr && !script_error.empty()) {
@@ -284,7 +320,7 @@ void SliceWorkbenchPage::apply_analysis_prep(AnalysisPrep prep) {
         last_error = "保存精修快照失败：" + prep.snapshot_error;
         return;
     }
-    if (!prep.snapshot_path.empty()) model_->toast("已保留精修快照：" + prep.snapshot_path);
+    if (!prep.snapshot_path.empty()) workflows.toast("已保留精修快照：" + prep.snapshot_path);
     processed_media.clear();
     stop_preview();
     last_error.clear();
@@ -303,43 +339,54 @@ void SliceWorkbenchPage::apply_analysis_prep(AnalysisPrep prep) {
 }
 
 void SliceWorkbenchPage::start_alignment() {
-    model_->slice_input = raw_dir;
-    model_->slice_output = output_dir;
-    model_->cfg.raw_dir = raw_dir;
+    workflows.slice_input = raw_dir;
+    workflows.slice_output = output_dir;
+    workflows.cfg.raw_dir = raw_dir;
     was_analyzing = true;
-    if (!model_->start_slicing({character, project.audio.source_path, preprocess_text_path, project.pcm})) {
+    if (!workflows.start_slicing({character, project.audio.source_path, preprocess_text_path, project.pcm})) {
         was_analyzing = false;
         last_error = "切片线程启动失败";
     }
 }
 
 void SliceWorkbenchPage::refresh_uvr_presets() {
-    const std::string models_dir = model_->cfg.gsv_uvr.empty()
-        ? AppConfig::auto_gsv_uvr()
-        : model_->cfg.gsv_uvr;
-    if (models_dir == scanned_uvr_dir) return;
-    scanned_uvr_dir = models_dir;
-    uvr_preset_names.clear();
-    uvr_preset_ptrs.clear();
-    uvr_preset_paths.clear();
-    if (!is_directory(models_dir)) return;
-    try {
-        const auto presets = gsv::train::list_uvr_presets(to_path(models_dir));
-        for (const auto& preset : presets) {
-            std::string label = preset.name;
-            if (label.size() > 28) label = label.substr(0, 27) + "…";
-            uvr_preset_names.push_back(std::move(label));
-            uvr_preset_paths.push_back(preset.path);
-        }
-    } catch (const std::exception&) {
-        // 模型目录不可读时保持空列表，由 start_preprocess 给出明确错误
+    const auto& configured = workflows.cfg.gsv_uvr;
+    if (use_uvr && scanned_uvr_dir != configured) {
+        scanned_uvr_dir = configured;
+        scanning_presets = true;
+        uvr_preset_names.clear();
+        uvr_preset_ptrs.clear();
+        uvr_preset_paths.clear();
+        preset_job.submit([configured](std::stop_token stop) {
+            Presets values;
+            const auto dir = configured.empty() ? AppConfig::auto_gsv_uvr() : configured;
+            if (is_directory(dir)) {
+                for (const auto& preset : gsv::train::list_uvr_presets(to_path(dir))) {
+                    if (stop.stop_requested()) break;
+                    values.emplace_back(preset.name, preset.path);
+                }
+            }
+            return values;
+        });
+    }
+    if (!scanning_presets) return;
+    auto result = preset_job.poll();
+    if (!result) return;
+    scanning_presets = false;
+    if (!result->first) {
+        last_error = "读取 UVR 预设失败：" + task_error(result->second);
+        return;
+    }
+    for (auto& [name, path] : *result->first) {
+        uvr_preset_names.push_back(std::move(name));
+        uvr_preset_paths.push_back(std::move(path));
     }
     for (const std::string& name : uvr_preset_names) uvr_preset_ptrs.push_back(name.c_str());
     uvr_preset_index = std::clamp(uvr_preset_index, 0, std::max(0, static_cast<int>(uvr_preset_names.size()) - 1));
 }
 
 void SliceWorkbenchPage::start_preprocess(const std::string& media, const std::string& text_path) {
-    if (preprocess_running.load()) return;
+    if (preprocess_running) return;
     if (media.empty()) {
         last_error = "该角色目录下没有可解码的媒体文件";
         return;
@@ -356,14 +403,10 @@ void SliceWorkbenchPage::start_preprocess(const std::string& media, const std::s
         last_error = "降噪模型不存在：" + denoise_weights;
         return;
     }
-    preprocess_running.store(true);
-    preprocess_done.store(false);
+    preprocess_running = true;
     preprocess_text_path = text_path;
-    {
-        const std::scoped_lock lock(preprocess_mutex);
-        preprocess_phase = "预处理准备中";
-        preprocess_error.clear();
-    }
+    phase = std::make_shared<Phase>();
+    phase->set("预处理准备中");
     processed_media.clear();
     const std::string role = character;
     const std::string output_root = output_dir;
@@ -373,52 +416,26 @@ void SliceWorkbenchPage::start_preprocess(const std::string& media, const std::s
         std::max(0, static_cast<int>(uvr_preset_paths.size()) - 1)));
     const std::string uvr_weight = uvr_preset_paths.empty() ? std::string() : utf8_path(uvr_preset_paths[preset_index]);
     const std::string uvr_name = uvr_preset_names.empty() ? std::string("UVR") : uvr_preset_names[preset_index];
-    const std::string uvr_device_value = model_->cfg.uvr_device == 0 ? "cpu" : (model_->cfg.uvr_device == 1 ? "cuda" : "auto");
-    const std::string denoise_device_value = model_->cfg.denoise_device == 0 ? "cpu" : (model_->cfg.denoise_device == 1 ? "cuda" : "auto");
+    const std::string uvr_device_value = workflows.cfg.uvr_device == 0 ? "cpu" : (workflows.cfg.uvr_device == 1 ? "cuda" : "auto");
+    const std::string denoise_device_value = workflows.cfg.denoise_device == 0 ? "cpu" : (workflows.cfg.denoise_device == 1 ? "cuda" : "auto");
     slice_analysis::PreprocessRequest request{media, role, output_root, denoise_weights, do_uvr, do_denoise,
         uvr_weight, uvr_name, uvr_device_value, denoise_device_value};
-    preprocess_thread.submit([this, request = std::move(request)](std::stop_token token) {
-        auto set_phase = [this](std::string text) {
-            const std::scoped_lock lock(preprocess_mutex);
-            preprocess_phase = std::move(text);
-        };
-        auto fail = [this, &set_phase](std::string message) {
-            {
-                const std::scoped_lock lock(preprocess_mutex);
-                preprocess_error = std::move(message);
-            }
-            set_phase("预处理失败");
-            preprocess_done.store(true);
-            preprocess_running.store(false);
-        };
-        try {
-            auto final_path = slice_analysis::preprocess(request, token, set_phase);
-            {
-                const std::scoped_lock lock(preprocess_mutex);
-                processed_media = final_path;
-                preprocess_phase = "预处理完成";
-            }
-            preprocess_done.store(true);
-            preprocess_running.store(false);
-        } catch (const std::exception& error) {
-            fail(std::string("预处理失败：") + error.what());
-        }
+    preprocess_job.submit([phase = phase, request = std::move(request)](std::stop_token token) {
+        return slice_analysis::preprocess(request, token, [phase](std::string text) { phase->set(std::move(text)); });
     });
 }
 
 void SliceWorkbenchPage::poll_preprocess() {
-    if (!preprocess_done.load()) return;
-    preprocess_done.store(false);
-    std::string error;
-    {
-        const std::scoped_lock lock(preprocess_mutex);
-        error = preprocess_error;
-    }
-    if (!error.empty()) {
-        last_error = error;
+    if (!preprocess_running) return;
+    auto result = preprocess_job.poll();
+    if (!result) return;
+    preprocess_running = false;
+    if (!result->first) {
+        last_error = "预处理失败：" + task_error(result->second);
         was_analyzing = false;
         return;
     }
+    processed_media = std::move(*result->first);
     if (processed_media.empty()) {
         last_error = "预处理结果为空";
         return;
@@ -429,7 +446,7 @@ void SliceWorkbenchPage::poll_preprocess() {
 }
 
 void SliceWorkbenchPage::start_asr_analysis() {
-    if (asr_running.load()) return;
+    if (asr_running) return;
     draft_cuts.clear();
     draft_done = 0;
     draft_total = 0;
@@ -438,59 +455,29 @@ void SliceWorkbenchPage::start_asr_analysis() {
         last_error = "没有可识别的音频";
         return;
     }
-    if (model_->cfg.whisper_model.empty() || !path_exists(model_->cfg.whisper_model)) {
+    if (workflows.cfg.whisper_model.empty() || !path_exists(workflows.cfg.whisper_model)) {
         last_error = "未配置可用的 Whisper 模型，无法对无文本音频做 ASR";
         return;
     }
-    asr_running.store(true);
-    asr_done.store(false);
-    {
-        const std::scoped_lock lock(asr_mutex);
-        asr_phase = "ASR 识别中（加载模型）";
-        asr_error.clear();
-    }
-    asr_thread.submit([this, pcm = project.pcm, model = model_->cfg.whisper_model,
-        use_gpu = model_->cfg.asr_gpu, vad = model_->cfg.vad_model,
+    asr_running = true;
+    phase = std::make_shared<Phase>();
+    phase->set("ASR 识别中（加载模型）");
+    asr_job.submit([phase = phase, pcm = project.pcm, model = workflows.cfg.whisper_model,
+        use_gpu = workflows.cfg.asr_gpu, vad = workflows.cfg.vad_model,
         cache = path_join(output_dir, ".asr-cache")](std::stop_token token) {
-        const auto phase = [this](std::string text) {
-            const std::scoped_lock lock(asr_mutex);
-            asr_phase = std::move(text);
-        };
-        try {
-            auto cuts = slice_analysis::transcribe(*pcm, model, use_gpu, token, phase, vad, cache);
-            const std::scoped_lock lock(asr_mutex);
-            asr_cuts = std::move(cuts);
-            asr_phase = "ASR 完成";
-        } catch (const std::exception& error) {
-            const std::scoped_lock lock(asr_mutex);
-            asr_error = error.what();
-            asr_phase = "识别失败";
-        }
-        asr_done.store(true);
-        asr_running.store(false);
+        return slice_analysis::transcribe(*pcm, model, use_gpu, token,
+            [phase](std::string text) { phase->set(std::move(text)); }, vad, cache);
     });
 }
 
 void SliceWorkbenchPage::poll_asr() {
-    if (!asr_running.load() && !asr_done.load()) return;
-    if (asr_done.load() && !asr_running.load()) {
-        asr_done.store(false);
-        std::vector<SliceCut> cuts;
-        std::string error;
-        {
-            const std::scoped_lock lock(asr_mutex);
-            cuts = std::move(asr_cuts);
-            error = asr_error;
-            asr_cuts.clear();
-        }
-        if (!error.empty()) {
-            last_error = error;
-            was_analyzing = false;
-            return;
-        }
-        accept_analysis(std::move(cuts), {});
-        was_analyzing = false;
-    }
+    if (!asr_running) return;
+    auto result = asr_job.poll();
+    if (!result) return;
+    asr_running = false;
+    was_analyzing = false;
+    if (!result->first) last_error = task_error(result->second);
+    else accept_analysis(std::move(*result->first), {});
 }
 
 void SliceWorkbenchPage::begin_audio_load(const std::string& media_path, int pending_action) {
@@ -498,131 +485,59 @@ void SliceWorkbenchPage::begin_audio_load(const std::string& media_path, int pen
         last_error = "没有可解码的媒体文件";
         return;
     }
-    if (audio_loading.load()) {
-        // 当前音频还在后台解码：只记下最新请求，完成后自动接上，绝不 join/同步解码阻塞 UI。
-        audio_next_path = media_path;
-        audio_next_action = pending_action;
-        return;
-    }
-    audio_next_path.clear();
-    audio_loading.store(true);
-    audio_ready.store(false);
-    audio_failed.store(false);
-    audio_path_pending = media_path;
-    pending_identity = file_identity(media_path);
+    audio_loading = true;
     audio_pending_action = pending_action;
-    {
-        const std::scoped_lock lock(audio_mutex);
-        audio_error.clear();
-        loaded_pcm.reset();
-        loaded_peaks.clear();
-        loaded_spectrum.clear();
-        loaded_spectrum_columns = 0;
-    }
-    audio_thread.submit([this, media_path](std::stop_token stop) {
-        auto fail = [this](std::string message) {
-            {
-                const std::scoped_lock lock(audio_mutex);
-                audio_error = std::move(message);
-            }
-            audio_failed.store(true);
-            audio_loading.store(false);
-        };
-        try {
-            vocsp::AudioBuffer buffer = vocsp::decode_audio(media_path, SliceProject::kEditRate);
-            if (buffer.empty()) {
-                fail("无法解码音频：" + media_path);
-                return;
-            }
-            if (stop.stop_requested()) { fail("已取消载入"); return; }
-            std::vector<float> peaks;
-            peaks = voc::compute_peaks(buffer.mono, 3000).values;
-            std::vector<float> spectrum_data;
-            int columns = 0;
-            audio::build_spectrum(buffer.mono, SliceProject::kEditRate, spectrum_data, columns, 12, stop);
-            if (stop.stop_requested()) { fail("已取消载入"); return; }
-            WavInfo info;
-            const bool has_info = wav_info(media_path, info);
-            auto pcm = SliceSamples::analyze(std::move(buffer.mono));
-            {
-                const std::scoped_lock lock(audio_mutex);
-                loaded_pcm = std::move(pcm);
-                loaded_peaks = std::move(peaks);
-                loaded_spectrum = std::move(spectrum_data);
-                loaded_spectrum_columns = columns;
-                loaded_spectrum_bands = 12;
-                if (has_info) {
-                    loaded_info.source_sample_rate = info.sample_rate;
-                    loaded_info.source_channels = info.channels;
-                    loaded_info.source_bits = info.bits;
-                    loaded_info.source_seconds = info.seconds;
-                } else {
-                    loaded_info.source_sample_rate = SliceProject::kEditRate;
-                    loaded_info.source_channels = 1;
-                    loaded_info.source_bits = 16;
-                    loaded_info.source_seconds = static_cast<double>(loaded_pcm->mono.size()) / SliceProject::kEditRate;
-                }
-            }
-            audio_ready.store(true);
-            audio_loading.store(false);
-        } catch (const std::exception& e) {
-            fail(std::string("载入音频失败：") + e.what());
+    decode_job.submit([media_path](std::stop_token stop) {
+        Decoded audio_data;
+        audio_data.identity = file_identity(media_path);
+        auto buffer = vocsp::decode_audio(media_path, SliceProject::kEditRate);
+        if (buffer.empty()) throw std::runtime_error("无法解码音频：" + media_path);
+        if (stop.stop_requested()) return audio_data;
+        audio_data.peaks = voc::compute_peaks(buffer.mono, 3000).values;
+        audio::build_spectrum(buffer.mono, SliceProject::kEditRate, audio_data.spectrum, audio_data.columns, 12, stop);
+        if (stop.stop_requested()) return audio_data;
+        WavInfo info;
+        auto& source = audio_data.info;
+        source.source_path = media_path;
+        if (wav_info(media_path, info)) {
+            source.source_sample_rate = info.sample_rate;
+            source.source_channels = info.channels;
+            source.source_bits = info.bits;
+            source.source_seconds = info.seconds;
+        } else {
+            source.source_sample_rate = SliceProject::kEditRate;
+            source.source_channels = 1;
+            source.source_bits = 16;
+            source.source_seconds = static_cast<double>(buffer.mono.size()) / SliceProject::kEditRate;
         }
+        audio_data.pcm = SliceSamples::analyze(std::move(buffer.mono));
+        return audio_data;
     });
 }
 
-void SliceWorkbenchPage::start_pending_audio_load() {
-    if (audio_loading.load()) return;
-    if (audio_next_reset_project) {
-        audio_next_reset_project = false;
-        reset_loaded_audio_state();
-    }
-    if (audio_next_path.empty()) return;
-    const std::string next = std::move(audio_next_path);
-    const int action = audio_next_action;
-    audio_next_path.clear();
-    audio_next_action = 0;
-    begin_audio_load(next, action);
-}
-
 void SliceWorkbenchPage::poll_audio_load() {
-    if (audio_failed.load()) {
-        audio_failed.store(false);
-        {
-            const std::scoped_lock lock(audio_mutex);
-            last_error = audio_error;
-        }
-        start_pending_audio_load();
+    if (!audio_loading) return;
+    auto result = decode_job.poll();
+    if (!result) return;
+    audio_loading = false;
+    const int action = std::exchange(audio_pending_action, 0);
+    if (!result->first) {
+        last_error = "载入音频失败：" + task_error(result->second);
         return;
     }
-    if (!audio_ready.load()) return;
-    audio_ready.store(false);
-    std::shared_ptr<const SliceSamples> pcm;
-    std::vector<float> peaks;
-    std::vector<float> spectrum_data;
-    int columns = 0;
-    int bands = 12;
-    {
-        const std::scoped_lock lock(audio_mutex);
-        pcm = std::move(loaded_pcm);
-        project.audio = loaded_info;
-        peaks = std::move(loaded_peaks);
-        spectrum_data = std::move(loaded_spectrum);
-        columns = loaded_spectrum_columns;
-        bands = loaded_spectrum_bands;
-    }
-    if (!pcm || pcm->mono.empty()) {
+    auto& decoded = *result->first;
+    if (!decoded.pcm || decoded.pcm->mono.empty()) {
         last_error = "音频解码结果为空";
         return;
     }
-    project.pcm = std::move(pcm);
-    source_identity = pending_identity;
-    peak_values = std::move(peaks);
+    project.pcm = std::move(decoded.pcm);
+    project.audio = std::move(decoded.info);
+    source_identity = decoded.identity;
+    peak_values = std::move(decoded.peaks);
     spectrum_levels.clear();
-    spectrum = std::move(spectrum_data);
-    spectrum_columns = columns;
-    spectrum_bands = bands;
-    project.audio.source_path = audio_path_pending;
+    spectrum = std::move(decoded.spectrum);
+    spectrum_columns = decoded.columns;
+    spectrum_bands = 12;
     if (project.character.empty()) project.character = character;
     if (project.raw_dir.empty()) project.raw_dir = raw_dir;
     if (!project.cuts.empty()) project.recheck();
@@ -630,16 +545,12 @@ void SliceWorkbenchPage::poll_audio_load() {
     view_span = std::max(kMinSpan, project.duration());
     playhead = 0.0;
     last_error.clear();
-    if (audio_next_path.empty() && !audio_next_reset_project) {
-        const int action = std::exchange(audio_pending_action, 0);
-        if (action == 1) start_asr_analysis();
-        if (action == 2) start_alignment();
-    }
-    start_pending_audio_load();
+    if (action == 1) start_asr_analysis();
+    if (action == 2) start_alignment();
 }
 
 void SliceWorkbenchPage::import_cuts(const std::string& path) {
-    if (path.empty() || audio_loading || asr_running || preprocess_running || model_->slice.running) return;
+    if (path.empty() || preparing_analysis || audio_loading || asr_running || preprocess_running || workflows.slice.running) return;
     importing = true;
     import_job.submit([path](std::stop_token) {
         SliceProject imported;
@@ -674,17 +585,24 @@ void SliceWorkbenchPage::reset_loaded_audio_state() {
     last_error.clear();
 }
 
-void SliceWorkbenchPage::clear_loaded_audio() {
-    // R18：目录/角色已切换，后台准备结果不再有效，先取消（代次校验仍会兜底丢弃迟到结果）。
-    prepare_job.cancel();
-    preparing_analysis = false;
-    if (audio_loading.load()) {
-        // 旧音频还在后台解码：等它结束后再清，不能从 UI 线程并发改 project。
-        audio_next_reset_project = true;
-        audio_next_path.clear();
-        audio_next_action = 0;
+void SliceWorkbenchPage::cancel_analysis() {
+    if (workflows.slice.running) {
+        workflows.cancel_slicing();
         return;
     }
+    if (preparing_analysis) prepare_job.cancel();
+    if (preprocess_running) preprocess_job.cancel();
+    if (asr_running) asr_job.cancel();
+    if (audio_loading) decode_job.cancel();
+    ++analysis_generation;
+    audio_pending_action = 0;
+    preparing_analysis = preprocess_running = asr_running = audio_loading = false;
+    was_analyzing = false;
+    last_analysis_summary = "分析已取消";
+}
+
+void SliceWorkbenchPage::clear_loaded_audio() {
+    cancel_analysis();
     reset_loaded_audio_state();
 }
 

@@ -1,7 +1,6 @@
 // 批量制包使用工作台任务面板与状态栏，切片参数在设置中统一管理。
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.longcat.workshop.voice_batch.page_factory;
 import voc.gui.platform;
@@ -33,11 +32,9 @@ WidgetStyle soft_button_style(float fs, Vec4 fill, Color32 text) {
 
 } // namespace
 
-FactoryPage::FactoryPage() = default;
-FactoryPage::~FactoryPage() = default;
 
-void FactoryPage::configure() {
-	auto& a = *model_;
+void FactoryPage::connect(voc::App& a, DialogService& dialogs) {
+	auto& root = ui.root();
 
 	// —— 制包表单——
 	setStretch(root["factoryParamsCard"_id], 1.0f);
@@ -60,10 +57,11 @@ void FactoryPage::configure() {
 			const std::string& dir = a.cfg.raw_dir;
 			return dir.empty() ? std::string("（未设置）") : dir;
 		};
-		raw.onBrowse = [&a] {
-			a.files.pick_folder([&a](const std::string& path) {
+		raw.onBrowse = [&dialogs, &a] {
+			dialogs.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.raw_dir = path;
+				a.dirty_settings = true;
 				a.toast("素材目录已更新");
 			}, "选择素材目录");
 		};
@@ -75,10 +73,11 @@ void FactoryPage::configure() {
 			const std::string& dir = a.cfg.voices_dir;
 			return dir.empty() ? std::string("（未设置）") : dir;
 		};
-		voices.onBrowse = [&a] {
-			a.files.pick_folder([&a](const std::string& path) {
+		voices.onBrowse = [&dialogs, &a] {
+			dialogs.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.cfg.voices_dir = path;
+				a.dirty_settings = true;
 				a.toast("输出音色库已更新");
 			}, "选择输出目录");
 		};
@@ -112,12 +111,10 @@ void FactoryPage::configure() {
 	}
 }
 
-void FactoryPage::draw(const Rect& r) {
-	if (!model_) return;
-	FactoryModel& a = *model_;
+void FactoryPage::refresh(const FactoryState& st, const AppConfig& config) {
+	auto& root = ui.root();
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
-	FactoryState& st = a.factory;
 
 	root.spacing = fs * 0.90f;
 	auto& paramsCard = root["factoryParamsCard"_id];
@@ -131,15 +128,15 @@ void FactoryPage::draw(const Rect& r) {
 	{
 		auto& presetRow = params["factoryPresetRow"_id];
 		apply_button_style(presetRow["factorySliceQuick"_id],
-			style_toggle(p, fs, a.cfg.slice_preset == "quick"), fs);
+			style_toggle(p, fs, config.slice_preset == "quick"), fs);
 		apply_button_style(presetRow["factorySliceStd"_id],
-			style_toggle(p, fs, a.cfg.slice_preset == "standard"), fs);
+			style_toggle(p, fs, config.slice_preset == "standard"), fs);
 		apply_button_style(presetRow["factorySliceHigh"_id],
-			style_toggle(p, fs, a.cfg.slice_preset == "high"), fs);
+			style_toggle(p, fs, config.slice_preset == "high"), fs);
 
 		auto& presetHint = params["factoryPresetHint"_id];
 		presetHint.text = std::string("当前：")
-			+ (a.cfg.slice_preset == "custom" ? "自定义" : AppConfig::slice_preset_label(a.cfg.slice_preset))
+			+ (config.slice_preset == "custom" ? "自定义" : AppConfig::slice_preset_label(config.slice_preset))
 			+ " · 生成完整音色包（含 profile.pt）";
 	}
 
@@ -173,8 +170,6 @@ void FactoryPage::draw(const Rect& r) {
 		auto& open = actions["factoryOpen"_id];
 		apply_button_style(open, soft_button_style(fs, p.hover, rgba(p.text_muted)), fs);
 	}
-
-	layout(root, r);
 }
 
 } // namespace voc::ui

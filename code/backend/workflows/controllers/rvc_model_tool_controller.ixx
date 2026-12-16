@@ -8,12 +8,11 @@ import voc.foundation.text;
 export namespace voc {
 
 // RVC 模型工具（merge / extract-small / 模型信息 / 修改说明）后台运行状态
-// （UI 直接读写 shown/lines 等展示字段，与旧 App::rvc_tool 字段类型/默认值一致）。
+// （UI 直接读写 progress/lines 等展示字段，与旧 App::rvc_tool 字段类型/默认值一致）。
 struct RvcToolState {
 	bool running = false;
 	std::string phase = "待命";
 	float progress = 0.0f;
-	float shown = 0.0f;
 	bool done = false;
 	bool failed = false;
 	std::string error;

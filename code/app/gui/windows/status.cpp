@@ -21,7 +21,7 @@ struct BarState {
     std::size_t outputs = 0;
 };
 
-BarState current_status(MainWindow& owner) {
+BarState current_status(Workbench& owner) {
     auto& a = owner.workflows;
     const auto page = owner.current_page();
     const auto& p = pal();
@@ -36,7 +36,7 @@ BarState current_status(MainWindow& owner) {
         if (a.run.active()) {
             s.busy = true;
             s.dot = rgba(p.accent);
-            s.progress = std::clamp(a.run.shown, 0.0f, 1.0f);
+            s.progress = std::clamp(owner.progress.synthesis, 0.0f, 1.0f);
             s.text = "生成中";
             if (a.run.chunks > 0) s.text += " · 第 " + std::to_string(a.run.chunk) + " / " + std::to_string(a.run.chunks) + " 段";
         } else if (a.engine.loading()) {
@@ -72,7 +72,7 @@ BarState current_status(MainWindow& owner) {
     case screen::Results: {
         const auto& output = page == screen::Results ? owner.pages().results : owner.module_output();
         s.dot = rgba(p.success);
-        s.outputs = std::ranges::count_if(a.results, [&output](const auto& item) { return output.shows(item); });
+        s.outputs = output.visible.size();
         s.text = "生成记录 " + std::to_string(s.outputs) + " 条";
         if (a.clip_playing && std::ranges::any_of(a.results, [&a, &output](const auto& item) {
                 return item.path == a.clip_path && output.shows(item);
@@ -133,7 +133,7 @@ BarState current_status(MainWindow& owner) {
             if (rvc.active()) {
                 s.busy = true;
                 s.dot = rgba(p.accent);
-                s.progress = std::clamp(rvc.shown, 0.0f, 1.0f);
+                s.progress = std::clamp(owner.progress.conversion, 0.0f, 1.0f);
                 s.text = rvc.phase;
             } else if (rvc.failed) {
                 s.dot = rgba(p.danger);
@@ -152,7 +152,7 @@ BarState current_status(MainWindow& owner) {
             if (tool.active()) {
                 s.busy = true;
                 s.dot = rgba(p.accent);
-                s.progress = std::clamp(tool.shown, 0.0f, 1.0f);
+                s.progress = std::clamp(owner.progress.tools, 0.0f, 1.0f);
                 s.text = "模型工具 · " + tool.phase;
             } else if (tool.failed) {
                 s.dot = rgba(p.danger);
@@ -201,7 +201,7 @@ BarState current_status(MainWindow& owner) {
         if (train.active()) {
             s.busy = true;
             s.dot = rgba(p.accent);
-            s.progress = std::clamp(train.shown, 0.0f, 1.0f);
+            s.progress = std::clamp(owner.progress.training, 0.0f, 1.0f);
             s.text = "训练中 · " + train.phase;
             if (train.epochs > 0) s.text += " · 第 " + std::to_string(train.epoch) + " / " + std::to_string(train.epochs) + " 轮";
         } else if (train.failed) {
@@ -231,7 +231,7 @@ BarState current_status(MainWindow& owner) {
                 s.dot = rgba(p.accent);
                 s.text = g.phase_text.empty() ? "正在合成" : g.phase_text;
                 if (g.chunks > 0 && g.chunk > 0) s.text += " · 第 " + std::to_string(g.chunk) + " / " + std::to_string(g.chunks) + " 段";
-                s.progress = std::clamp(g.shown, 0.0f, 1.0f);
+                s.progress = std::clamp(owner.progress.gsv, 0.0f, 1.0f);
             } else if (g.failed) {
                 s.dot = rgba(p.danger);
                 s.text = "合成失败";
@@ -241,7 +241,7 @@ BarState current_status(MainWindow& owner) {
                 char line[192];
                 std::snprintf(line, sizeof(line), "合成完成 · %.1fs · 用时 %.1fs", g.audio_seconds, g.elapsed());
                 s.text = line;
-                s.progress = std::clamp(g.shown, 0.0f, 1.0f);
+                s.progress = std::clamp(owner.progress.gsv, 0.0f, 1.0f);
             } else {
                 s.dot = g.loaded ? rgba(p.warning) : rgba(p.text_dim);
                 s.text = g.loaded ? "GSV 就绪 · 填好文本后开始生成" : "GSV 待命 · 首次生成会自动加载模型";
@@ -278,7 +278,7 @@ BarState current_status(MainWindow& owner) {
 
 } // namespace
 
-void MainWindow::sync_status(float width) {
+void Workbench::sync_status(float width) {
     auto& app = workflows;
     const auto state = current_status(*this);
     auto& status = window["status"_id];

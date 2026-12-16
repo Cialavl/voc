@@ -1,6 +1,5 @@
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.platform;
 import voc.gui.main_window;
@@ -19,16 +18,16 @@ void sync_client_minimum(Mk::WindowCore& host) {
     if (minimum != host.minimumClientSize()) host.setMinimumClientSize(minimum);
 }
 }
-MainWindow::MainWindow() {
+Workbench::Workbench() {
     workflows.init([this] { hooks_.apply(workflows); });
 }
 
-MainWindow::~MainWindow() {
+Workbench::~Workbench() {
     workflows.shutdown();
 }
 
-void MainWindow::attach(Mk::Window<MainWindow>& owner) {
-    annotation.bind_main(&owner);
+void Workbench::attach(Mk::Window<Workbench>& owner) {
+    annotation.bind_main(owner);
     auto finished = owner.endpoint<RvcTrainingFinished>();
     workflows.rvc_train_runner.set_completion_signal([finished, id = owner.id()]() noexcept {
         if (!finished.post({}))
@@ -37,7 +36,7 @@ void MainWindow::attach(Mk::Window<MainWindow>& owner) {
     });
 }
 
-void MainWindow::init() {
+void Workbench::init() {
     auto& app = workflows;
     auto& host = window.host();
     host.setScalePolicy({.designFontSize = kDesignFontSize, .userScale = app.cfg.font_scale});
@@ -68,13 +67,12 @@ void MainWindow::init() {
         closing_ = true;
         workflows.rvc_train_runner.set_completion_signal({});
         mk::setMonoFontProvider({});
-        set_native_window(0);
+        appearance.bind(0);
         if (!layout_path_.empty()) window.host().saveLayout(layout_path_);
         pages_.reset();
     });
-    set_native_window(host.nativeWindowHandle());
-    apply_native_window_theme(app.cfg.light_theme);
-    apply_window_icon();
+    appearance.bind(host.nativeWindowHandle());
+    appearance.apply_theme(app.cfg.light_theme);
 
     font_scale_ = app.cfg.font_scale;
     window.onFrame([this] { refresh(); });
@@ -88,12 +86,13 @@ void MainWindow::init() {
     footer["task"_id].text = app.status.empty() ? "正在读取工作区" : app.status;
 }
 
-void MainWindow::configure_pages() {
+void Workbench::configure_pages() {
     if (pages_ || configure_failed_) return;
     try {
         auto& book = window["body"_id]["content"_id]["book"_id];
         pages_.emplace(catalog_ui::configure(book, indices_));
         module_output().configure();
+        window.events().emit(WorkspaceReady{});
         pages().studio.onLibrary = [this] { select_page(screen::Library); };
         pages().studio.onResults = [this] { open(longcat_output); };
         pages().studio.onModelSettings = [this] {
@@ -107,6 +106,10 @@ void MainWindow::configure_pages() {
         bind_actions();
         if (const auto filter = env_utf8("VOC_GUI_RESULTS_FILTER"); !filter.empty()) pages().results.filter = filter;
         if (auto view = env_utf8("VOC_GUI_GSV_VIEW"); !view.empty()) pages().gsv.select_view(std::atoi(view.c_str()));
+        if (auto editor = env_utf8("VOC_GUI_GSV_TEXT_EDITOR"); !editor.empty())
+            pages().gsv.synth_tab_ = std::atoi(editor.c_str()) != 0;
+        if (auto tool = env_utf8("VOC_GUI_GSV_DATA_TOOL"); !tool.empty())
+            pages().gsv.data_tool = static_cast<GsvPage::DataTool>(std::clamp(std::atoi(tool.c_str()), 0, 5));
         if (auto tab = env_utf8("VOC_GUI_RVC_TAB"); !tab.empty())
             pages().conversion.tab_index = std::clamp(std::atoi(tab.c_str()), 0, 3);
         if (auto start = env_utf8("VOC_GUI_START_PAGE"); !start.empty()) select_page(std::atoi(start.c_str()));
@@ -121,15 +124,18 @@ void MainWindow::configure_pages() {
     }
 }
 
-void MainWindow::onMessage(RvcTrainingFinished) {
+void Workbench::onMessage(RvcTrainingFinished) {
     workflows.poll_rvc_train();
     window.requestFrame();
 }
 
-void MainWindow::refresh() {
+void Workbench::refresh() {
     if (closing_ || !window.valid()) return;
     auto& app = workflows;
-    dispatch_task_updates(app, ready() ? current_page() : screen::Studio, mk::metrics::deltaTime());
+    const auto page = ready() ? current_page() : screen::Studio;
+    const float previous_load = app.engine.progress, previous_run = progress.synthesis;
+    app.poll(page == screen::Studio || page == screen::Settings || page == screen::Gsv);
+    progress.update(app, mk::metrics::deltaTime());
     auto& footer = window["status"_id];
     if (app.config_loading() || app.cfg.root.empty()) {
         const bool loading = app.config_loading();
@@ -148,20 +154,22 @@ void MainWindow::refresh() {
             return;
         }
     }
+    pages().studio.invalidate_progress(previous_load, previous_run);
     hooks_.poll(app, pages().results.filter);
     if (is_light_theme() != app.cfg.light_theme) {
-        set_palette_for(app.cfg.light_theme);
         const auto theme = make_theme(app.cfg.light_theme, window.host().fontSize());
         window.events().emit(Mk::ThemeChanged{theme});
         window.host().setTheme(theme);
-        apply_native_window_theme(app.cfg.light_theme);
+        appearance.apply_theme(app.cfg.light_theme);
     }
     if (font_scale_ != app.cfg.font_scale) {
         font_scale_ = app.cfg.font_scale;
         window.host().setScalePolicy({.designFontSize = kDesignFontSize, .userScale = font_scale_});
-        annotation.sync_scale();
+        annotation.sync_scale(*window.host().scalePolicy());
     }
     sync_client_minimum(window.host());
+    if (current_page() != screen::Slices) pages_->editor.leave_preview();
+    pages_->editor.update();
     pages_->gsv.annotation_panel.poll_editor();
     const auto bounds = window.contentRect();
     const auto fs = mk::metrics::fontSize();
@@ -171,7 +179,7 @@ void MainWindow::refresh() {
     if (!app.catalog_ready()) window.requestFrame();
 }
 
-void MainWindow::show_help() {
+void Workbench::show_help() {
     window["body"_id]["notices"_id].help.open = true;
 }
 

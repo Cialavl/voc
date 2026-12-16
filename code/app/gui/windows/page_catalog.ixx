@@ -1,7 +1,6 @@
 export module voc.gui.page_catalog;
 import std;
 import mkui;
-export import voc.gui.page_models;
 export import voc.gui.components;
 export import voc.gui.pages.gsv.synthesis;
 export import voc.gui.pages.longcat.clone.page_studio;
@@ -21,7 +20,7 @@ namespace voc::ui {
 
 inline constexpr float kDesignFontSize = 16.f;
 
-// 仅借用需要跨页操作的面板；所有页面均由 PageBook 所在的窗口拥有。
+// 目录、快捷键和状态栏借用页簿中的实例，不复制页面数据。
 struct Pages {
     StudioPage& studio;
     LibraryPage& library;
@@ -29,6 +28,8 @@ struct Pages {
     GsvPage& gsv;
     RvcPage& conversion;
     TrainPage& training;
+    RealtimePage& realtime;
+    FactoryPage& factory;
     ResultsPage& results;
     LogPage& log;
     SettingsPage& settings;
@@ -37,66 +38,41 @@ struct Pages {
 namespace catalog_ui {
 using namespace Mk::ui;
 
-// 带自绘和动态布局的页面在控件树中原位构造，线程、回调及控件地址保持稳定。
-// MKUI 挂载时连接业务对象。异步配置返回后才读取路径、选择预设和启动扫描。
-template<class Surface>
-struct WorkPage {
-    Mk::View<WorkPage> ui;
-    static Surface make_surface() { return Surface{}; }
-    auto layout() { return customWidget("surface"_id, make_surface); }
-
-    void connect(typename Surface::Model& model) requires (!std::same_as<Surface, GsvPage>) {
-        ui.root().model_ = &model;
-    }
-
-    void connect(SynthesisModel& synthesis, GsvTrainingModel& training, AnnotationEditor& editor)
-        requires std::same_as<Surface, GsvPage> {
-        auto& page = ui.root();
-        page.model_ = &synthesis;
-        page.training = &training;
-        page.annotation = &editor;
-    }
-};
-
-template<class Panel, mk::FixedString Key, class... Services>
-auto workPage(mk::IdTag<Key> key, std::string title, Services&... services) {
-    return page(key, std::move(title), overlay("area"_id).margin(0).children(
-        component("panel"_id, WorkPage<Panel>{}).connect(services...)));
-}
-
-inline auto outputUI(ResultsModel& results) {
-    return overlay("moduleOutput"_id).margin(0).children(
-        component("panel"_id, WorkPage<ResultsPage>{}).connect(results));
+// 动态分栏、时间轴和弹窗按分配到的实际矩形排版，工厂只在装配时调用一次。
+inline auto outputUI(voc::App& app) {
+    return customWidget("moduleOutput"_id, [&app] { return ResultsPage{app}; });
 }
 
 inline auto layout(auto& owner) {
+    auto& app = owner.workflows;
+    auto& files = owner.files;
     return pageBook("book"_id).pages(
         pageGroup("longcat"_id, "龙猫").pages(
-            workPage<StudioPage>("studio"_id, "声音克隆", owner.studio),
-            workPage<LibraryPage>("library"_id, "音色库", owner.library),
-            workPage<SliceWorkbenchPage>("editor"_id, "切片编辑", owner.slices),
-            workPage<FactoryPage>("factory"_id, "批量音色包", owner.factory)),
+            page("studio"_id, "声音克隆", customWidget("editor"_id, [&] { return StudioPage{app, files, owner.progress.synthesis}; })),
+            page("library"_id, "音色库", customWidget("voices"_id, [&] { return LibraryPage{app}; })),
+            page("editor"_id, "切片编辑", customWidget("timeline"_id, [&] { return SliceWorkbenchPage{app, files, owner.appearance}; })),
+            page("factory"_id, "批量音色包", component("batch"_id, FactoryPage{}).connect(app, files))),
         pageGroup("gsv"_id, "GSV").pages(
-            workPage<GsvPage>("synthesis"_id, "语音工作台", owner.synthesis, owner.gsv_training, owner.annotation)),
+            page("synthesis"_id, "语音工作台", customWidget("studio"_id,
+                [&] { return GsvPage{app, files, owner.annotation}; }))),
         pageGroup("rvc"_id, "RVC").pages(
-            workPage<RvcPage>("conversion"_id, "变声工具", owner.conversion),
-            workPage<RealtimePage>("realtime"_id, "实时变声", owner.realtime),
-            workPage<TrainPage>("training"_id, "训练", owner.training)),
+            page("conversion"_id, "变声工具", component("convert"_id, RvcPage{app, files})),
+            page("realtime"_id, "实时变声", component("live"_id, RealtimePage{app, files})),
+            page("training"_id, "训练", component("train"_id, TrainPage{app, files}))),
         pageGroup("workspace"_id, "工作区").pages(
-            workPage<ResultsPage>("results"_id, "输出", owner.results),
-            page("log"_id, "运行日志", overlay("area"_id).margin(0).children(
-                component("panel"_id, LogPage{}).connect(owner.log(), owner.feedback()))),
-            workPage<SettingsPage>("settings"_id, "设置", owner.settings)));
+            page("results"_id, "输出", customWidget("history"_id, [&] { return ResultsPage{app}; })),
+            page("log"_id, "运行日志", component("logs"_id, LogPage{}).connect(owner.log(), owner.feedback())),
+            page("settings"_id, "设置", customWidget("preferences"_id, [&] { return SettingsPage{app, files}; }))));
 }
 
 // 页簿编号由声明顺序决定。读取每个组件的目标编号，避免维护第二份目录。
 inline Pages configure(auto& book, std::array<int, screen::Count>& indices) {
-    auto unpack = []<class Panel>(Panel& panel) -> auto& {
-        if constexpr (std::same_as<Panel, LogPage>) return panel;
-        else return panel.ui.root();
+    auto unpack = [](auto& entry) -> auto& {
+        if constexpr (requires { entry.root.panelObject(); }) return entry.root.panelObject();
+        else return *entry.root.value;
     };
     auto panels = std::apply([&](auto&... groups) {
-        auto members = [&](auto&... entries) { return std::tie(unpack(entries.root["panel"_id])...); };
+        auto members = [&](auto&... entries) { return std::tie(unpack(entries)...); };
         return std::tuple_cat(std::apply(members, groups.children)...);
     }, book.pages);
     static_assert(std::tuple_size_v<decltype(panels)> == screen::Count);
@@ -108,6 +84,7 @@ inline Pages configure(auto& book, std::array<int, screen::Count>& indices) {
     std::apply([&](auto&... panel) { (prepare(panel), ...); }, panels);
     return {std::get<StudioPage&>(panels), std::get<LibraryPage&>(panels), std::get<SliceWorkbenchPage&>(panels),
             std::get<GsvPage&>(panels), std::get<RvcPage&>(panels), std::get<TrainPage&>(panels),
+            std::get<RealtimePage&>(panels), std::get<FactoryPage&>(panels),
             std::get<ResultsPage&>(panels), std::get<LogPage&>(panels), std::get<SettingsPage&>(panels)};
 }
 } // namespace catalog_ui

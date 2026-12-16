@@ -2,7 +2,6 @@ export module voc.gui.pages.gsv.data_tools.annotation.page_gsv_annotation;
 import std;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
-import voc.gui.page_models;
 export import voc.gui.annotation_window;
 export import voc.gui.components;
 export import voc.gui.shared_page_layout_templates.form_with_results;
@@ -36,25 +35,29 @@ inline auto layout() {
 
 class GsvAnnotationPanel {
 public:
-    void bind(DataFiles& app, AnnotationEditor& editor);
+    GsvAnnotationPanel(voc::App& app, AnnotationEditor& editor, AnnotationDialog& prompt) : app_(app), editor_(editor), write_back_(prompt) {}
+    Mk::View<GsvAnnotationPanel> ui;
+    auto layout() { return gsv_annotation_ui::layout(); }
+    void connect(DialogService& dialogs) {
+        ready_ = ui.events().on<WorkspaceReady>([this, &dialogs](const auto&) { configure(dialogs); });
+    }
     void open_review(const std::string& manifest);
     void poll(const std::string& asr_manifest);
     void poll_editor();
-    AnnotationEditor& editor() { return *editor_; }
+    AnnotationEditor& editor() { return editor_; }
     void draw(const Rect& rect, const std::string& asr_manifest);
     const std::string& saved_manifest() const { return saved_; }
     const std::string& input_manifest() const { return input_; }
 
-    void visitChildren(auto visit) { visit(panel_); visit(write_back_); }
-
 private:
-    decltype(Mk::ui::part(gsv_annotation_ui::layout())) panel_{gsv_annotation_ui::layout()};
-    DataFiles* app_{};
+    void configure(DialogService& dialogs);
+    Mk::EventSubscription ready_;
+    voc::App& app_;
     std::string input_, output_, saved_, status_;
     bool manual_input_ = false;
     std::string editor_project_, editor_input_, editor_output_;
-    AnnotationEditor* editor_{};
-    AnnotationDialog write_back_{annotationDialogUI()};
+    AnnotationEditor& editor_;
+    AnnotationDialog& write_back_;
 
     void open_editor(bool in_place);
 };

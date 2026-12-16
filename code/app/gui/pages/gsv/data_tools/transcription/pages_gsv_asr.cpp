@@ -1,6 +1,5 @@
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.gsv.data_tools.transcription.page_gsv_asr;
 import voc.gui.pages.gsv.gsv_i18n;
@@ -26,50 +25,50 @@ const char* const kSizeLabels[] = {gsv_caption("自选"), "medium", "medium.en",
 const char* const kPrecisionLabels[] = {gsv_caption("自动"), "FP32", "FP16", "INT8"};
 constexpr const char* kPrecisionValues[] = {"auto", "float32", "float16", "int8"};
 
-void folder_row(auto& row, DataFiles& app, const char* title, std::string& path, bool open) {
+void folder_row(auto& row, voc::App& app, DialogService& dialogs, const char* title, std::string& path, bool open) {
     row.label = title;
     row.valueFn = [&path] { return path; };
     row.showOpen = open;
     row.onOpen = [&app, &path] { open_path(app, path); };
-    row.onBrowse = [&app, title, &path] {
-        app.files.pick_folder([&path](const std::string& value) { if (!value.empty()) path = value; }, title);
+    row.onBrowse = [&dialogs, title, &path] {
+        dialogs.pick_folder([&path](const std::string& value) { if (!value.empty()) path = value; }, title);
     };
 }
 
-void model_row(DataFiles& app, auto& row, const char* title, std::string& path, const char* pattern) {
+void model_row(voc::App& app, DialogService& dialogs, auto& row, const char* title, std::string& path, const char* pattern) {
     row.label = title;
     row.valueFn = [&path] { return path; };
     row.showOpen = false;
-    row.onBrowse = [&app, title, pattern, &path] {
-        app.files.pick_file([&path](const std::string& value) { if (!value.empty()) path = value; },
+    row.onBrowse = [&dialogs, title, pattern, &path] {
+        dialogs.pick_file([&path](const std::string& value) { if (!value.empty()) path = value; },
                             title, {{title, pattern}, {gsv_caption("所有文件"), "*.*"}});
     };
 }
 
 } // namespace
 
-void GsvAsrPanel::bind(DataFiles& app) {
-    app_ = &app;
+void GsvAsrPanel::configure(DialogService& dialogs) {
+    auto& app = app_;
     model_ = app.cfg.whisper_model;
     funasr_models_ = vocsp::default_gsv_asr_options().funasr_models;
     output_ = path_join(path_join(app.cfg.output_dir, "gsv"), "asr");
     vad_ = app.cfg.vad_model;
     languages_ = vocsp::whisper_languages();
     use_vad_ = !vad_.empty();
-    auto& form = panel_["asrScroll"_id]["asrForm"_id];
+    auto& form = ui["asrScroll"_id]["asrForm"_id];
     auto& title = form["title"_id];
     title.title = gsv_caption("语音识别", "语音识别");
     title.subtitle = gsv_caption("转写目录中的音频并生成 GPT-SoVITS .list 标注清单。");
-    folder_row(form["input"_id], *app_, gsv_caption("输入音频目录", "输入待处理音频文件夹路径"), input_, false);
-    folder_row(form["output"_id], *app_, gsv_caption("清单输出目录", "输出文件夹路径"), output_, true);
-    folder_row(form["funasrModel"_id], *app_, gsv_caption("FunASR GGUF 权重目录"), funasr_models_, false);
-    model_row(*app_, form["model"_id], gsv_caption("Whisper GGML 权重"), model_, "*.bin");
+    folder_row(form["input"_id], app, dialogs, gsv_caption("输入音频目录", "输入待处理音频文件夹路径"), input_, false);
+    folder_row(form["output"_id], app, dialogs, gsv_caption("清单输出目录", "输出文件夹路径"), output_, true);
+    folder_row(form["funasrModel"_id], app, dialogs, gsv_caption("FunASR GGUF 权重目录"), funasr_models_, false);
+    model_row(app, dialogs, form["model"_id], gsv_caption("Whisper GGML 权重"), model_, "*.bin");
     auto& ct2 = form["ct2Model"_id];
     ct2.label = gsv_caption("CTranslate2 权重目录");
     ct2.valueFn = [this] { return ct2_path(); };
     ct2.showOpen = false;
-    ct2.onBrowse = [this] {
-        app_->files.pick_folder([this](const std::string& value) {
+    ct2.onBrowse = [this, &dialogs] {
+        dialogs.pick_folder([this](const std::string& value) {
             if (value.empty()) return;
             ct2_model_ = value;
             size_ = 0;
@@ -85,7 +84,7 @@ void GsvAsrPanel::bind(DataFiles& app) {
     assign_combo(backends["backend"_id], kBackendLabels, backend_);
     assign_combo(backends["size"_id], kSizeLabels, size_);
     assign_combo(backends["precision"_id], kPrecisionLabels, precision_);
-    model_row(*app_, form["vad"_id], gsv_caption("Silero VAD 权重"), vad_, "*.jit;*.pt");
+    model_row(app, dialogs, form["vad"_id], gsv_caption("Silero VAD 权重"), vad_, "*.jit;*.pt");
     auto& params = form["asrParameters"_id];
     language_labels_.reserve(languages_.size());
     for (const auto& code : languages_) language_labels_.push_back(code == "auto" ? gsv_caption("自动识别") : code.c_str());
@@ -110,11 +109,11 @@ void GsvAsrPanel::bind(DataFiles& app) {
     manifest.label = gsv_caption("最近生成的清单");
     manifest.valueFn = [this] { return last_manifest(); };
     manifest.showBrowse = false;
-    manifest.onOpen = [this] { open_path(*app_, path_parent(last_manifest())); };
+    manifest.onOpen = [this] { open_path(app_, path_parent(last_manifest())); };
 }
 
 std::string GsvAsrPanel::last_manifest() const {
-    return job_.snapshot().manifest;
+    return job_->snapshot().manifest;
 }
 
 std::string GsvAsrPanel::ct2_path() const {
@@ -133,17 +132,17 @@ void GsvAsrPanel::start() {
         .ct2_model = backend_ == 1 ? ct2_path() : "", .precision = kPrecisionValues[backend_ == 1 ? precision_ : 0],
         .ct2_preset = backend_ == 1 && size_ > 0 ? kSizeLabels[size_] : "",
         .funasr_variant = use_funasr ? (backend_ == 2 ? "nano" : "paraformer") : "", .funasr_models = funasr_models_};
-    job_.start(std::move(request));
+    job_->start(std::move(request));
 }
 
-void GsvAsrPanel::cancel() { job_.cancel(); }
+void GsvAsrPanel::cancel() { job_->cancel(); }
 
 void GsvAsrPanel::draw(const Rect& rect) {
-    const auto state = job_.snapshot();
+    const auto state = job_->snapshot();
     if (state.running) requestFrame();
     const float fs = metrics::fontSize();
-    style_card(panel_, fs);
-    auto& scroll = panel_["asrScroll"_id];
+    style_card(ui.root(), fs);
+    auto& scroll = ui["asrScroll"_id];
     scroll.height = std::max(0.0f, rect.h - 2.0f * fs);
     scroll.border = false;   // 外层已有 Card，避免卡片里再套一圈边框
     scroll.padding = {fs * 0.6f, fs * 0.4f};
@@ -195,7 +194,7 @@ void GsvAsrPanel::draw(const Rect& rect) {
     if (!state.last_error.empty()) message += "\n" + state.last_error;
     status.text = std::move(message);
     setVisible(form["manifest"_id], !state.manifest.empty());
-    layout(panel_, rect);
+    Mk::wg2::layout(ui.root(), rect);
 }
 
 } // namespace voc::ui

@@ -2,7 +2,6 @@ export module voc.gui.pages.gsv.data_tools.slicing.page_gsv_slice;
 import std;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
-import voc.gui.page_models;
 export import gsv;
 export import voc.gui.components;
 export import voc.gui.shared_page_layout_templates.form_with_results;
@@ -51,21 +50,25 @@ inline auto layout() {
 } // namespace gsv_slice_ui
 
 struct GsvSlicePanel {
-	void bind(DataFiles& app);
+	explicit GsvSlicePanel(voc::App& app) : app_(app) {}
+    Mk::View<GsvSlicePanel> ui;
+    auto layout() { return gsv_slice_ui::layout(); }
+    void connect(DialogService& dialogs) {
+        ready_ = ui.events().on<WorkspaceReady>([this, &dialogs](const auto&) { configure(dialogs); });
+    }
 	void draw(const Rect& rect);
 
-    void visitChildren(auto visit) { visit(panel_); }
-
 private:
-	decltype(Mk::ui::part(gsv_slice_ui::layout())) panel_{gsv_slice_ui::layout()};
-	DataFiles* app_{};
+	void configure(DialogService& dialogs);
+    Mk::EventSubscription ready_;
+	voc::App& app_;
 	std::string input_;
 	std::string output_;
 	gsv::train::SliceOptions options_;
 	float peak_ = 0.9f;
 	float alpha_ = 0.25f;
 
-	DataJob job_;
+	std::unique_ptr<DataJob> job_ = std::make_unique<DataJob>();
 
 	void start();
 	void cancel();

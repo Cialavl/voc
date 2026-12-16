@@ -1,6 +1,5 @@
 import std;
 import mkui;
-import voc.gui.page_models;
 import gsv;
 import voc.gui.annotation_window;
 import voc.gui.pages.gsv.data_tools.annotation.page_gsv_annotation;
@@ -15,11 +14,10 @@ using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;
 
-void GsvAnnotationPanel::bind(DataFiles& app, AnnotationEditor& editor) {
-    app_ = &app;
+void GsvAnnotationPanel::configure(DialogService& dialogs) {
+    auto& app = app_;
     output_ = path_join(path_join(app.cfg.output_dir, "gsv"), "annotation");
-    editor_ = &editor;
-    auto& form = panel_["annotationScroll"_id]["annotationForm"_id];
+    auto& form = ui["annotationScroll"_id]["annotationForm"_id];
     auto& title = form["title"_id];
     title.title = gsv_caption("标注校对", "语音文本校对标注工具");
     title.subtitle = gsv_caption("试听、编辑文本、拆分或合并音频后保存新清单。");
@@ -28,8 +26,8 @@ void GsvAnnotationPanel::bind(DataFiles& app, AnnotationEditor& editor) {
     input.openLabel = gsv_caption("用识别");
     input.valueFn = [this] { return input_; };
     input.onOpen = [this] { manual_input_ = false; };
-    input.onBrowse = [this] {
-        app_->files.pick_file([this](const std::string& value) {
+    input.onBrowse = [this, &dialogs] {
+        dialogs.pick_file([this](const std::string& value) {
             if (value.empty()) return;
             manual_input_ = true;
             input_ = value;
@@ -38,9 +36,9 @@ void GsvAnnotationPanel::bind(DataFiles& app, AnnotationEditor& editor) {
     auto& output = form["output"_id];
     output.label = gsv_caption("新清单输出目录", "输出文件夹路径");
     output.valueFn = [this] { return output_; };
-    output.onOpen = [this] { open_path(*app_, output_); };
-    output.onBrowse = [this] {
-        app_->files.pick_folder([this](const std::string& value) { if (!value.empty()) output_ = value; }, gsv_caption("选择标注输出目录"));
+    output.onOpen = [this] { open_path(app_, output_); };
+    output.onBrowse = [this, &dialogs] {
+        dialogs.pick_folder([this](const std::string& value) { if (!value.empty()) output_ = value; }, gsv_caption("选择标注输出目录"));
     };
     form["edit"_id].onClick([this] { open_editor(false); });
     form["writeBack"_id].onClick([this] { write_back_.open = true; });
@@ -48,11 +46,11 @@ void GsvAnnotationPanel::bind(DataFiles& app, AnnotationEditor& editor) {
     saved.label = gsv_caption("已保存的清单");
     saved.valueFn = [this] { return saved_; };
     saved.showBrowse = false;
-    saved.onOpen = [this] { open_path(*app_, path_parent(saved_)); };
+    saved.onOpen = [this] { open_path(app_, path_parent(saved_)); };
 }
 
 void GsvAnnotationPanel::open_review(const std::string& manifest) {
-    if (editor_->busy() || manifest.empty()) return;
+    if (editor_.busy() || manifest.empty()) return;
     manual_input_ = true;
     input_ = manifest;
     saved_.clear();
@@ -60,12 +58,12 @@ void GsvAnnotationPanel::open_review(const std::string& manifest) {
 }
 
 void GsvAnnotationPanel::open_editor(bool in_place) {
-    if (editor_->busy()) return;
+    if (editor_.busy()) return;
     editor_input_ = input_;
     editor_output_ = output_;
-    editor_project_ = app_->cfg.gsv_root;
+    editor_project_ = app_.cfg.gsv_root;
     try {
-        editor_->open(input_, output_, in_place);
+        editor_.open(input_, output_, in_place);
         status_ = gsv_caption("正在校对标注");
     } catch (const std::exception& error) {
         status_ = error.what();
@@ -77,17 +75,17 @@ void GsvAnnotationPanel::poll(const std::string& asr_manifest) {
         input_ = asr_manifest;
         saved_.clear();
     }
-    if (editor_project_ != app_->cfg.gsv_root || editor_input_ != input_ || editor_output_ != output_)
+    if (editor_project_ != app_.cfg.gsv_root || editor_input_ != input_ || editor_output_ != output_)
         saved_.clear();
 }
 
 void GsvAnnotationPanel::poll_editor() {
-    if (!editor_->busy()) return;
+    if (!editor_.busy()) return;
     try {
-        auto result = editor_->poll();
+        auto result = editor_.poll();
         if (!result) return;
         status_.clear();
-        if (editor_project_ != app_->cfg.gsv_root || editor_input_ != input_ || editor_output_ != output_) return;
+        if (editor_project_ != app_.cfg.gsv_root || editor_input_ != input_ || editor_output_ != output_) return;
         if (!result->empty()) {
             saved_ = std::move(*result);
             status_ = gsv_caption("已保存标注");
@@ -96,14 +94,14 @@ void GsvAnnotationPanel::poll_editor() {
         }
     } catch (const std::exception& error) {
         status_ = error.what();
-        app_->toast(status_);
+        app_.toast(status_);
     }
 }
 
 void GsvAnnotationPanel::draw(const Rect& rect, const std::string& asr_manifest) {
     const float fs = metrics::fontSize();
-    style_card(panel_, fs);
-    auto& scroll = panel_["annotationScroll"_id];
+    style_card(ui.root(), fs);
+    auto& scroll = ui["annotationScroll"_id];
     scroll.height = std::max(0.0f, rect.h - 2.0f * fs);
     scroll.border = false;   // 外层已有 Card，避免卡片里再套一圈边框
     scroll.padding = {fs * 0.6f, fs * 0.4f};
@@ -111,15 +109,15 @@ void GsvAnnotationPanel::draw(const Rect& rect, const std::string& asr_manifest)
     form.spacing = fs * 0.55f;
     auto& input = form["input"_id];
     input.showOpen = !asr_manifest.empty() && manual_input_;
-    setEnabled(input, !editor_->busy());
-    setEnabled(form["output"_id], !editor_->busy());
-    setEnabled(form["edit"_id], !editor_->busy() && !input_.empty() && !output_.empty());
-    setEnabled(form["writeBack"_id], !editor_->busy() && !input_.empty());
+    setEnabled(input, !editor_.busy());
+    setEnabled(form["output"_id], !editor_.busy());
+    setEnabled(form["edit"_id], !editor_.busy() && !input_.empty() && !output_.empty());
+    setEnabled(form["writeBack"_id], !editor_.busy() && !input_.empty());
     form["status"_id].text = status_;
     setVisible(form["saved"_id], !saved_.empty());
     apply_button_style(form["edit"_id], style_primary(pal(), fs), fs);
     apply_button_style(form["writeBack"_id], style_secondary(pal(), fs), fs);
-    layout(panel_, rect);
+    Mk::wg2::layout(ui.root(), rect);
     if (draw_annotation_dialog(write_back_, true) == AnnotationPrompt::Choice::Accept) open_editor(true);
 }
 

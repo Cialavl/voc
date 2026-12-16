@@ -1,6 +1,5 @@
 import std;
 import mkui;
-import voc.gui.page_models;
 import gsv;
 import voc.gui.pages.gsv.data_tools.dataset.page_gsv_prepare;
 import voc.gui.pages.gsv.gsv_i18n;
@@ -19,24 +18,24 @@ namespace {
 
 constexpr const char* kDevices[] = {"CPU", "CUDA"};
 
-void dataset_folder(DataFiles& app, auto& row, const char* title, std::string& path) {
+void dataset_folder(voc::App& app, DialogService& dialogs, auto& row, const char* title, std::string& path) {
     row.label = title;
     row.valueFn = [&path] { return path; };
     row.showOpen = false;
-    row.onBrowse = [&app, title, &path] {
-        app.files.pick_folder([&path](const std::string& value) { if (!value.empty()) path = value; }, title);
+    row.onBrowse = [&dialogs, title, &path] {
+        dialogs.pick_folder([&path](const std::string& value) { if (!value.empty()) path = value; }, title);
     };
 }
 
 } // namespace
 
-void GsvPreparePanel::bind(DataFiles& app) {
-    app_ = &app;
+void GsvPreparePanel::configure(DialogService& dialogs) {
+    auto& app = app_;
     output_ = path_join(app.cfg.root, "training/gsv/datasets");
     models_ = app.cfg.gsv_models;
     frontend_ = app.cfg.gsv_frontend.empty() ? AppConfig::auto_gsv_frontend()
         : app.cfg.gsv_frontend;
-    auto& form = panel_["prepareScroll"_id]["prepareForm"_id];
+    auto& form = ui["prepareScroll"_id]["prepareForm"_id];
     form["title"_id].title = gsv_caption("V5 数据集准备", "训练集格式化工具");
     form["title"_id].subtitle = gsv_caption("从标注清单生成音素、BERT、HuBERT、32 kHz 音频和语义 token。");
     auto& input = form["input"_id];
@@ -44,25 +43,25 @@ void GsvPreparePanel::bind(DataFiles& app) {
     input.openLabel = gsv_caption("用最近");
     input.valueFn = [this] { return input_; };
     input.onOpen = [this] { manual_input_ = false; };
-    input.onBrowse = [this] {
-        app_->files.pick_file([this](const std::string& value) {
+    input.onBrowse = [this, &dialogs] {
+        dialogs.pick_file([this](const std::string& value) {
             if (value.empty()) return;
             manual_input_ = true;
             input_ = value;
         }, gsv_caption("选择训练标注清单"), {{gsv_caption("GPT-SoVITS 标注清单"), "*.list"}});
     };
     auto& root = form["audioRoot"_id];
-    dataset_folder(*app_, root, gsv_caption("音频根目录（可选）"), audio_root_);
+    dataset_folder(app, dialogs, root, gsv_caption("音频根目录（可选）"), audio_root_);
     root.openLabel = gsv_caption("清空");
     root.onOpen = [this] { audio_root_.clear(); };
     auto& output = form["output"_id];
-    dataset_folder(*app_, output, gsv_caption("实验输出根目录"), output_);
+    dataset_folder(app, dialogs, output, gsv_caption("实验输出根目录"), output_);
     output.showOpen = true;
-    output.onOpen = [this] { open_path(*app_, output_); };
+    output.onOpen = [this] { open_path(app_, output_); };
     auto& experiment = form["experiment"_id];
     setStretch(experiment["name"_id], 1.0f);
-    dataset_folder(*app_, form["models"_id], gsv_caption("V5 模型目录"), models_);
-    dataset_folder(*app_, form["frontend"_id], gsv_caption("文本前端目录"), frontend_);
+    dataset_folder(app, dialogs, form["models"_id], gsv_caption("V5 模型目录"), models_);
+    dataset_folder(app, dialogs, form["frontend"_id], gsv_caption("文本前端目录"), frontend_);
     auto& parameters = form["prepareParameters"_id];
     auto& device = parameters["device"_id];
     device.items = kDevices;
@@ -82,16 +81,16 @@ void GsvPreparePanel::bind(DataFiles& app) {
     dataset.label = gsv_caption("已发布的训练数据集");
     dataset.showBrowse = false;
     dataset.valueFn = [this] { return latest_dataset(); };
-    dataset.onOpen = [this] { open_path(*app_, latest_dataset()); };
+    dataset.onOpen = [this] { open_path(app_, latest_dataset()); };
 }
 
 std::string GsvPreparePanel::latest_dataset() {
-    return job_.snapshot().dataset;
+    return job_->snapshot().dataset;
 }
 
 void GsvPreparePanel::start() {
     try {
-        const auto& field = panel_["prepareScroll"_id]["prepareForm"_id]["experiment"_id]["name"_id];
+        const auto& field = ui["prepareScroll"_id]["prepareForm"_id]["experiment"_id]["name"_id];
         auto experiment = trim_copy(field.text);
         if (experiment.empty()) experiment = path_stem(input_);
         const auto name = to_path(experiment);
@@ -102,24 +101,24 @@ void GsvPreparePanel::start() {
         gsv::train::PrepareDatasetOptions request{.input = to_path(input_), .output = to_path(output_) / name,
             .audio_root = to_path(audio_root_), .models = to_path(models_), .data = to_path(frontend_),
             .device = device_ == 0 ? "cpu" : "cuda",
-            .shard_devices = trim_copy(panel_["prepareScroll"_id]["prepareForm"_id]["shards"_id].text),
-            .n_process = workers_, .reuse_existing = true, .cuda_half = app_->cfg.gsv_use_fp16 != "off"};
-        job_.start(std::move(request));
-    } catch (const std::exception& error) { job_.fail(error.what()); }
+            .shard_devices = trim_copy(ui["prepareScroll"_id]["prepareForm"_id]["shards"_id].text),
+            .n_process = workers_, .reuse_existing = true, .cuda_half = app_.cfg.gsv_use_fp16 != "off"};
+        job_->start(std::move(request));
+    } catch (const std::exception& error) { job_->fail(error.what()); }
 }
 
-void GsvPreparePanel::cancel() { job_.cancel(); }
+void GsvPreparePanel::cancel() { job_->cancel(); }
 
 void GsvPreparePanel::draw(const Rect& rect, const std::string& suggested_manifest) {
-    const auto state = job_.snapshot();
+    const auto state = job_->snapshot();
     if (!state.running && !manual_input_ && input_ != suggested_manifest) {
         input_ = suggested_manifest;
         requestFrame();
     }
     if (state.running) requestFrame();
     const float fs = metrics::fontSize();
-    style_card(panel_, fs);
-    auto& scroll = panel_["prepareScroll"_id];
+    style_card(ui.root(), fs);
+    auto& scroll = ui["prepareScroll"_id];
     scroll.height = std::max(0.0f, rect.h - 2.0f * fs);
     scroll.border = false;   // 外层已有 Card，避免卡片里再套一圈边框
     scroll.padding = {fs * 0.6f, fs * 0.4f};
@@ -151,7 +150,7 @@ void GsvPreparePanel::draw(const Rect& rect, const std::string& suggested_manife
     if (!state.last_error.empty()) message += "\n" + state.last_error;
     status.text = std::move(message);
     setVisible(form["dataset"_id], !state.dataset.empty());
-    layout(panel_, rect);
+    Mk::wg2::layout(ui.root(), rect);
 }
 
 } // namespace voc::ui

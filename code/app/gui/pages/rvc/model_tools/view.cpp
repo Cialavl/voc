@@ -1,10 +1,9 @@
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 ConversionModel::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 voc::App::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.audio.buffer.audio_clip;
 import voc.gui.components;
 import voc.gui.platform;
@@ -81,8 +80,8 @@ std::string default_tool_output(const std::string& output_dir, const std::string
 }
 
 void RvcPage::setup_model_tools() {
-	auto& tools = root["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcParamsCol"_id]["rvcTabTools"_id]["rvcToolTabWrap"_id]["rvcToolScroll"_id]["rvcToolCol"_id];
-	auto& a = *model_;
+	auto& tools = ui["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcParamsCol"_id]["rvcTabTools"_id]["rvcToolTabWrap"_id]["rvcToolScroll"_id]["rvcToolCol"_id];
+	auto& a = workflows;
 	auto& merge_group = tools["rvcMergeGroup"_id];
 	auto& merge_body = merge_group["rvcMergeToolBody"_id];
 	auto& extract_group = tools["rvcExtractGroup"_id];
@@ -135,7 +134,7 @@ void RvcPage::setup_model_tools() {
 	};
 	tool_a.showOpen = false;
 	tool_a.onBrowse = [this, &a, select_extract_source] {
-		a.files.pick_file(
+		dialogs.pick_file(
 			[this, &a, select_extract_source](const std::string& path) {
 				if (path.empty()) return;
 				if (path_extension(path) != ".pth") {
@@ -162,7 +161,7 @@ void RvcPage::setup_model_tools() {
 	};
 	tool_b.showOpen = false;
 	tool_b.onBrowse = [this, &a] {
-		a.files.pick_file(
+		dialogs.pick_file(
 			[this, &a](const std::string& path) {
 				if (path.empty()) return;
 				if (path_extension(path) != ".pth") {
@@ -248,8 +247,8 @@ void RvcPage::setup_model_tools() {
 		return value.empty() ? std::string("（未选择）") : value;
 	};
 	extract_model.showOpen = false;
-	extract_model.onBrowse = [&a, select_extract_source] {
-		a.files.pick_file(
+	extract_model.onBrowse = [this, &a, select_extract_source] {
+		dialogs.pick_file(
 			[&a, select_extract_source](const std::string& path) {
 				if (path.empty()) return;
 				if (path_extension(path) != ".pth") {
@@ -312,7 +311,7 @@ void RvcPage::setup_model_tools() {
 		"输出已存在时默认拒绝（勾选「覆盖已存在文件」才覆盖）。";
 	tool_hint.textColor = mk::ColorSlot::TextDisabled;
 
-	auto& tool_actions = root["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcToolActions"_id];
+	auto& tool_actions = ui["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcToolActions"_id];
 	tool_actions["rvcToolMergeRun"_id].onClick([this, &a] {
 		RvcModelToolOptions options;
 		options.kind = RvcModelToolKind::Merge;

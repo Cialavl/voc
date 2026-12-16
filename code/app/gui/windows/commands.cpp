@@ -10,7 +10,7 @@ import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc::ui {
-void MainWindow::bind_actions() {
+void Workbench::bind_actions() {
     auto& host = window.host();
     // 全局快捷键：Ctrl+L 加载 / Ctrl+Enter 生成 / Ctrl+O 打开台词 / Ctrl+R 重扫
     //              Ctrl+1…4 切页 / F1 帮助 / Esc 取消

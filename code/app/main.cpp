@@ -6,6 +6,7 @@ import std;
 import voc.cli;
 
 import voc.gui.application;
+import voc.gui.startup_hooks;
 
 namespace {
 // 同一个 exe 的两种入口：无参数 → GUI；带子命令 → 控制台 CLI。
@@ -47,5 +48,6 @@ int main() {
 			return voc_cli_main();
 		}
 	}
-	return voc::ui::run_desktop();
+	if (std::getenv("VOC_REALTIME_SELFTEST")) return voc::ui::run_realtime_check();
+	return voc::ui::run_desktop(std::getenv("VOC_GUI_SELFTEST"));
 }

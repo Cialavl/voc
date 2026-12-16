@@ -2,7 +2,6 @@ export module voc.gui.pages.gsv.data_tools.enhancement.page_gsv_enhance;
 import std;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
-import voc.gui.page_models;
 import voc.tasks.tasks;
 export import gsv;
 export import voc.gui.components;
@@ -79,15 +78,20 @@ inline auto layout() {
 } // namespace gsv_enhance_ui
 
 struct GsvEnhancePanel {
-	void bind(DataFiles& app);
+	using PresetScan = tasks::Latest<std::vector<gsv::train::UvrPreset>>;
+    explicit GsvEnhancePanel(voc::App& app) : app_(app) {}
+    Mk::View<GsvEnhancePanel> ui;
+    auto layout() { return gsv_enhance_ui::layout(); }
+    void connect(DialogService& dialogs) {
+        ready_ = ui.events().on<WorkspaceReady>([this, &dialogs](const auto&) { configure(dialogs); });
+    }
 	void draw(const Rect& rect, bool uvr);
 	void leave_presets();
 
-    void visitChildren(auto visit) { visit(panel_); }
-
 private:
-	decltype(Mk::ui::part(gsv_enhance_ui::layout())) panel_{gsv_enhance_ui::layout()};
-	DataFiles* app_{};
+	void configure(DialogService& dialogs);
+    Mk::EventSubscription ready_;
+	voc::App& app_;
 	bool uvr_ = true;
 	std::vector<std::string> uvr_inputs_, denoise_inputs_;
 	std::string models_dir_, project_root_, project_uvr_, uvr_weight_, config_, denoise_weight_;
@@ -101,8 +105,8 @@ private:
 	bool scan_pending_ = true;
 	bool write_vocal_ = true, write_instrument_ = true;
 
-	DataJob job_;
-	tasks::Latest<std::vector<gsv::train::UvrPreset>> preset_scan_;
+	std::unique_ptr<DataJob> job_ = std::make_unique<DataJob>();
+	std::unique_ptr<PresetScan> preset_scan_ = std::make_unique<PresetScan>();
 
 	void refresh_presets();
 	void poll_presets();

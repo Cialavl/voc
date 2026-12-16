@@ -40,6 +40,11 @@ struct AnnotationWindow {
     bool decoding = false, autoplay = false;
     tasks::Latest<Preview> decode;
 
+    AnnotationWindow(Mk::Sender<CloseMainWindow> parent, std::shared_ptr<Session> job, bool in_place,
+                     Mk::ScalePolicy scale)
+        : main(std::move(parent)), session(std::move(job)), write_back(in_place), policy(scale) {}
+
+    Mk::ScalePolicy policy;
     Mk::View<AnnotationWindow> window;
     auto layout() { return annotation_ui::layout(); }
     auto& items() { return window["review"_id]["content"_id]["manifest"_id]["items"_id]; }
@@ -48,7 +53,7 @@ struct AnnotationWindow {
 
     void init() {
         // 与主窗口一致：调整窗口大小只重排控件，不缩放标注窗口的字号和元素。
-        window.host().setScalePolicy({});
+        window.host().setScalePolicy(policy);
         configure_locale_font(window.host());
         window.host().setVsync(true);
         window.setFrameLimit(60.f);
@@ -421,19 +426,21 @@ AnnotationWindow* AnnotationEditor::live() const {
     return window_ ? window_->weak().get() : nullptr;
 }
 
+void AnnotationEditor::bind_main(const Mk::Window<Workbench>& parent) {
+    create_child_ = [&parent, ref = parent.weak()](Mk::Floating placement, std::shared_ptr<Session> job, bool in_place) {
+        if (!ref) throw std::runtime_error("主窗口已关闭");
+        return std::make_unique<Mk::Window<AnnotationWindow>>(parent, placement, parent.endpoint<CloseMainWindow>(),
+            std::move(job), in_place, parent.host().scalePolicy().value_or(Mk::ScalePolicy{}));
+    };
+}
+
 void AnnotationEditor::open(std::string input, std::string output, bool in_place) {
     if (busy()) return;
-    if (!parent_) throw std::runtime_error("标注窗口未绑定主窗口");
+    if (!create_child_) throw std::runtime_error("标注窗口未绑定主窗口");
     const auto dpi = mk::dpiScale();
     const auto [width, height] = Mk::workAreaSize(.66f, .73f, static_cast<int>(1040 * dpi), static_cast<int>(650 * dpi));
     auto job = std::make_shared<Session>();
-    auto child = std::make_unique<Mk::Window<AnnotationWindow>>(
-        *parent_, Mk::Floating{}.size(width, height).center());
-    if (auto policy = parent_->host().scalePolicy()) child->host().setScalePolicy(*policy);
-    auto* screen = &child->business();
-    screen->main = parent_->endpoint<CloseMainWindow>();
-    screen->session = job;
-    screen->write_back = in_place;
+    auto child = create_child_(Mk::Floating{}.size(width, height).center(), job, in_place);
     try {
         job->worker.submit([owner = job.get(), input = std::move(input), output = std::move(output),
                             in_place](std::stop_token stop) {
@@ -445,7 +452,7 @@ void AnnotationEditor::open(std::string input, std::string output, bool in_place
         window_ = std::move(child);
         session_ = std::move(job);
     } catch (...) {
-        screen->pending.reset();
+        (*child)->pending.reset();
         child.reset();
         throw;
     }
@@ -480,9 +487,8 @@ bool AnnotationEditor::request_exit() {
     return false;
 }
 
-void AnnotationEditor::sync_scale() {
-    if (!live() || !parent_) return;
-    if (auto policy = parent_->host().scalePolicy()) window_->host().setScalePolicy(*policy);
+void AnnotationEditor::sync_scale(Mk::ScalePolicy policy) {
+    if (live()) window_->host().setScalePolicy(policy);
 }
 
 float AnnotationEditor::preview_font_size() const {

@@ -1,10 +1,9 @@
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 ConversionModel::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 voc::App::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.audio.buffer.audio_clip;
 import voc.gui.components;
 import voc.gui.platform;
@@ -37,22 +36,20 @@ WidgetStyle soft_button_style(float fs, Vec4 fill, Color32 text) {
 
 } // namespace
 
-RvcPage::RvcPage() = default;
-RvcPage::~RvcPage() = default;
 
 void RvcPage::configure() {
-	auto& a = *model_;
-	device_index = a.cfg.rvc_device;
+	auto& a = workflows;
+	device_index = applied_device_ = a.cfg.rvc_device;
 	batch_mode_ = !a.rvc_inputs.empty() || is_directory(a.rvc_input);
 
 	// —— 外层两列：左参数 / 右状态（1.25 : 1.0）——
-	root.marginX = 0.0f;
-	root.marginY = 0.0f;
-	setStretch(root["rvcParamsCard"_id], 1.0f);
+	ui.root().marginX = 0.0f;
+	ui.root().marginY = 0.0f;
+	setStretch(ui["rvcParamsCard"_id], 1.0f);
 
 	// ============================ 左：输入 / 资源 / 参数 ============================
 	{
-		auto& card = root["rvcParamsCard"_id];
+		auto& card = ui["rvcParamsCard"_id];
 		// —— 左卡切换由顶部导航驱动（转换 / 模型工具 / 音源分离 / 常见问题）——
 		auto& tabs = card["rvcParamsBody"_id]["rvcParamsCol"_id];
 		// 页面切换容器只负责显隐，内边距留给外层卡片与滚动区。
@@ -73,7 +70,7 @@ void RvcPage::configure() {
 
 	// 结果操作条：试听 / 打开输出目录（固定在参数卡底部；状态在窗口底部状态栏）
 	{
-		auto& doneRow = root["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcDoneRow"_id];
+		auto& doneRow = ui["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcDoneRow"_id];
 		doneRow["rvcPlay"_id].onClick([&a] {
 			if (a.rvc.out_path.empty() || !path_exists(a.rvc.out_path)) {
 				a.toast("还没有可试听的结果");
@@ -81,6 +78,7 @@ void RvcPage::configure() {
 			}
 			if (start_playback(a.rvc.out_path)) {
 				a.clip_playing = true;
+				a.clip_path = a.rvc.out_path;
 				a.toast("试听 · RVC 结果");
 			} else {
 				a.toast("无法播放结果文件");
@@ -91,15 +89,41 @@ void RvcPage::configure() {
 	}
 }
 
-void RvcPage::draw(const Rect& r) {
-	if (!model_) return;
-	ConversionModel& a = *model_;
-	device_index = a.cfg.rvc_device;
+void RvcPage::refresh(float height) {
+	voc::App& a = workflows;
+
+	// —— Combo → cfg（Combo 无 onChange，用 shadow 比较）——
+	if (f0_index != applied_f0_index_) {
+		a.cfg.rvc_f0_method = std::clamp(f0_index, 0, 2);
+		applied_f0_index_ = f0_index;
+		a.dirty_settings = true;
+	}
+	if (device_index != applied_device_) {
+		a.cfg.rvc_device = device_index;
+		a.dirty_settings = true;
+	}
+	if (format_index != applied_format_index_) {
+		a.cfg.rvc_output_format = std::clamp(format_index, 0, 5);
+		applied_format_index_ = format_index;
+		a.dirty_settings = true;
+	}
+	if (half_mode_index_ != applied_half_mode_index_) {
+		const std::string value = half_mode_index_ == 1 ? "on" : (half_mode_index_ == 2 ? "off" : "auto");
+		if (a.cfg.rvc_use_fp16 != value) {
+			a.cfg.rvc_use_fp16 = value;
+			a.dirty_settings = true;
+			a.toast(value == "auto" ? "RVC fp16：auto（官方 GPU 规则自动判定；CPU 恒 fp32）"
+				: value == "on" ? "RVC fp16：on（强制；CPU/不支持时由 runner 回退并审计）"
+				: "RVC fp16：off（强制 fp32）");
+		}
+		applied_half_mode_index_ = half_mode_index_;
+	}
+	device_index = applied_device_ = a.cfg.rvc_device;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
-	root.spacing = fs * 0.90f;
-	auto& paramsCard = root["rvcParamsCard"_id];
+	ui.root().spacing = fs * 0.90f;
+	auto& paramsCard = ui["rvcParamsCard"_id];
 	style_card(paramsCard, fs);
 	auto& body = paramsCard["rvcParamsBody"_id];
 	body.spacing = fs * kFormGapEm;
@@ -114,7 +138,7 @@ void RvcPage::draw(const Rect& r) {
 	setVisible(body["rvcToolActions"_id], tab_index == 1);
 	setVisible(body["rvcSepActions"_id], tab_index == 2);
 	{
-		const float scroll_h = std::max(fs * 3.f, r.h - fs * (tab_index == 3 ? 2.f : 5.f));
+		const float scroll_h = std::max(fs * 3.f, height - fs * (tab_index == 3 ? 2.f : 5.f));
 		const auto setup_scroll = [&](auto& scroll) {
 			scroll.height = scroll_h;
 			scroll.border = false;
@@ -132,8 +156,8 @@ void RvcPage::draw(const Rect& r) {
 
 	if (catalog_root_ != a.cfg.rvc_root || catalog_model_ != a.cfg.rvc_model) refresh_inference_models();
 	poll_inference_models();
-    if (!scanning_catalog_ && catalog_index_ != applied_catalog_index_ && !a.converting()) {
-		a.unload_model();
+    if (!scanning_catalog_ && catalog_index_ != applied_catalog_index_ && !a.rvc_runner.busy()) {
+		a.rvc_runner.unload_model();
 		a.cfg.rvc_model = catalog_paths_[catalog_index_];
 		a.cfg.rvc_index.clear();
 		a.dirty_settings = true;
@@ -142,13 +166,13 @@ void RvcPage::draw(const Rect& r) {
 	}
 	auto& model_menu = cvt["rvcModelMenu"_id];
 	model_menu.spacing = fs * kFormGapEm;
-	setEnabled(model_menu, !a.converting());
+	setEnabled(model_menu, !a.rvc_runner.busy());
 	setEnabled(model_menu["rvcModelUnload"_id], !a.cfg.rvc_model.empty());
 	apply_button_style(model_menu["rvcModelRefresh"_id], style_secondary(p, fs), fs);
 	apply_button_style(model_menu["rvcModelUnload"_id], style_secondary(p, fs), fs);
 	auto& mode = cvt["rvcConvertMode"_id];
 	style_action_row(mode, fs);
-	setEnabled(mode, !a.rvc.running && !model_->files.busy());
+	setEnabled(mode, !a.rvc.running && !dialogs.busy());
 	apply_button_style(mode["rvcSingleMode"_id], batch_mode_ ? style_secondary(p, fs) : style_primary(p, fs), fs);
 	apply_button_style(mode["rvcBatchMode"_id], batch_mode_ ? style_primary(p, fs) : style_secondary(p, fs), fs);
 	cvt["rvcInput"_id].label = batch_mode_ ? "输入音频（可多选）" : "输入音频";
@@ -261,8 +285,7 @@ void RvcPage::draw(const Rect& r) {
 	// 结果操作条：试听 / 打开输出目录（固定在参数卡底部；状态在窗口底部状态栏）
 	auto& doneRow = body["rvcDoneRow"_id];
 	doneRow.spacing = fs * 0.50f;
-	const bool has_result = (a.rvc.done || a.rvc.batch_ok > 0) && !a.rvc.out_path.empty()
-		&& path_exists(a.rvc.out_path);
+	const bool has_result = (a.rvc.done || a.rvc.batch_ok > 0) && !a.rvc.out_path.empty();
 	setVisible(doneRow, has_result);
 	if (has_result) {
 		setEnabled(doneRow["rvcPlay"_id], true);
@@ -393,35 +416,6 @@ void RvcPage::draw(const Rect& r) {
 		}
 	}
 
-	// —— 布局 ——
-	layout(root, r);
-
-	// —— Combo → cfg（Combo 无 onChange，用 shadow 比较）——
-	if (f0_index != applied_f0_index_) {
-		a.cfg.rvc_f0_method = std::clamp(f0_index, 0, 2);
-		applied_f0_index_ = f0_index;
-		a.dirty_settings = true;
-	}
-	if (device_index != a.cfg.rvc_device) {
-		a.cfg.rvc_device = device_index;
-		a.dirty_settings = true;
-	}
-	if (format_index != applied_format_index_) {
-		a.cfg.rvc_output_format = std::clamp(format_index, 0, 5);
-		applied_format_index_ = format_index;
-		a.dirty_settings = true;
-	}
-	if (half_mode_index_ != applied_half_mode_index_) {
-		const std::string value = half_mode_index_ == 1 ? "on" : (half_mode_index_ == 2 ? "off" : "auto");
-		if (a.cfg.rvc_use_fp16 != value) {
-			a.cfg.rvc_use_fp16 = value;
-			a.dirty_settings = true;
-			a.toast(value == "auto" ? "RVC fp16：auto（官方 GPU 规则自动判定；CPU 恒 fp32）"
-				: value == "on" ? "RVC fp16：on（强制；CPU/不支持时由 runner 回退并审计）"
-				: "RVC fp16：off（强制 fp32）");
-		}
-		applied_half_mode_index_ = half_mode_index_;
-	}
 }
 
 } // namespace voc::ui

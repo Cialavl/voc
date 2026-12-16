@@ -36,7 +36,6 @@ Mk::wg2::WidgetStyle style_toggle(const Palette& p, float fs, bool active);
 
 const Palette& pal();
 bool is_light_theme();
-void set_palette_for(bool light);
 
 Mk::wg2::Theme make_theme(bool light, float font_size);
 

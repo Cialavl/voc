@@ -2,7 +2,6 @@ export module voc.gui.pages.gsv.data_tools.dataset.page_gsv_prepare;
 import std;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
-import voc.gui.page_models;
 export import voc.gui.components;
 export import voc.gui.shared_page_layout_templates.form_with_results;
 export import voc.workflows.workshop.data_job;
@@ -57,20 +56,24 @@ inline auto layout() {
 } // namespace gsv_prepare_ui
 
 struct GsvPreparePanel {
-    void bind(DataFiles& app);
+    explicit GsvPreparePanel(voc::App& app) : app_(app) {}
+    Mk::View<GsvPreparePanel> ui;
+    auto layout() { return gsv_prepare_ui::layout(); }
+    void connect(DialogService& dialogs) {
+        ready_ = ui.events().on<WorkspaceReady>([this, &dialogs](const auto&) { configure(dialogs); });
+    }
     void draw(const Rect& rect, const std::string& suggested_manifest);
     std::string latest_dataset();
 
-    void visitChildren(auto visit) { visit(panel_); }
-
 private:
-    decltype(Mk::ui::part(gsv_prepare_ui::layout())) panel_{gsv_prepare_ui::layout()};
-    DataFiles* app_{};
+    void configure(DialogService& dialogs);
+    Mk::EventSubscription ready_;
+    voc::App& app_;
     std::string input_, audio_root_, output_, models_, frontend_;
     bool manual_input_ = false;
     int device_ = 0, workers_ = 2;
 
-    DataJob job_;
+    std::unique_ptr<DataJob> job_ = std::make_unique<DataJob>();
 
     void start();
     void cancel();

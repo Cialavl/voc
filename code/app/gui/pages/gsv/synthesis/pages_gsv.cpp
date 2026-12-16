@@ -2,7 +2,6 @@
 // 引擎在 gsv_cpp 的 gsv_engine（进程内静态库），加载/编码/生成在后台线程跑（voc::App::poll_gsv）。
 import std;
 import mkui;
-import voc.gui.page_models;
 import gsv;
 import voc.audio.buffer.audio_clip;
 import voc.gui.components;
@@ -136,17 +135,9 @@ bool gsv_model_dir_complete(const std::string& dir, std::string& missing) {
     return true;
 }
 
-GsvPage::GsvPage() = default;
-GsvPage::~GsvPage() = default;
 
 void GsvPage::configure() {
-	auto& a = *model_;
-	slice_panel.bind(a);
-	enhance_panel.bind(a);
-	asr_panel.bind(a);
-	annotation_panel.bind(a, *annotation);
-	prepare_panel.bind(a);
-	training_panel.bind(*training);
+	auto& a = workflows;
 	data_views["gsvSliceView"_id].onClick([this] { data_tool = DataTool::Slice; });
 	data_views["gsvUvrView"_id].onClick([this] { data_tool = DataTool::Uvr; });
 	data_views["gsvDenoiseView"_id].onClick([this] { data_tool = DataTool::Denoise; });
@@ -213,8 +204,8 @@ void GsvPage::configure() {
 		models.label = gsv_caption("模型目录（v5turbo / v5dev）");
 		models.valueFn = [&a] { return a.cfg.gsv_models; };
 		models.showOpen = false;
-		models.onBrowse = [&a] {
-			a.files.pick_folder([&a](const std::string& path) {
+		models.onBrowse = [this, &a] {
+			dialogs.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				std::string missing;
 				if (!gsv_model_dir_complete(path, missing)) {
@@ -251,7 +242,7 @@ void GsvPage::configure() {
 			}
 			const bool gpt = index == 0;
 			const std::string_view extension = gpt ? ".ckpt" : ".pth";
-			a.files.pick_file([this, &a, index, extension](const std::string& path) {
+			dialogs.pick_file([this, &a, index, extension](const std::string& path) {
 				if (path.empty()) return;
 				if (path_extension(path) != extension) {
 					a.toast(gsv_format("请选择 {} 权重文件", extension));
@@ -311,7 +302,7 @@ void GsvPage::configure() {
 		ref.onBrowse = [this, &a] {
 			cancel_reference_check();
 			reference_project_ = a.cfg.gsv_root;
-			a.files.pick_file([this, &a, request = reference_request_](const std::string& path) {
+			dialogs.pick_file([this, &a, request = reference_request_](const std::string& path) {
 				if (request != reference_request_ || reference_project_ != a.cfg.gsv_root || path.empty()) return;
 				if (!is_supported_ref_extension(path)) {
 					a.toast(gsv_caption("参考音频支持 WAV、FLAC、MP3、M4A、AAC、WMA 和 Ogg"));
@@ -511,7 +502,7 @@ void GsvPage::configure() {
 	}
 }
 
-void GsvPage::select_weight(SynthesisModel& a, int type, const std::string& picked) {
+void GsvPage::select_weight(voc::App& a, int type, const std::string& picked) {
 	auto& selected = gsv_weight_path(a.cfg,type);
 	if (selected == picked) return;
 	if (type == 1) {
@@ -529,7 +520,7 @@ void GsvPage::select_weight(SynthesisModel& a, int type, const std::string& pick
 	a.request_gsv_weight_reload();
 }
 
-void GsvPage::rescan_weights(SynthesisModel& a) {
+void GsvPage::rescan_weights(voc::App& a) {
     weight_preset_type_ = weight_index;
     weight_preset_root_ = a.cfg.gsv_root;
     weight_preset_models_ = a.cfg.gsv_models;
@@ -542,7 +533,7 @@ void GsvPage::rescan_weights(SynthesisModel& a) {
     });
 }
 
-void GsvPage::poll_weights(SynthesisModel& a) {
+void GsvPage::poll_weights(voc::App& a) {
     auto result = weight_scan_.poll();
     if (!result) {
         if (scanning_weights_) requestFrame();
@@ -581,7 +572,7 @@ void GsvPage::cancel_reference_check() {
 	if (std::exchange(checking_reference_, false)) reference_check_.cancel();
 }
 
-void GsvPage::poll_reference_check(SynthesisModel& a) {
+void GsvPage::poll_reference_check(voc::App& a) {
 	if (reference_project_ && *reference_project_ != a.cfg.gsv_root) cancel_reference_check();
 	if (!checking_reference_) return;
 	auto outcome = reference_check_.poll();
@@ -617,18 +608,10 @@ void GsvPage::leave() {
 }
 
 void GsvPage::draw(const Rect& available) {
-	if (!model_) return;
 	annotation_panel.poll(asr_panel.last_manifest());
-	SynthesisModel& a = *model_;
+	voc::App& a = workflows;
 	device_index = applied_device_index_ = a.cfg.gsv_device;
 	if (view != View::Synthesis) synth_tab_ = 0;
-	// 截图/冒烟钩子：VOC_GUI_GSV_TEXT_EDITOR=1 启动时切到「待合成文本」Tab
-	if (const char* editor = std::getenv("VOC_GUI_GSV_TEXT_EDITOR"); editor != nullptr)
-		synth_tab_ = std::atoi(editor) != 0 ? 1 : 0;
-	// 截图/冒烟钩子：VOC_GUI_GSV_DATA_TOOL=0..5 指定数据工具子页签（0 切片 / 1 UVR5 / 2 降噪 / 3 识别 / 4 标注 / 5 数据集）
-	if (const char* tool = std::getenv("VOC_GUI_GSV_DATA_TOOL"); tool != nullptr) {
-		data_tool = static_cast<DataTool>(std::clamp(std::atoi(tool), 0, 5));
-	}
 	if (view != View::Synthesis && reference_project_) cancel_reference_check();
 	if (view == View::Synthesis) poll_reference_check(a);
 	if (view != View::Data || data_tool != DataTool::Uvr) enhance_panel.leave_presets();
@@ -818,7 +801,7 @@ void GsvPage::draw(const Rect& available) {
 	// 结果操作条：试听 / 打开输出目录
 	auto& done_row = params_card["gsvParamsBody"_id]["gsvDoneRow"_id];
 	done_row.spacing = fs * 0.50f;
-	const bool has_result = a.gsv.done && !a.gsv.out_path.empty() && path_exists(a.gsv.out_path);
+	const bool has_result = a.gsv.done && !a.gsv.out_path.empty();
 	setVisible(done_row, has_result);
 	if (has_result) {
 		setEnabled(done_row["gsvPlay"_id], true);

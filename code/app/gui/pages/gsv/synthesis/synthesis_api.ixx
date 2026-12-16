@@ -2,7 +2,6 @@ export module voc.gui.pages.gsv.synthesis;
 import std;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
-import voc.gui.page_models;
 export import voc.gui.components;
 export import voc.gui.pages.gsv.data_tools.annotation.page_gsv_annotation;
 export import voc.gui.pages.gsv.data_tools.dataset.page_gsv_prepare;
@@ -253,18 +252,26 @@ inline auto dataViewsUI() {
         button("gsvPrepareView"_id, gsv_caption("数据集准备", "训练集格式化工具")));
 }
 
+inline auto tools(voc::App& app, DialogService& dialogs, AnnotationEditor& annotation, AnnotationDialog& write_back) {
+    return overlay("gsvTools"_id).children(
+        component("annotation"_id, GsvAnnotationPanel{app, annotation, write_back}).connect(dialogs),
+        component("prepare"_id, GsvPreparePanel{app}).connect(dialogs),
+        component("enhance"_id, GsvEnhancePanel{app}).connect(dialogs),
+        component("slice"_id, GsvSlicePanel{app}).connect(dialogs),
+        component("asr"_id, GsvAsrPanel{app}).connect(dialogs),
+        component("training"_id, GsvTrainingPanel{app}).connect(dialogs));
+}
 } // namespace gsv_ui
 
 struct GsvPage {
     static constexpr int destination = screen::Gsv;
 
-    GsvPage();
-    GsvPage(const GsvPage&) = delete;
-    GsvPage& operator=(const GsvPage&) = delete;
-    ~GsvPage();
+    voc::App& workflows;
+    DialogService& dialogs;
+    AnnotationEditor& annotation;
 
-	using Model = SynthesisModel;
-	Model* model_{};
+    explicit GsvPage(voc::App& app, DialogService& files, AnnotationEditor& editor) : workflows(app), dialogs(files), annotation(editor) {}
+
 
 	// Combo 的绑定值（shadow）：0 = v5turbo，1 = v5dev；split 0..5 = cut0..cut5
 	// steps: 0 = 模型默认，1..4 = 4/8/16/32 步；cfg: 0 = 模型默认，1..3 = 0/1.0/1.3
@@ -303,12 +310,15 @@ struct GsvPage {
 	decltype(Mk::ui::part(gsv_ui::textEditorCardUI())) text_editor_{gsv_ui::textEditorCardUI()};
 	int synth_tab_ = 0;   // 0 = 合成参数，1 = 待合成文本
 	decltype(Mk::ui::part(gsv_ui::dataViewsUI())) data_views{gsv_ui::dataViewsUI()};
-	GsvSlicePanel slice_panel;
-	GsvEnhancePanel enhance_panel;
-	GsvAsrPanel asr_panel;
-	GsvAnnotationPanel annotation_panel;
-	GsvPreparePanel prepare_panel;
-	GsvTrainingPanel training_panel;
+    AnnotationDialog write_back{annotationDialogUI()};
+    decltype(Mk::ui::part(gsv_ui::tools(workflows, dialogs, annotation, write_back))) panels{
+        gsv_ui::tools(workflows, dialogs, annotation, write_back)};
+    GsvAnnotationPanel& annotation_panel = panels["annotation"_id];
+    GsvPreparePanel& prepare_panel = panels["prepare"_id];
+    GsvEnhancePanel& enhance_panel = panels["enhance"_id];
+    GsvSlicePanel& slice_panel = panels["slice"_id];
+    GsvAsrPanel& asr_panel = panels["asr"_id];
+    GsvTrainingPanel& training_panel = panels["training"_id];
 	enum class View { Synthesis, Data, Training };
 	View view = View::Synthesis;
 	enum class DataTool { Slice, Uvr, Denoise, Asr, Annotation, Prepare };
@@ -320,16 +330,10 @@ struct GsvPage {
         visit(synth_tabs_);
         visit(text_editor_);
         visit(data_views);
-        visit(slice_panel);
-        visit(enhance_panel);
-        visit(asr_panel);
-        visit(annotation_panel);
-        visit(prepare_panel);
-        visit(training_panel);
+        visit(panels);
+        visit(write_back);
     }
 
-	GsvTrainingModel* training{};
-    AnnotationEditor* annotation{};
     void select_view(int index) {
         view = index == 1 ? View::Data : index == 2 ? View::Training : View::Synthesis;
         synth_tab_ = 0;
@@ -337,8 +341,8 @@ struct GsvPage {
     void configure();
 	void draw(const Rect& r);
 	void leave();
-	void rescan_weights(SynthesisModel& a);
-    void poll_weights(SynthesisModel& a);
+	void rescan_weights(voc::App& a);
+    void poll_weights(voc::App& a);
     std::string weight_preset_models_, weight_preset_training_base_;
     bool scanning_weights_ = false;
     tasks::Latest<std::vector<assets::WeightCandidate>> weight_scan_;
@@ -351,8 +355,8 @@ struct GsvPage {
     std::uint64_t reference_request_ = 0;
     bool checking_reference_ = false;
     void cancel_reference_check();
-    void poll_reference_check(SynthesisModel& a);
-	void select_weight(SynthesisModel& a, int type, const std::string& picked);
+    void poll_reference_check(voc::App& a);
+	void select_weight(voc::App& a, int type, const std::string& picked);
 };
 
 } // namespace voc::ui

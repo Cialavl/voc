@@ -1,7 +1,6 @@
 export module voc.gui.pages.longcat.clone.page_studio;
 import std;
 import mkui;
-import voc.gui.page_models;
 export import voc.gui.components;
 
 export extern "C++" {
@@ -23,7 +22,7 @@ inline auto layout() {
 struct ScriptEditor {
 	decltype(Mk::ui::part(script_editor_ui::layout())) root{script_editor_ui::layout()};
 	Mk::wg2::ChromeSlot chromeSlot{};
-	// 文本变化回调：页面绑定时连接到 StudioModel.script，用户输入时触发（程序改动由 setText 同步）
+	// 文本变化回调：页面绑定时连接到 voc::App.script，用户输入时触发（程序改动由 setText 同步）
 	std::function<void(const std::string&)> onChange;
 
 	ScriptEditor();
@@ -218,8 +217,10 @@ inline auto rightColUI() {
     return column("studioRight"_id).children(card("runCard"_id).child(runColUI()), controlsUI());
 }
 
-inline auto layout() {
-    return row("studioRoot"_id).children(leftColUI(), rightColUI());
+inline auto layout(const voc::App& app, const float& progress) {
+    return row("studioRoot"_id).children(leftColUI(), rightColUI())
+        .bind("loadBar"_id, app.engine.progress)
+        .bind("runBar"_id, progress);
 }
 
 } // namespace studio_ui
@@ -227,14 +228,14 @@ inline auto layout() {
 struct StudioPage {
     static constexpr int destination = screen::Studio;
 
-    StudioPage();
-    StudioPage(const StudioPage&) = delete;
-    StudioPage& operator=(const StudioPage&) = delete;
-    ~StudioPage();
+    voc::App& workflows;
+    DialogService& dialogs;
+
+    const float& progress;
+    StudioPage(voc::App& app, DialogService& files, const float& shown)
+        : workflows(app), dialogs(files), progress(shown) {}
     decltype(auto) operator[](auto key) & { return root[key]; }
 
-	using Model = StudioModel;
-	Model* model_{};
 	std::function<void()> onLibrary, onResults;
 	// Combo 的绑定值（shadow）：只有用户在下拉里真正改动才回写 app.cfg.encoder 并 invalidate_engine，
 	// 避免 app 内部回退编码器（如 mean 文件缺失时）被误判成用户修改。
@@ -247,11 +248,16 @@ struct StudioPage {
     std::function<void()> onModelSettings;
     int compact_view = 0;
 
-	decltype(Mk::ui::part(studio_ui::layout())) root{studio_ui::layout()};
+	decltype(Mk::ui::part(studio_ui::layout(workflows, progress))) root{studio_ui::layout(workflows, progress)};
 	Mk::wg2::ChromeSlot chromeSlot{};
 
-	void configure();
-	void draw(const Rect& r);
+    void configure();
+    void invalidate_progress(float previous_load, float previous_run) {
+        auto& run = root["studioRight"_id]["runCard"_id]["runCol"_id];
+        if (workflows.engine.progress != previous_load) run["loadBar"_id].invalidate();
+        if (progress != previous_run) run["runBar"_id].invalidate();
+    }
+    void draw(const Rect& r);
 
 };
 

@@ -48,11 +48,24 @@ public:
 
 // 原生窗口外观（Windows 标题栏 / 边框跟随应用主题）
 namespace voc::ui {
-void set_native_window(std::uintptr_t handle);   // MKUI 的 Win32 原生窗口句柄
-bool main_window_has_pointer();
-void apply_window_icon();
+class WindowAppearance {
+public:
+    WindowAppearance() = default;
+    ~WindowAppearance();
+    WindowAppearance(const WindowAppearance&) = delete;
+    WindowAppearance& operator=(const WindowAppearance&) = delete;
+    void bind(std::uintptr_t handle);
+    void apply_theme(bool light_theme) const;
+    bool has_pointer() const;
+
+private:
+    std::uintptr_t handle_{};
+    std::uintptr_t icon_{};
+    void apply_icon();
+};
+
 void configure_locale_font(Mk::WindowCore& window);
-void apply_native_window_theme(bool light_theme);
+void report_window_error();
 } // namespace voc::ui
 
 }

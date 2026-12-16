@@ -1,10 +1,9 @@
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 ConversionModel::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 voc::App::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.audio.buffer.audio_clip;
 import voc.gui.components;
 import voc.gui.platform;
@@ -20,7 +19,7 @@ namespace voc::ui {
 using namespace Mk::wg2;
 
 std::string RvcPage::faq_text() const {
-	auto& a = *model_;
+	auto& a = workflows;
 	auto faq = read_text_file(path_join(a.cfg.rvc_root, "docs/cn/faq.md"));
 	if (faq.empty()) faq = bundled_rvc_faq;
 	faq = std::regex_replace(faq, std::regex(R"(<br\s*/?>)"), "");

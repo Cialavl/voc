@@ -1,11 +1,10 @@
 // 音色库页：mkui(wg2) 控件树实现。
 //   - 结构（两张 Card / 标题行 / 搜索框 / 试听进度行 / 详情行）全部走 mkui 控件；
 //   - 动态内容（角色 chips / 音色列表行 / 头像 / 波形 / 台词）只放在 ChildRegion.body 回调里自绘，
-//     复用 widgets.h 的绘制函数；
-//   - 列表回调持有 ScrollList，切页时保留位置。
+//     复用 components/widgets.cpp 的绘制函数；
+//   - MKUI 的 ChildRegion 保留滚动位置。
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.audio.buffer.audio_clip;
 import voc.gui.components;
 import voc.gui.pages.longcat.voice_library.page_library;
@@ -107,22 +106,20 @@ void apply_progress_style(auto& bar, float fs) {
 
 // ============ ChildRegion 渲染回调（自绘集中在这里）============
 
-void draw_chips(const VoiceLibrary& library, std::string& filter);
-void draw_voice_list(LibraryModel& app, ScrollList& list, const char* text, const std::string& filter);
-void draw_detail_empty(LibraryModel& app);
-void draw_detail_head(LibraryModel& app);
-void draw_detail_wave(LibraryModel& app);
-void draw_detail_text(LibraryModel& app);
+void draw_chips(const std::vector<std::string>& chars, std::string& filter);
+void draw_voice_list(voc::App& app, std::span<const int> idx);
+void draw_detail_empty(voc::App& app);
+void draw_detail_head(voc::App& app);
+void draw_detail_wave(voc::App& app);
+void draw_detail_text(voc::App& app);
 
 } // namespace
 
 // ============ 构造：一次性搭好静态控件树 + 绑定回调 ============
 
-LibraryPage::LibraryPage() = default;
-LibraryPage::~LibraryPage() = default;
 
 void LibraryPage::configure() {
-	auto& a = *model_;
+	auto& a = workflows;
 	const int regionFlags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 
 	// —— 外层两列：卡片样式统一走 style_card（内外边距 / 圆角 / 底色）——
@@ -164,18 +161,26 @@ void LibraryPage::configure() {
 	chips.padding = Vec2(0.f, 0.f);
 	chips.border = false;
 	chips.flags = regionFlags;
-	chips.body = [this, &a](const Vec2&) { draw_chips(a.library, character); };
+	chips.body = [this](const Vec2&) { draw_chips(roles, character); };
 	setSizeOverrides(chips, {.fixedHEm = kChipsRowH});
 
-	// 音色列表：行是动态数据（头像 / 名称 / 状态 chip）→ ChildRegion 里自绘 + ScrollList 滚动
+	// 音色列表：行是动态数据（头像 / 名称 / 状态 chip）→ ChildRegion 里自绘 + ListClipper 裁剪
 	auto& list = listCol["libList"_id];
 	list.idname = "vocLibList";
 	list.padding = Vec2(0.f, 0.f);
 	list.border = false;
-	list.flags = regionFlags;
-	list.body = [this, &a, &search, scroll = ScrollList{}](const Vec2&) mutable {
-		draw_voice_list(a, scroll, search.c_str(), character);
-	};
+    list.flags = mk::winflags::NoBackground;
+    list.body = [this, &a, &search](const Vec2&) {
+        const auto text = trim_copy(search.c_str());
+        if (query != text || listed_role != character || revision != a.library_revision) {
+            query = text;
+            listed_role = character;
+            indices = filtered_indices(a.library, query, listed_role);
+            if (revision == a.library_revision) mk::backend::SetScrollY(0.f);
+            revision = a.library_revision;
+        }
+        draw_voice_list(a, indices);
+    };
 	setStretch(list, 1.0f);
 	setSizeOverrides(list, {.minHEm = kVoiceRowH});
 
@@ -301,8 +306,7 @@ void LibraryPage::configure() {
 // ============ 每帧：同步状态 → 布局 ============
 
 void LibraryPage::draw(const Rect& r) {
-	if (!model_) return;
-	LibraryModel& a = *model_;
+	voc::App& a = workflows;
 	const float fs = metrics::fontSize();
 	// —— 逐帧同步：字号相关几何（字体缩放后跟随）；卡片内外边距统一走 style_card ——
 	root.spacing = fs * 0.9f;
@@ -325,14 +329,15 @@ void LibraryPage::draw(const Rect& r) {
 	detailCol["libBottom"_id].marginX = detailCol["libBottom"_id].marginY = 0.f;
 
 	// —— 标题行：音色数量随扫描结果变化 ——
-	int usable = 0;
-	for (const auto& v : a.library.voices)
-		if (v.usable()) ++usable;
-	// 标题行宽度有限：只放总数/可用数；缺参考音的数量在列表里用徽章体现
-	std::string lib_subtitle = std::to_string(a.library.voices.size()) + " 个音色 · 可用 " + std::to_string(usable);
-	auto& title = head["libTitle"_id];
-	title.title = "音色库";
-	title.subtitle = lib_subtitle;
+    auto& title = head["libTitle"_id];
+    if (revision != a.library_revision) {
+        roles = characters(a.library);
+        if (std::ranges::find(roles, character) == roles.end()) character.clear();
+        const auto usable = std::ranges::count_if(a.library.voices, [](const auto& voice) { return voice.usable(); });
+        lib_subtitle = std::format("{} 个音色 · 可用 {}", a.library.voices.size(), usable);
+    }
+    title.title = "音色库";
+    title.subtitle = lib_subtitle;
 	auto& rescan = head["libRescan"_id];
 	apply_secondary_style(rescan, fs);
 	setShrinkPriority(title, 1);
@@ -341,7 +346,7 @@ void LibraryPage::draw(const Rect& r) {
 	apply_search_style(listCol["libSearchRow"_id]["libSearch"_id], fs);
 
 	// —— 角色筛选行：库里有角色才显示 ——
-	setVisible(listCol["libChips"_id], !characters(a.library).empty());
+	setVisible(listCol["libChips"_id], !roles.empty());
 	// 实测搜索、筛选和一行音色占用的空间。没有筛选项时不预留空行。
 	const auto& listArea = a.library.voices.empty() ? r : split.first;
 	LayoutCandidate listPlan;
@@ -447,12 +452,11 @@ namespace {
 
 using namespace Mk::wg2;
 
-void draw_chips(const VoiceLibrary& library, std::string& filter) {
+void draw_chips(const std::vector<std::string>& chars, std::string& filter) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
 	const Rect box = metrics::screenContentRect();
-	const std::vector<std::string> chars = characters(library);
 
 	const float chip_h = fs * 1.60f;
 	const float chip_font = fs * 0.76f;
@@ -486,16 +490,15 @@ void draw_chips(const VoiceLibrary& library, std::string& filter) {
 	for (int i = 0; i < std::ssize(chars) && i < 6; ++i) push_chip(chars[i], i);
 }
 
-// ============ 音色列表（自绘行 + ScrollList 滚动）============
+// ============ 音色列表（自绘行 + ListClipper 裁剪）============
 
-void draw_voice_list(LibraryModel& app, ScrollList& list, const char* text, const std::string& filter) {
+void draw_voice_list(voc::App& app, std::span<const int> idx) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
 	const Rect view = metrics::screenContentRect();
 
 	const auto& library = app.library;
-	const auto idx = filtered_indices(library, trim_copy(text), filter);
 	if (idx.empty()) {
 		if (library.voices.empty())
 			empty_state(view, static_cast<int>(Icon::Mic), "音色库还是空的", "在「批量音色包」中导入素材，生成音色包");
@@ -505,16 +508,14 @@ void draw_voice_list(LibraryModel& app, ScrollList& list, const char* text, cons
 	}
 
 	const float row_h = fs * kVoiceRowH;
-	const float total_h = row_h * static_cast<float>(idx.size());
-	const Rect content = scroll_begin("##voiceList", view, total_h, list, dl);
-
-	for (int k = 0; k < static_cast<int>(idx.size()); ++k) {
-		const VoiceProfile& v = library.voices[static_cast<std::size_t>(idx[static_cast<std::size_t>(k)])];
-		Rect row = scroll_row(content, list, static_cast<float>(k) * row_h, row_h);
-		if (!scroll_visible(view, row)) continue;
+    draw_visible_rows(view, static_cast<int>(idx.size()), row_h, [&](int k, Rect row) {
+        const VoiceProfile& v = library.voices[idx[k]];
 		row = inset(row, 0.0f, 1.0f, 0.0f, 1.0f);
 
+        // hitTest 会移动光标，行高由裁剪器统一推进。
+        const auto origin = metrics::cursorScreenPos();
 		const mk::Hit hit = mk::hitTest(k, "##voice", row);
+        backend::SetCursorScreenPos(origin);
 		const bool pressed = hit.pressed;
 		const bool hovered = hit.hovered && mk::metrics::mouseHoveringRect(view);
 
@@ -569,20 +570,18 @@ void draw_voice_list(LibraryModel& app, ScrollList& list, const char* text, cons
 				app.dirty_settings = true;
 			}
 		}
-	}
-
-	scroll_end(dl);
+    });
 }
 
 // ============ 详情：空状态 ============
 
-void draw_detail_empty(LibraryModel&) {
+void draw_detail_empty(voc::App&) {
 	empty_state(metrics::screenContentRect(), static_cast<int>(Icon::Mic), "选择一个音色", "左侧列表点击任意音色查看详情");
 }
 
 // ============ 详情：头像 + 名称 + 元信息 ============
 
-void draw_detail_head(LibraryModel& app) {
+void draw_detail_head(voc::App& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -607,7 +606,7 @@ void draw_detail_head(LibraryModel& app) {
 
 // ============ 详情：参考音波形 ============
 
-void draw_detail_wave(LibraryModel& app) {
+void draw_detail_wave(voc::App& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -632,7 +631,7 @@ void draw_detail_wave(LibraryModel& app) {
 
 // ============ 详情：参考台词 + 来源 ============
 
-void draw_detail_text(LibraryModel& app) {
+void draw_detail_text(voc::App& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();

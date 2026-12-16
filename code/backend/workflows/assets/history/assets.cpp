@@ -80,6 +80,7 @@ void App::register_results(const std::vector<std::string>& paths, std::string_vi
     registered_results = fresh;
     workflows::assets::merge_result_items(fresh, results);
     results = std::move(fresh);
+    ++results_revision;
     rescan_results();
 }
 
@@ -132,6 +133,7 @@ void App::poll_assets() {
         if (update->first) {
             registered_results = std::move(update->first->registered);
             results = std::move(update->first->merged);
+            ++results_revision;
             if (!selected_result.empty() && !result())
                 selected_result.clear();
             if (initial_result_scan_) {

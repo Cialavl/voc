@@ -1,7 +1,6 @@
 export module voc.gui.pages.rvc.realtime.page_realtime;
 import std;
 import mkui;
-import voc.gui.page_models;
 export import voc.gui.components;
 export import voc.inference.service.rvc;
 
@@ -154,20 +153,18 @@ inline auto layout() {
 struct RealtimePage {
     static constexpr int destination = screen::Realtime;
 
-    RealtimePage();
-    RealtimePage(const RealtimePage&) = delete;
-    RealtimePage& operator=(const RealtimePage&) = delete;
-    ~RealtimePage();
+    using Devices = std::pair<std::vector<std::string>, audio::RealtimeDeviceList>;
+    using DeviceScan = tasks::Latest<Devices>;
+    voc::App& workflows;
+    DialogService& dialogs;
 
-	using Model = RealtimeModel;
-	Model* model_{};
+    explicit RealtimePage(voc::App& app, DialogService& files) : workflows(app), dialogs(files) {}
 
 	// —— 设备列表缓存（重载按钮/启动时刷新；下拉显示友好名）——
 	audio::RealtimeDeviceList devices_;
 	std::string devices_error_;
 	bool devices_loaded_ = false;
-    using Devices = std::pair<std::vector<std::string>, audio::RealtimeDeviceList>;
-    tasks::Latest<Devices> device_job_;
+
     bool device_scan_pending_ = false;
     void poll_devices();
 	std::vector<std::string> hostapi_items_;
@@ -194,13 +191,18 @@ struct RealtimePage {
 	float extra_time_ = 2.5f;
 	bool applied_exclusive_ = false;
 
-	decltype(Mk::ui::part(realtime_ui::layout())) root{realtime_ui::layout()};
-	Mk::wg2::ChromeSlot chromeSlot{};
-
-	void configure();
-	void draw(const Rect& r);
+    Mk::View<RealtimePage> ui;
+    auto layout() { return realtime_ui::layout(); }
+    void init() {
+        ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { configure(); });
+    }
+    void refresh(float height);
 
 private:
+    Mk::EventSubscription ready_;
+    std::unique_ptr<DeviceScan> device_job_ = std::make_unique<DeviceScan>();
+    void configure();
+
 	void reload_devices(bool refresh = false);
 	void apply_device_choices();
 	int preferred_index(const std::vector<std::string>& items,

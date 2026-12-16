@@ -1,6 +1,5 @@
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.gsv.data_tools.slicing.page_gsv_slice;
 import voc.gui.pages.gsv.gsv_i18n;
@@ -38,10 +37,10 @@ auto& bind_slice_slider(Row& row, const char* title, T& value, T minimum, T maxi
 
 } // namespace
 
-void GsvSlicePanel::bind(DataFiles& app) {
-	app_ = &app;
+void GsvSlicePanel::configure(DialogService& dialogs) {
+    auto& app = app_;
 	output_ = path_join(path_join(app.cfg.output_dir, "gsv"), "slice");
-	auto& form = panel_["sliceScroll"_id]["sliceForm"_id];
+	auto& form = ui["sliceScroll"_id]["sliceForm"_id];
 	auto& title = form["sliceTitle"_id];
 	title.title = gsv_caption("音频切片", "语音切分");
 	title.subtitle = gsv_caption("按静音切分素材，输出 32 kHz 单声道 WAV。");
@@ -50,17 +49,17 @@ void GsvSlicePanel::bind(DataFiles& app) {
 	input.label = gsv_caption("输入音频或目录", "音频自动切分输入路径，可文件可文件夹");
 	input.valueFn = [this] { return input_; };
 	input.openLabel = gsv_caption("选目录");
-	input.onOpen = [this, select_input] { app_->files.pick_folder(select_input, gsv_caption("选择输入目录")); };
-	input.onBrowse = [this, select_input] {
-		app_->files.pick_file(select_input, gsv_caption("选择待切片的音频"), {
+	input.onOpen = [this, select_input, &dialogs] { dialogs.pick_folder(select_input, gsv_caption("选择输入目录")); };
+	input.onBrowse = [this, select_input, &dialogs] {
+		dialogs.pick_file(select_input, gsv_caption("选择待切片的音频"), {
 			{gsv_caption("音频文件"), "*.wav;*.wave;*.flac;*.mp3;*.m4a;*.aac;*.wma"}, {gsv_caption("所有文件"), "*.*"}});
 	};
 	auto& output = form["sliceOutput"_id];
 	output.label = gsv_caption("输出目录", "切分后的子音频的输出根目录");
 	output.valueFn = [this] { return output_; };
-	output.onOpen = [this] { open_path(*app_, output_); };
-	output.onBrowse = [this] {
-		app_->files.pick_folder([this](const std::string& path) { if (!path.empty()) output_ = path; }, gsv_caption("选择切片输出目录"));
+	output.onOpen = [this] { open_path(app_, output_); };
+	output.onBrowse = [this, &dialogs] {
+		dialogs.pick_folder([this](const std::string& path) { if (!path.empty()) output_ = path; }, gsv_caption("选择切片输出目录"));
 	};
 	bind_slice_parameter(form["threshold"_id], gsv_caption("静音阈值 (dB)"), options_.threshold_db, "%d");
 	bind_slice_parameter(form["minLength"_id], gsv_caption("最短切片 (ms)"), options_.min_length_ms, "%d");
@@ -84,21 +83,21 @@ void GsvSlicePanel::start() {
 	request.output = to_path(output_);
 	request.peak = std::round(static_cast<double>(peak_) * 100.0) / 100.0;
 	request.alpha = std::round(static_cast<double>(alpha_) * 100.0) / 100.0;
-    job_.start(std::move(request));
+    job_->start(std::move(request));
 }
 
-void GsvSlicePanel::cancel() { job_.cancel(); }
+void GsvSlicePanel::cancel() { job_->cancel(); }
 
 void GsvSlicePanel::draw(const Rect& rect) {
 	const float fs = metrics::fontSize();
-	style_card(panel_, fs);
-	auto& scroll = panel_["sliceScroll"_id];
+	style_card(ui.root(), fs);
+	auto& scroll = ui["sliceScroll"_id];
 	scroll.height = std::max(0.0f, rect.h - fs * 2.0f);
 	scroll.border = false;   // 外层已有 Card，避免卡片里再套一圈边框
 	scroll.padding = Vec2{fs * 0.6f, fs * 0.4f};
 	auto& form = scroll["sliceForm"_id];
 	form.spacing = fs * 0.45f;
-	const auto state = job_.snapshot();
+	const auto state = job_->snapshot();
 	if (state.running) requestFrame();
 	setEnabled(form["sliceInput"_id], !state.running);
 	setEnabled(form["sliceOutput"_id], !state.running);
@@ -115,7 +114,7 @@ void GsvSlicePanel::draw(const Rect& rect) {
 	std::string message = state.running ? (state.cancelling ? gsv_caption("正在取消") : state.total ? gsv_caption("正在切片") : state.message) : state.message;
 	if (!state.last_error.empty()) message += "\n" + state.last_error;
 	status.text = std::move(message);
-	layout(panel_, rect);
+	Mk::wg2::layout(ui.root(), rect);
 }
 
 } // namespace voc::ui

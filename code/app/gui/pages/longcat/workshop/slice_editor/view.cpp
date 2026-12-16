@@ -1,7 +1,6 @@
 module voc.gui.pages.longcat.workshop.slice_editor.page_slice_workbench;
 import std;
 import mkui;
-import voc.gui.page_models;
 import gsv;
 import voc.audio.buffer.audio_clip;
 import voc.audio.codec;
@@ -134,25 +133,16 @@ void SliceWorkbenchPage::navigate(const TimelineInput& input) {
 
 SliceWorkbenchPage::Summary SliceWorkbenchPage::summary() {
     const auto& text = root["swSheet"_id]["swControls"_id]["swStatus"_id].text.get();
-    const auto& task = model_->slice;
-    const bool busy = preprocess_running.load() || asr_running.load() || task.running || audio_loading.load()
+    const auto& task = workflows.slice;
+    const bool busy = preprocess_running || asr_running || task.running || audio_loading
         || preparing_analysis;
     const float progress = task.running && task.total > 0 ? task.progress() : -1.f;
     const int level = !last_error.empty() ? 3 : busy ? 0 : project.valid() && !project.cuts.empty() ? 1 : 2;
     return {text, busy, progress, level};
 }
 
-void SliceWorkbenchPage::draw(const Rect& rect) {
-    if (!model_) return;
-    const float fs = metrics::fontSize();
-    const bool compact = rect.w < fs * 46.f;
-    SliceModel& a = *model_;
-    // R18：配置改为后台加载后，页面可能在 cfg 就绪前完成 bind；目录仍为空时在首帧后补上
-    // （只补默认值，不覆盖用户已经选择/清空的路径）。
-    if (raw_dir.empty()) raw_dir = a.slice_input.empty() ? a.cfg.raw_dir : a.slice_input;
-    if (output_dir.empty())
-        output_dir = a.slice_output.empty() ? path_join(path_join(a.cfg.output_dir, "longcat"), "slices")
-                                            : a.slice_output;
+void SliceWorkbenchPage::update() {
+    auto& a = workflows;
     if (auto result = export_job.poll()) {
         exporting = false;
         if (result->first) {
@@ -204,25 +194,6 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     }
     a.slice.partial_cuts.clear();
 
-    root.height = rect.h;
-    auto& sheet = root["swSheet"_id];
-    auto& card = sheet.root;
-    style_card(card, fs);
-    auto& controls = card["swControls"_id];
-    controls.marginX = controls.marginY = 0.f;
-    controls.spacing = fs * .38f;
-    setSizeOverrides(controls["swTimeline"_id], {.minHEm = 5.5f});
-    auto& lists = controls["swLists"_id];
-    setSizeOverrides(lists, {.minHEm = 4.3f});
-    lists.spacing = fs * 0.55f;
-    const Vec2 list_padding{fs * 0.35f, fs * 0.25f};
-    lists["swIntervals"_id].padding = list_padding;
-    lists["swTexts"_id].padding = list_padding;
-
-    if (!json_loaded) {
-        json_loaded = true;
-        if (const char* path = std::getenv("VOC_SLICE_WORKBENCH_JSON")) import_cuts(path);
-    }
     if (auto update = import_job.poll()) {
         importing = false;
         if (update->first) {
@@ -239,44 +210,24 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
             selected = project.cuts.empty() ? -1 : 0;
             load_script();
             if (!project.audio.source_path.empty()) begin_audio_load(project.audio.source_path);
-            model_->toast("已加载切点文件");
+            workflows.toast("已加载切点文件");
         } else {
             try { std::rethrow_exception(update->second); }
-            catch (const std::exception& error) { model_->toast(error.what()); }
+            catch (const std::exception& error) { workflows.toast(error.what()); }
         }
     }
 
-    // 角色列表
-    const bool directory_changed = raw_dir != scanned_raw;
-    if (directory_changed) {
-        scanned_raw = raw_dir;
-        rescan_characters();
-    }
-    auto& role_row = controls["swRoleRow"_id];
-    auto& role = role_row["swRole"_id];
-    role.items = character_items.empty() ? nullptr : character_items.data();
-    role.count = static_cast<int>(character_items.size());
-    role.current = &character_index;
+    poll_sources();
     if (!characters.empty()) character_index = std::clamp(character_index, 0, static_cast<int>(characters.size()) - 1);
     const std::string previous_character = character;
     if (!characters.empty() && (character.empty() || character != characters[static_cast<std::size_t>(character_index)]))
         character = characters[static_cast<std::size_t>(character_index)];
 
     refresh_uvr_presets();
-    auto& pre_cfg = controls["swPreCfgRow"_id];
-    auto& uvr_combo = pre_cfg["swUvrPreset"_id];
-    uvr_combo.items = uvr_preset_ptrs.empty() ? nullptr : uvr_preset_ptrs.data();
-    uvr_combo.count = static_cast<int>(uvr_preset_ptrs.size());
-    uvr_combo.current = &uvr_preset_index;
-    if (!uvr_preset_names.empty())
-        uvr_preset_index = std::clamp(uvr_preset_index, 0, static_cast<int>(uvr_preset_names.size()) - 1);
-    auto& raw = controls["swRaw"_id];
-    auto& output = controls["swOutput"_id];
-
     // 角色切换不自动解码大文件；点「分析」或加载工程时再加载音频
     if (!previous_character.empty() && character != previous_character && !importing && !audio_loading)
         clear_loaded_audio();
-    if (previous_character != character || directory_changed) load_script();
+    if (previous_character != character) load_script();
 
     poll_analysis_prepare();
     poll_audio_load();
@@ -284,14 +235,14 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     poll_asr();
     // 分析结束后不再保留任何流式草稿；即使 partial 队列有迟到消息，也不能继续画草稿
     //（否则最终切点和草稿会同时显示，出现“切点8个、时间轴还有额外文本”）。
-    if (!a.slice.running && !asr_running.load() && !was_analyzing) {
+    if (!a.slice.running && !asr_running && !was_analyzing) {
         draft_cuts.clear();
         draft_done = 0;
         draft_total = 0;
         draft_stage = 0;
     }
     // 分析完成 → 自动导入切片
-    if (was_analyzing && !a.slice.running && !asr_running.load()) {
+    if (was_analyzing && !a.slice.running && !asr_running) {
         was_analyzing = false;
         if (a.slice.cancelled) {
             draft_cuts.clear();
@@ -319,6 +270,46 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
             requestFrame();
         }
     }
+
+    run_startup_actions();
+    can_edit = !importing && !a.slice.running && !asr_running && !preprocess_running && !audio_loading && !preparing_analysis;
+    if (!can_edit || exporting || preparing_preview || checking_export || scanning_roles ||
+        reading_script || scanning_presets) requestFrame();
+}
+
+void SliceWorkbenchPage::draw(const Rect& rect) {
+    const float fs = metrics::fontSize();
+    const bool compact = rect.w < fs * 46.f;
+    voc::App& a = workflows;
+    root.height = rect.h;
+    auto& sheet = root["swSheet"_id];
+    auto& card = sheet.root;
+    style_card(card, fs);
+    auto& controls = card["swControls"_id];
+    controls.marginX = controls.marginY = 0.f;
+    controls.spacing = fs * .38f;
+    setSizeOverrides(controls["swTimeline"_id], {.minHEm = 5.5f});
+    auto& lists = controls["swLists"_id];
+    setSizeOverrides(lists, {.minHEm = 4.3f});
+    lists.spacing = fs * 0.55f;
+    const Vec2 list_padding{fs * 0.35f, fs * 0.25f};
+    lists["swIntervals"_id].padding = list_padding;
+    lists["swTexts"_id].padding = list_padding;
+
+    auto& role_row = controls["swRoleRow"_id];
+    auto& role = role_row["swRole"_id];
+    role.items = character_items.empty() ? nullptr : character_items.data();
+    role.count = static_cast<int>(character_items.size());
+    role.current = &character_index;
+    auto& pre_cfg = controls["swPreCfgRow"_id];
+    auto& uvr_combo = pre_cfg["swUvrPreset"_id];
+    uvr_combo.items = uvr_preset_ptrs.empty() ? nullptr : uvr_preset_ptrs.data();
+    uvr_combo.count = static_cast<int>(uvr_preset_ptrs.size());
+    uvr_combo.current = &uvr_preset_index;
+    if (!uvr_preset_names.empty())
+        uvr_preset_index = std::clamp(uvr_preset_index, 0, static_cast<int>(uvr_preset_names.size()) - 1);
+    auto& raw = controls["swRaw"_id];
+    auto& output = controls["swOutput"_id];
 
     // 时间轴/列表高度
     const bool editing = draft.row >= 0;
@@ -378,14 +369,12 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     // 状态文本
     auto& status = controls["swStatus"_id];
     std::string line;
-    if (preprocess_running.load()) {
-        const std::scoped_lock lock(preprocess_mutex);
-        line = preprocess_phase;
+    if (preprocess_running) {
+        line = phase->read();
     } else if (preparing_analysis) {
         line = "正在准备分析（扫描角色/媒体、读取原稿、保存精修快照）…";
-    } else if (asr_running.load()) {
-        const std::scoped_lock lock(asr_mutex);
-        line = asr_phase;
+    } else if (asr_running) {
+        line = phase->read();
     } else if (a.slice.running) {
         line = std::string("分析中 · ") + a.slice.phase;
         if (draft_stage == 1 && !draft_cuts.empty())
@@ -394,7 +383,7 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
             line += std::format(" · {}/{}", a.slice.done, a.slice.total);
     } else if (exporting) {
         line = "正在导出切片…";
-    } else if (audio_loading.load()) {
+    } else if (audio_loading) {
         line = "载入音频 / 生成频谱中…";
     } else if (!last_error.empty()) {
         line = "错误：" + last_error;
@@ -412,14 +401,14 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     }
     status.text = line;
 
-    can_edit = !importing && !a.slice.running && !asr_running && !preprocess_running && !audio_loading;
     const bool split = editing && draft.action == SliceAction::Split;
     const bool edit_text = editing && draft.action == SliceAction::EditText;
     const bool idle = can_edit && !editing;
     const bool has_row = selected >= 0 && selected < static_cast<int>(project.cuts.size());
-    setEnabled(analyze, idle && !characters.empty() && (force_asr || script_error.empty()));
+    setEnabled(analyze, idle && !scanning_roles && !scanning_presets && !reading_script &&
+        !characters.empty() && (force_asr || script_error.empty()));
     setEnabled(role_row["swReloadScript"_id], idle);
-    setEnabled(role, idle);
+    setEnabled(role, idle && !scanning_roles);
     setEnabled(raw, idle);
     setEnabled(output, idle);
     setEnabled(role_row["swForceAsr"_id], idle);
@@ -456,33 +445,6 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     setEnabled(footer["swLoadJson"_id], idle);
     setEnabled(footer["swDeleteCut"_id], idle && has_row);
 
-    if (!can_edit || exporting || preparing_preview) requestFrame();
-    if (!autorun_started && std::getenv("VOC_SLICE_WORKBENCH_AUTORUN") != nullptr) {
-        autorun_started = true;
-        start_analysis();
-    }
-    if (!import_test_done && std::getenv("VOC_SLICE_WORKBENCH_IMPORT_SLICES") != nullptr) {
-        import_test_done = true;
-        import_result();
-    }
-    if (!voice_test_done) {
-        if (const char* voices_dir = std::getenv("VOC_SLICE_WORKBENCH_VOICES_DIR"); voices_dir && *voices_dir && project.valid() && !project.cuts.empty()) {
-            voice_test_done = true;
-            int written = 0;
-            std::string error;
-            project.export_voice_pack(voices_dir, character, written, error);
-        }
-    }
-    if (!export_test_done && project.valid() && !project.cuts.empty()) {
-        if (const char* dir = std::getenv("VOC_SLICE_WORKBENCH_EXPORT_DIR"); dir && *dir) {
-            export_test_done = true;
-            std::string error;
-            const std::string root_dir = dir;
-            project.export_longcat(path_join(root_dir, "longcat"), character, error);
-            project.export_gsv(path_join(root_dir, "gsv"), character, "zh", error);
-            project.save_json(path_join(root_dir, "cuts.json"), error);
-        }
-    }
     layout(root, rect);
 }
 
@@ -517,7 +479,7 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
     last_timeline_frame = frame;
     if (inside || gesture.source != TimelineGesture::Source::None) {
         const TimelineInput input{mouse.x - area.x, mouse.y - area.y, area.w, ruler_h, area.h - bar_h,
-            fs * 1.2f, 4.f * mk::dpiScale(), inside, main_window_has_pointer(),
+            fs * 1.2f, 4.f * mk::dpiScale(), inside, appearance.has_pointer(),
             metrics::mouseClicked(0), metrics::mouseClicked(2), metrics::mouseDown(0), metrics::mouseDown(2),
             metrics::mouseWheel()};
         navigate(input);

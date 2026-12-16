@@ -8,7 +8,7 @@ export namespace voc::ui {
 
 struct CloseMainWindow {};
 struct AnnotationWindow;
-extern "C++" class MainWindow;
+extern "C++" class Workbench;
 
 class AnnotationEditor {
 public:
@@ -16,12 +16,12 @@ public:
     ~AnnotationEditor();
     AnnotationEditor(const AnnotationEditor&) = delete;
     AnnotationEditor& operator=(const AnnotationEditor&) = delete;
-    void bind_main(Mk::Window<MainWindow>* parent) { parent_ = parent; }
+    void bind_main(const Mk::Window<Workbench>& parent);
     void open(std::string input, std::string output, bool in_place);
     bool busy() const { return static_cast<bool>(session_); }
     std::optional<std::string> poll();
     bool request_exit();
-    void sync_scale();
+    void sync_scale(Mk::ScalePolicy policy);
 
     // 部署自检只操作本实例的窗口和隔离清单。
     std::uintptr_t preview_handle() const;
@@ -32,7 +32,8 @@ public:
 private:
     AnnotationWindow* live() const;
     std::shared_ptr<annotation::Session> session_;
-    Mk::Window<MainWindow>* parent_{};
+    std::function<std::unique_ptr<Mk::Window<AnnotationWindow>>(
+        Mk::Floating, std::shared_ptr<annotation::Session>, bool)> create_child_;
     std::unique_ptr<Mk::Window<AnnotationWindow>> window_;
 };
 

@@ -5,11 +5,10 @@
 // 结构约定：
 //   - 卡片 / 布局 / 按钮 / 信息行全部是 mkui 控件（持久化在 ResultsPage::root）；
 //   - 结果行、预览头、元信息 chip、波形、试听进度行、空状态属于"自绘视觉"，放在 ChildRegion.body
-//     渲染回调里，回调内部复用 ui/widgets.h 的绘制函数（与迁移前视觉一致）；
-//   - 删除确认用 mkui ConfirmDialog（confirm 是页面成员，回调在构造时挂接一次）。
+//     渲染回调里，回调内部复用 components/widgets.cpp 的绘制函数；
+//   - 删除确认用 mkui ConfirmDialog（confirm 是页面成员，在 configure 中登记回调）。
 import std;
 import mkui;
-import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.outputs.page_results;
 import voc.gui.theme;
@@ -75,14 +74,14 @@ void apply_progress_style(auto& bar, float fs) {
 }
 
 // 时长：WAV 扫描时已知；FLAC/MP3/M4A 在选中解码后才知道
-float result_duration(const ResultsModel& app, const ResultItem& item) {
+float result_duration(const voc::App& app, const ResultItem& item) {
 	if (item.seconds > 0.0f) return item.seconds;
 	if (app.clip_path == item.path && app.clip.valid()) return app.clip.duration();
 	return 0.0f;
 }
 
 // 采样率/声道信息：WAV 头或解码后的 clip
-std::string result_audio_meta(const ResultsModel& app, const ResultItem& item) {
+std::string result_audio_meta(const voc::App& app, const ResultItem& item) {
 	const int rate = item.sample_rate > 0 ? item.sample_rate
 		: (app.clip_path == item.path && app.clip.valid() ? app.clip.sample_rate : 0);
 	const int channels = item.channels > 0 ? item.channels
@@ -120,8 +119,7 @@ const char* output_empty_hint(const std::string& filter) {
 
 // 结果列表渲染回调（ChildRegion.body）：
 // 行内容与迁移前一致（播放/停止图标 + 文件名 + 秒数/体积 + 时间），滚动复用
-void draw_result_list(ResultsModel& app, ResultsPage::ListState& state, const std::string& filter, std::span<const ResultItem* const> visible) {
-	auto& list = state.list;
+void draw_result_list(voc::App& app, ResultsPage::ListState& state, const std::string& filter, std::span<const std::size_t> visible) {
 	const Palette& p = pal();
 	const float fs = metrics::fontSize();
 	Canvas dl = Canvas::window();
@@ -133,16 +131,19 @@ void draw_result_list(ResultsModel& app, ResultsPage::ListState& state, const st
 	}
 
 	const float row_h = fs * 4.0f;
-	const float total_h = row_h * static_cast<float>(visible.size());
-	const Rect content = scroll_begin("##vocResultList", view, total_h, list, dl);
-
-	for (int i = 0; i < static_cast<int>(visible.size()); ++i) {
-		const ResultItem& item = *visible[static_cast<std::size_t>(i)];
-		Rect row = scroll_row(content, list, static_cast<float>(i) * row_h, row_h);
-		if (!scroll_visible(view, row)) continue;
+    // MKUI 在下一帧应用滚动请求，提交当帧仍读到原来的偏移。
+    if (std::exchange(state.restore_scroll, false)) {
+        backend::SetScrollY(state.scroll);
+        requestFrame();
+    } else if (backend::GetScrollMaxY() > 0.f) state.scroll = backend::GetScrollY();
+    draw_visible_rows(view, static_cast<int>(visible.size()), row_h, [&](int i, Rect row) {
+        const auto& item = app.results[visible[i]];
 		row = inset(row, 0.0f, 1.0f, 0.0f, 1.0f);
 
+        // hitTest 会移动光标，行高由裁剪器统一推进。
+        const auto origin = metrics::cursorScreenPos();
 		const mk::Hit hit = mk::hitTest(i, "##vocResultRow", row);
+        backend::SetCursorScreenPos(origin);
 		const bool pressed = hit.pressed;
 		const bool hovered = hit.hovered && mk::metrics::mouseHoveringRect(view);
 
@@ -187,12 +188,11 @@ void draw_result_list(ResultsModel& app, ResultsPage::ListState& state, const st
 			state.selection = item.path;
 			app.select_result(item.path);
 		}
-	}
-	scroll_end(dl);
+    });
 }
 
 // 预览头渲染回调：文件名（大一号，与音色库详情卡同一层级）
-void draw_preview_head(ResultsModel& app) {
+void draw_preview_head(voc::App& app) {
 	const ResultItem* r = app.result();
 	if (!r) return;
 	const Palette& p = pal();
@@ -206,7 +206,7 @@ void draw_preview_head(ResultsModel& app) {
 }
 
 // 元信息 chip 行渲染回调：时长 / 体积 / 创建时间
-void draw_meta_chips(ResultsModel& app) {
+void draw_meta_chips(voc::App& app) {
 	const ResultItem* r = app.result();
 	if (!r) return;
 	const Palette& p = pal();
@@ -241,7 +241,7 @@ void draw_meta_chips(ResultsModel& app) {
 }
 
 // 波形渲染回调：app.clip_peaks（选中记录已加载时）+ 播放进度
-void draw_wave(ResultsModel& app) {
+void draw_wave(voc::App& app) {
 	const ResultItem* r = app.result();
 	if (!r) return;
 	const Palette& p = pal();
@@ -258,21 +258,37 @@ void draw_wave(ResultsModel& app) {
 }
 
 // 预览空状态渲染回调
-void draw_preview_empty(ResultsModel&) {
+void draw_preview_empty(voc::App&) {
 	empty_state(metrics::screenContentRect(), static_cast<int>(Icon::Wave), "选择一条记录", "查看波形、试听并管理生成结果");
 }
 
 } // namespace
 
-ResultsPage::ResultsPage() = default;
-ResultsPage::~ResultsPage() = default;
 
 void ResultsPage::sync_list(bool entering) {
-	auto& a = *model_;
+	auto& a = workflows;
 	auto& state = lists[filter];
-	if (!entering && current == &state) return;
+    if (revision != a.results_revision || listed_filter != filter) {
+        visible.clear();
+        std::uint64_t total_bytes = 0;
+        std::set<std::string> formats;
+        for (std::size_t i = 0; i < a.results.size(); ++i) {
+            const auto& item = a.results[i];
+            if (!shows(item)) continue;
+            visible.push_back(i);
+            total_bytes += item.bytes;
+            if (!item.format.empty()) formats.insert(item.format);
+        }
+        subtitle = std::to_string(visible.size()) + " 个文件";
+        if (total_bytes) subtitle += " · " + format_bytes(total_bytes);
+        if (formats.size() == 1) subtitle += " · " + *formats.begin();
+        revision = a.results_revision;
+        listed_filter = filter;
+    }
+    if (!entering && current == &state) return;
 	current = &state;
-	state.list.dragging = false;
+    state.restore_scroll = true;
+    root["resListCard"_id]["resListCol"_id]["resListBody"_id].idname = "vocResultsList/" + filter;
 	const auto saved = std::ranges::find(a.results, state.selection, &ResultItem::path);
 	const ResultItem* item = saved != a.results.end() && shows(*saved) ? &*saved : a.result();
 	if (!item || !shows(*item)) {
@@ -293,7 +309,7 @@ void ResultsPage::sync_list(bool entering) {
 }
 
 void ResultsPage::configure() {
-	auto& a = *model_;
+	auto& a = workflows;
 	const int regionFlags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 
 	root.marginX = 0.0f;
@@ -328,9 +344,9 @@ void ResultsPage::configure() {
 		body.idname = "vocResultsList";
 		body.border = false;
 		body.padding = Vec2(0.0f, 0.0f);
-		body.flags = regionFlags;
+		body.flags = mk::winflags::NoBackground;
 		mk::setStretch(body, 1.0f);
-		body.body = [this](const Vec2&) { draw_result_list(*model_, *current, filter, visible); };
+		body.body = [this](const Vec2&) { draw_result_list(workflows, *current, filter, visible); };
 	}
 
 	// —— 右：预览卡 ——
@@ -406,7 +422,7 @@ void ResultsPage::configure() {
 
 		auto& play = actions["resPlay"_id];
 		play.onClick([this] {
-			ResultsModel& a = *model_;
+			voc::App& a = workflows;
 			const ResultItem* r = a.result();
 			if (!r || !shows(*r)) return;
 			if (a.clip_playing && a.clip_path == r->path) {
@@ -426,7 +442,7 @@ void ResultsPage::configure() {
 
 		auto& del = actions["resDelete"_id];
 		del.onClick([this] {
-			const ResultItem* r = model_->result();
+			const ResultItem* r = workflows.result();
 			if (!r || !shows(*r)) return;
 			pending_delete = r->path;
 			confirm.text = path_filename(pending_delete);
@@ -454,38 +470,33 @@ void ResultsPage::configure() {
 		if (pending_delete.empty()) return;
 		const std::wstring w = utf8_to_wide(pending_delete);
         if (!DeleteFileW(w.c_str())) {
-            model_->toast("删除失败（Windows 错误 " + std::to_string(GetLastError()) + "）");
+            workflows.toast("删除失败（Windows 错误 " + std::to_string(GetLastError()) + "）");
             pending_delete.clear();
             return;
         }
-		if (model_->clip_path == pending_delete) {
+		if (workflows.clip_path == pending_delete) {
 			stop_playback();
-			model_->clip_playing = false;
-			model_->clip.clear();
-			model_->clip_path.clear();
+			workflows.clip_playing = false;
+			workflows.clip.clear();
+			workflows.clip_path.clear();
 		}
-		model_->selected_result.clear();
+		workflows.selected_result.clear();
 		current->selection.clear();
-		model_->rescan_results();
-		model_->toast("已删除生成结果");
+		workflows.rescan_results();
+		workflows.toast("已删除生成结果");
 		pending_delete.clear();
 	};
 	confirm.onCancel = [this] { pending_delete.clear(); };
 }
 
 void ResultsPage::draw(const Rect& r) {
-	if (!model_) return;
-	ResultsModel& a = *model_;
+	voc::App& a = workflows;
 	// PageBook 的侧栏点击可在导航同步之前绘制新页面。
-	if (!current) sync_list(true);
+	sync_list(!current);
 	const float fs = mk::metrics::fontSize();
 	const ResultItem* sel = a.result();
 	if (sel && !shows(*sel)) sel = nullptr;
 	if (sel) current->selection = sel->path;
-	for (const auto& item : a.results) {
-		if (shows(item)) visible.push_back(&item);
-	}
-
 	// —— 逐帧同步（字号 / 主题 / 选中项会变）；卡片内外边距统一走 style_card ——
 	root.spacing = fs * 0.9f;
 
@@ -495,25 +506,6 @@ void ResultsPage::draw(const Rect& r) {
 	auto& listHead = listCard["resListCol"_id]["resListHead"_id];
 	listHead.spacing = fs * 0.35f;
 	listHead["resListTitle"_id].title = output_title(filter);
-	// 副标题：文件数 + 总体积 + 格式（≤3 种时列出，避免标题行被撑开）
-	std::uint64_t total_bytes = 0;
-	std::set<std::string> formats;
-	for (const ResultItem* item : visible) {
-		total_bytes += item->bytes;
-		if (!item->format.empty()) formats.insert(item->format);
-	}
-	std::string subtitle = std::to_string(visible.size()) + " 个文件";
-	if (total_bytes > 0) subtitle += " · " + format_bytes(total_bytes);
-	if (formats.size() == 1) {
-		// 单一格式时补在副标题里；多格式不补（标题行宽度有限，会触发省略号截断）
-		subtitle += " · ";
-		bool first = true;
-		for (const std::string& format : formats) {
-			if (!first) subtitle += "/";
-			subtitle += format;
-			first = false;
-		}
-	}
 	listHead["resListTitle"_id].subtitle = subtitle;
 	apply_secondary_style(listHead["resOpenDir"_id], fs);
 	apply_secondary_style(listHead["resRefresh"_id], fs);
@@ -616,7 +608,6 @@ void ResultsPage::draw(const Rect& r) {
 		mk::layout(listCard, split.first);
 		mk::layout(previewCard, split.second);
 	}
-	visible.clear();
 	mk::layout(confirm, r);
 }
 
