@@ -480,6 +480,16 @@ bool AnnotationEditor::request_exit() {
     return false;
 }
 
+void AnnotationEditor::sync_scale() {
+    if (!live() || !parent_) return;
+    if (auto policy = parent_->host().scalePolicy()) window_->host().setScalePolicy(*policy);
+}
+
+float AnnotationEditor::preview_font_size() const {
+    auto* host = window_ ? window_->weak().getWindow() : nullptr;
+    return host ? host->fontSize() : 0.f;
+}
+
 std::uintptr_t AnnotationEditor::preview_handle() const {
     const auto* screen = live();
     if (!screen || !screen->clip || screen->pending) return 0;

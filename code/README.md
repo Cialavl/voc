@@ -95,7 +95,7 @@ cmake --build $backendBuild --parallel 4
 | `VOC_CT2_STATIC_ROOT` | `<CPP_LIBS_ROOT>/ctranslate2-4.9.1-static-openblas`，GPU DLL 使用的 CUDA SDK |
 | `RVC_FFMPEG_ROOT` | `<CPP_LIBS_ROOT>/ffmpeg-8.1-lgpl-static`，主程序必需的 Release /MT 静态 FFmpeg SDK 和 `LICENSE.txt` |
 | `LIBTORCH_ROOT` | `<CPP_LIBS_ROOT>/libtorch` |
-| `MKUI_ROOT` | `<CPP_LIBS_ROOT>/mkui`，使用 `SDL3_VULKAN` 后端的 C++23 模块安装包 |
+| `MKUI_ROOT` | `<CPP_LIBS_ROOT>/mkui`，使用 `SDL3_VULKAN` 后端的 C++23 模块安装包，需包含 MKUI R7–R11 的 `LayoutCandidate`、`reportLayoutPart` 和尺寸约束编辑接口 |
 | `SDL3_DIR` | `<CPP_LIBS_ROOT>/SDL3/cmake`，提供 SDL3 3.4.22 的 `SDL3::SDL3-static` 目标 |
 | `Vulkan_ROOT` | `C:/VulkanSDK/1.4.363.1`，包含 Vulkan 头文件和 `vulkan-1.lib` 的 SDK 根目录 |
 | `CUDAToolkit_ROOT` | CMake 自动查找 CUDA Toolkit 13.3 或更高版本，也可指定安装根目录 |

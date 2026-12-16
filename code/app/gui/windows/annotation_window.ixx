@@ -21,9 +21,11 @@ public:
     bool busy() const { return static_cast<bool>(session_); }
     std::optional<std::string> poll();
     bool request_exit();
+    void sync_scale();
 
     // 部署自检只操作本实例的窗口和隔离清单。
     std::uintptr_t preview_handle() const;
+    float preview_font_size() const;
     bool exercise();
     void save_for_check();
 

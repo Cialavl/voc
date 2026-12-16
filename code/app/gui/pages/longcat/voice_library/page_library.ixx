@@ -37,7 +37,8 @@ inline auto detailActionsUI() {
     return row("libActions"_id).children(
         button("libPlay"_id, "试听参考"),
         button("libUse"_id, "设为当前音色"),
-        spacer("libActionsGrow"_id));
+        spacer("libActionsGrow"_id),
+        button("libOpenDir"_id, "打开所在目录"));
 }
 
 inline auto detailPlayerUI() {
@@ -51,8 +52,7 @@ inline auto detailPlayerUI() {
 inline auto detailBottomUI() {
     return row("libBottom"_id).children(
         tooltip("libDirTip"_id, ellipsisLabel("libDir"_id)),
-        spacer("libBottomGrow"_id),
-        button("libOpenDir"_id, "打开所在目录"));
+        spacer("libBottomGrow"_id));
 }
 
 inline auto detailColUI() {

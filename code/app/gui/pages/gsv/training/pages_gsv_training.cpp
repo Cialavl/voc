@@ -23,6 +23,8 @@ constexpr int kRankValues[] = {16, 32, 64, 128};
 const char* const kDevicesCpu[] = {"CPU（基础包训练）"};
 const char* const kDevicesGpu[] = {"CPU", "CUDA（GPU 训练模块）"};
 const char* const kAmp[] = {gsv_caption("自动"), gsv_caption("FP16 混合精度"), "FP32"};
+constexpr const char* kDeviceShort[] = {"CPU", "CUDA"};
+const char* const kAmpShort[] = {gsv_caption("自动"), "FP16", "FP32"};
 
 std::string display_path(const std::filesystem::path& path) {
     return wide_to_utf8(path.wstring());
@@ -221,7 +223,8 @@ void GsvTrainingPanel::draw(const Rect& rect, const std::string& suggested_datas
     device.spacing = fs * 0.55f;
     // 标签按文案自身宽度占位；窄窗让组合框/滑条分享剩余空间，不能把“总轮次/批量/保存间隔/设备/精度”压成省略号。
     const auto pin_label = [fs](auto& caption) {
-        setSizeOverrides(caption, {.fixedW = metrics::textSize(caption.text.get()).x + fs * 0.30f});
+        setFixedWidth(caption, metrics::textSize(caption.text.get()).x + fs * 0.30f);
+        setRequireFullText(caption);
     };
     pin_label(mode["kindLabel"_id]);
     pin_label(mode["versionLabel"_id]);
@@ -233,6 +236,25 @@ void GsvTrainingPanel::draw(const Rect& rect, const std::string& suggested_datas
     pin_label(device["ampLabel"_id]);
     setVisible(device["grad"_id], kind_ != 0);
     setVisible(device["dpo"_id], kind_ == 0);
+    // 复选框的文本不支持省略，先为它留足宽度，再试排两个等宽下拉框。
+    const auto pin_toggle = [](auto& toggle) {
+        setFixedWidth(toggle, std::ceil(hintOf(toggle, {}).w));
+        setRequireFullText(toggle);
+    };
+    if (kind_ == 0) pin_toggle(device["dpo"_id]);
+    else pin_toggle(device["grad"_id]);
+    const auto* devices = gpu_train_available_ ? kDevicesGpu : kDevicesCpu;
+    const float comboWidth = metrics::frameHeight() + fs + std::max(
+        metrics::textSize(devices[gpu_train_available_ ? 1 : 0]).x, metrics::textSize(kAmp[1]).x);
+    // 卡片、滚动区和表单左右内边距之外，再为纵向滚动条保留一字宽。
+    const float rowWidth = std::max(0.f, rect.w - fs -
+        2 * (panel_.paddingX.get() + scroll.padding.get().x + metrics::windowPadding().x));
+    LayoutCandidate wide;
+    wide.setSizeOverrides(device["device"_id], {.fixedW = comboWidth});
+    wide.setSizeOverrides(device["amp"_id], {.fixedW = comboWidth});
+    const bool abbreviated = wide.measureAtWidth(device, rowWidth).w > rowWidth;
+    device["device"_id].items = abbreviated ? kDeviceShort : devices;
+    device["amp"_id].items = abbreviated ? kAmpShort : kAmp;
     auto& save = form["trainSave"_id];
     save.spacing = fs * 0.55f;
     save["resume"_id].checked = &params.resume;

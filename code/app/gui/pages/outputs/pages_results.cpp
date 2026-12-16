@@ -200,7 +200,9 @@ void draw_preview_head(DesktopApp& app) {
 	Canvas dl = Canvas::window();
 	const Rect box = metrics::screenContentRect();
 	const float th = fs * 1.25f;
-	text_clipped(dl, Rect{box.x, box.y + (box.h - th) * 0.5f, box.w, th}, r->name, rgba(p.text), fs * 1.12f);
+	const Rect name{box.x, box.y + (box.h - th) * .5f, box.w, th};
+	text_clipped(dl, name, r->name, rgba(p.text), fs * 1.12f);
+	reportLayoutPart("fileName", name, {.measured = text_extent(fs * 1.12f, r->name)});
 }
 
 // 元信息 chip 行渲染回调：时长 / 体积 / 创建时间
@@ -224,16 +226,18 @@ void draw_meta_chips(DesktopApp& app) {
 	const float chip_h = fs * 1.40f;
 	const float chip_font = fs * 0.74f;
 	float x = row.x;
-	auto push_chip = [&](const char* label, Color32 fg) {
+	auto push_chip = [&](const char* id, const char* label, Color32 fg) {
 		const float w = chip_width(label, chip_font);
 		if (x + w > row.x + row.w) return;   // 卡片过窄时不再挤出右缘
-		chip(dl, Rect{x, row.y + (row.h - chip_h) * 0.5f, w, chip_h}, label, fg, rgba(p.card_alt), chip_font);
+		const Rect badge{x, row.y + (row.h - chip_h) * .5f, w, chip_h};
+		chip(dl, badge, label, fg, rgba(p.card_alt), chip_font);
+		reportLayoutPart(id, badge, {.checkOverlap = true});
 		x += w + fs * 0.30f;
 	};
-	push_chip(m0, rgba(p.accent));
-	push_chip(m1, rgba(p.text_muted));
-	push_chip(m2, rgba(p.text_dim));
-	push_chip(m3, rgba(p.text_dim));
+	push_chip("format", m0, rgba(p.accent));
+	push_chip("duration", m1, rgba(p.text_muted));
+	push_chip("bytes", m2, rgba(p.text_dim));
+	push_chip("date", m3, rgba(p.text_dim));
 }
 
 // 波形渲染回调：app.clip_peaks（选中记录已加载时）+ 播放进度
@@ -245,6 +249,7 @@ void draw_wave(DesktopApp& app) {
 	Canvas dl = Canvas::window();
 	const Rect wave = metrics::screenContentRect();
 
+	reportLayoutPart("waveform", wave);
 	dl.rectFilled(tl(wave), br(wave), rgba(p.card_alt), fs * 0.55f);
 	const bool playing = app.clip_playing && app.clip_path == r->path;
 	const Peaks empty_peaks;
@@ -344,11 +349,13 @@ void ResultsPage::bind(DesktopApp& a) {
 
 		auto& body = col["resPreviewBody"_id];
 
+		// ChildRegion 的屏幕原点会取整，给贴边自绘项留 1 个物理像素，绘制和上报共用内容区。
+		const Vec2 previewPadding(1.f, 1.f);
 		// 文件名（自绘：大一号，与音色库详情卡同名号）
 		auto& name = body["resName"_id];
 		name.idname = "vocResultName";
 		name.border = false;
-		name.padding = Vec2(0.0f, 0.0f);
+		name.padding = previewPadding;
 		name.flags = regionFlags;
 		mk::setSizeOverrides(name, {.fixedHEm = kNameRowH});
 		name.body = [&a](const Vec2&) { draw_preview_head(a); };
@@ -356,7 +363,7 @@ void ResultsPage::bind(DesktopApp& a) {
 		auto& meta = body["resMeta"_id];
 		meta.idname = "vocResultMeta";
 		meta.border = false;
-		meta.padding = Vec2(0.0f, 0.0f);
+		meta.padding = previewPadding;
 		meta.flags = regionFlags;
 		mk::setSizeOverrides(meta, {.fixedHEm = kMetaRowH});
 		meta.body = [&a](const Vec2&) { draw_meta_chips(a); };
@@ -364,7 +371,7 @@ void ResultsPage::bind(DesktopApp& a) {
 		auto& wave = body["resWave"_id];
 		wave.idname = "vocResultWave";
 		wave.border = false;
-		wave.padding = Vec2(0.0f, 0.0f);
+		wave.padding = previewPadding;
 		wave.flags = regionFlags;
 		mk::setSizeOverrides(wave, {.fixedHEm = kWaveRowH});
 		wave.body = [&a](const Vec2&) { draw_wave(a); };
@@ -512,15 +519,14 @@ void ResultsPage::draw(const Rect& r) {
 	apply_secondary_style(listHead["resOpenDir"_id], fs);
 	apply_secondary_style(listHead["resRefresh"_id], fs);
 	mk::setShrinkPriority(listHead["resListTitle"_id], 1);
-	mk::setSizeOverrides(listHead["resOpenDir"_id], {.requireFullText = true});
-	mk::setSizeOverrides(listHead["resRefresh"_id], {.requireFullText = true});
+	mk::setRequireFullText(listHead["resOpenDir"_id]);
+	mk::setRequireFullText(listHead["resRefresh"_id]);
 
 	auto& previewCard = root["resPreviewCard"_id];
 	style_card(previewCard, fs);
 	auto& previewCol = previewCard["resPreviewCol"_id];
 	previewCol.spacing = fs * 0.55f;
 	auto& previewBody = previewCol["resPreviewBody"_id];
-	previewBody.spacing = fs * 0.55f;
 	// 两栏的宽度预算与详情高度分别决策。紧凑模式先缩波形，保留操作行。
 	const float header = mk::hintOf(listHead["resOpenDir"_id], {}).w
 		+ mk::hintOf(listHead["resRefresh"_id], {}).w + fs * 8.f;
@@ -528,14 +534,6 @@ void ResultsPage::draw(const Rect& r) {
 		.gap = fs * .8f, .firstFraction = .56f, .firstStackedFraction = .48f,
 		.firstMinimum = {std::max(header, fs * 21.2f), fs * 6.f},
 		.secondMinimum = {fs * 17.f, fs * 11.62f}});
-	const bool compact = split.second.h < fs * 26.5f;
-	mk::setVisible(previewBody["resEngine"_id], !compact);
-	mk::setVisible(previewBody["resRate"_id], !compact);
-	mk::setVisible(previewBody["resWhere"_id], !compact);
-	mk::setVisible(previewBody["resFill"_id], !compact);
-	mk::setVisible(previewBody["resPath"_id], !compact);
-
-	// 预览显隐：有选中记录 → 预览内容；否则 → 空状态
 	mk::setVisible(previewBody, sel != nullptr);
 	mk::setVisible(previewCol["resPreviewEmpty"_id], sel == nullptr);
 
@@ -583,6 +581,9 @@ void ResultsPage::draw(const Rect& r) {
 	apply_primary_style(play, fs);
 	apply_secondary_style(openFolder, fs);
 	apply_danger_style(del, fs);
+	mk::setWarnOnCompression(play);
+	mk::setWarnOnCompression(openFolder);
+	mk::setWarnOnCompression(del);
 
 	previewBody["resWhere"_id].value =
 		sel ? path_filename(path_parent(sel->path)) : path_filename(a.cfg.output_dir);
@@ -591,22 +592,26 @@ void ResultsPage::draw(const Rect& r) {
 
 	if (visible.empty()) mk::layout(listCard, r);
 	else {
-		if (compact) {
-			previewCol.marginX = previewCol.marginY = 0.0f;
-			previewBody.marginX = previewBody.marginY = 0.0f;
-			auto& actionsRow = previewBody["resActions"_id];
-			actionsRow.marginX = actionsRow.marginY = 0.0f;
-			previewBody.spacing = fs * 0.25f;
-			mk::setSizeOverrides(previewBody["resWave"_id],
-				{.minHEm = 1.5f, .maxHEm = kWaveRowH, .prefHEm = kWaveRowH, .shrinkPriority = 1});
-			mk::setSizeOverrides(actionsRow, {.fixedH = fs * 1.60f});
-		} else {
-			previewCol.marginX = previewCol.marginY = -1.0f;
-			previewBody.marginX = previewBody.marginY = -1.0f;
-			auto& actionsRow = previewBody["resActions"_id];
-			actionsRow.marginX = actionsRow.marginY = -1.0f;
-			mk::setSizeOverrides(actionsRow, {});
-			mk::setSizeOverrides(previewBody["resWave"_id], {.fixedHEm = kWaveRowH});
+		if (sel) {
+			fit_preview(previewCard, split.second, previewBody["resWave"_id], 1.5f, kWaveRowH,
+				[&](mk::LayoutCandidate& plan, PreviewDensity density) {
+					const bool full = density == PreviewDensity::full;
+					const bool info = density != PreviewDensity::minimal;
+					plan.setVisible(previewBody["resEngine"_id], info);
+					plan.setVisible(previewBody["resRate"_id], info);
+					plan.setVisible(previewBody["resWhere"_id], info);
+					plan.setVisible(previewBody["resFill"_id], full);
+					plan.setVisible(previewBody["resPath"_id], full);
+					plan.setLength(previewBody.spacing, fs * (full ? .55f : .25f));
+					const auto margins = [&](auto& box) {
+						plan.setLength(box.marginX, full ? -1.f : 0.f);
+						plan.setLength(box.marginY, full ? -1.f : 0.f);
+					};
+					margins(previewCol);
+					margins(previewBody);
+					margins(actions);
+					plan.setSizeOverrides(actions, {.minHEm = full ? 0.f : 1.6f});
+				});
 		}
 		mk::layout(listCard, split.first);
 		mk::layout(previewCard, split.second);

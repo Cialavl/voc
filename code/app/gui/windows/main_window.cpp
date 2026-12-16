@@ -130,6 +130,7 @@ void MainWindow::refresh() {
     if (font_scale_ != app.cfg.font_scale) {
         font_scale_ = app.cfg.font_scale;
         window.host().setScalePolicy({.designFontSize = kDesignFontSize, .userScale = font_scale_});
+        if (annotation_) annotation_->sync_scale();
     }
     sync_client_minimum(window.host());
     pages_->gsv.annotation_panel.poll_editor();

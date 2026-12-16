@@ -145,35 +145,33 @@ float text_wrapped(Canvas& dl, const Rect& r, std::string_view s, Color32 color,
 	if (s.empty() || r.w <= 4.0f) return 0.0f;
 	const float fs = size > 0.0f ? size : default_font_size();
 	const float line_h = fs * 1.45f;
-	float x = r.x, y = r.y;
+	// 最后一行在本行内省略，不能另起一行画省略号，或超出子窗可用高度。
+	const int capacity = static_cast<int>(r.h / line_h);
+	const int limit = max_lines > 0 ? std::min(max_lines, capacity) : capacity;
 	int line = 0;
-	std::size_t i = 0;
-	const std::size_t n = s.size();
-	while (i < n) {
-		// 取一个码点
-		std::size_t len = 1;
-		const unsigned char c = static_cast<unsigned char>(s[i]);
-		if ((c & 0xE0) == 0xC0) len = 2;
-		else if ((c & 0xF0) == 0xE0) len = 3;
-		else if ((c & 0xF8) == 0xF0) len = 4;
-		len = std::min(len, n - i);
-		const std::string_view piece = s.substr(i, len);
-		const float w = mk::metrics::textSizeAt(fs, piece).x;
-		if (x + w > r.x + r.w && x > r.x) {
-			++line;
-			x = r.x;
-			y += line_h;
-			if (max_lines > 0 && line >= max_lines) {
-				dl.text(Vec2{x, y}, "...", color, fs);
-				return (line + 1) * line_h;
-			}
-			if (s[i] == ' ') { i += len; continue; }
+	while (!s.empty() && line < limit) {
+		const Vec2 pos{r.x, r.y + line * line_h};
+		++line;
+		if (line == limit) {
+			std::string last(s);
+			std::replace(last.begin(), last.end(), '\n', ' ');
+			dl.text(pos, fit_text(last, r.w, fs), color, fs);
+			break;
 		}
-		dl.text(Vec2{x, y}, piece, color, fs);
-		x += w;
-		i += len;
+		float width = 0.f;
+		std::size_t end = 0;
+		while (end < s.size() && s[end] != '\n') {
+			auto next = end + 1;
+			while (next < s.size() && (static_cast<unsigned char>(s[next]) & 0xc0) == 0x80) ++next;
+			width += mk::metrics::textSizeAt(fs, s.substr(end, next - end)).x;
+			if (width > r.w && end != 0) break;
+			end = next;
+		}
+		if (end) dl.text(pos, s.substr(0, end), color, fs);
+		s.remove_prefix(end);
+		if (s.starts_with('\n') || s.starts_with(' ')) s.remove_prefix(1);
 	}
-	return (line + 1) * line_h;
+	return line * line_h;
 }
 
 // ============ 图标 ============
@@ -600,7 +598,10 @@ void draw_heading(const Rect& r, std::string_view title, std::string_view subtit
 	const float h = subtitle.empty() ? r.h : std::min(fs * 1.32f, r.h * .55f);
 	const float dy = std::min(h * .41f, fs * .52f);
 	dl.rectFilled({r.x, r.y + h * .5f - dy}, {r.x + fs * .16f, r.y + h * .5f + dy}, rgba(p.accent), fs * .08f);
-	text_clipped(dl, {r.x + fs * .57f, r.y, r.w - fs * .57f, h}, title, rgba(p.text), fs * 1.04f);
+	const Rect heading{r.x + fs * .57f, r.y, std::max(0.f, r.w - fs * .57f), h};
+	text_clipped(dl, heading, title, rgba(p.text), fs * 1.04f);
+	mk::reportLayoutPart("heading", heading, {
+		.measured = text_extent(fs * 1.04f, title), .checkOverlap = true});
 	if (!subtitle.empty())
 		text_clipped(dl, {r.x, r.y + h, r.w, r.h - h}, subtitle, rgba(tint), fs * .84f);
 }

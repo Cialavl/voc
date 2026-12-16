@@ -161,6 +161,28 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         }
         return found;
     };
+    // 诊断包含父索引。按钮本身合规时，外层列仍可能没有给它留下足够空间。
+    const auto verify_record = [&](const Mk::wg2::LayoutRecord& node, std::string_view name) {
+        for (auto index = std::size_t(&node - latest.records.data()); index < latest.records.size();
+             index = latest.records[index].parent) {
+            for (const auto& issue : latest.issues) {
+                if (issue.node != index && issue.sibling != index) continue;
+                fail(std::format("{} 帧 {} 布局问题 {} {} 差值 {:.2f}×{:.2f}", name, latest.frame,
+                    int(issue.kind), latest.records[index].path, issue.excess.w, issue.excess.h));
+            }
+        }
+    };
+    const auto verify_part = [&](std::string_view id, bool full_text, std::string_view name) {
+        const auto* part = find(id);
+        if (!part || !part->reported || part->role != Mk::wg2::LayoutRole::Part ||
+            !part->submitted || part->clip.w < 1 || part->clip.h < 1 ||
+            (full_text && (!part->measured || part->clip.w + 1 < part->measured->w ||
+                part->clip.h + 1 < part->measured->h))) {
+            fail(std::format("{} 自绘项缺失或被裁剪 {}", name, id));
+            return;
+        }
+        verify_record(*part, name);
+    };
     const auto verify_actions = [&](std::initializer_list<std::string_view> ids, std::string_view name) {
         for (const auto id : ids) {
             const auto* node = find(id);
@@ -169,14 +191,10 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
                 fail(std::format("{} 帧 {} 操作不可完整命中 {}", name, latest.frame, id));
                 continue;
             }
-            for (const auto& issue : latest.issues) {
-                if (issue.node >= latest.records.size()) continue;
-                const auto& target = latest.records[issue.node];
-                if (&target == node || issue.node == node->parent ||
-                    (issue.sibling < latest.records.size() && &latest.records[issue.sibling] == node))
-                    fail(std::format("{} 帧 {} 布局问题 {} {} 差值 {:.2f}×{:.2f}", name, latest.frame,
-                        int(issue.kind), target.path, issue.excess.w, issue.excess.h));
-            }
+            verify_record(*node, name);
+            if (!node->measured || node->hit->h + 1 < node->measured->h)
+                fail(std::format("{} 操作高度不足 {} 实际 {:.1f} 自然 {:.1f}", name, id,
+                    node->hit->h, node->measured.value_or(Mk::wg2::Size{}).h));
             for (const auto& peer : latest.records) {
                 if (!peer.hit || &peer == node) continue;
                 const auto a = *node->hit, b = *peer.hit;
@@ -197,10 +215,23 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         const auto a = list->allocated, b = detail->allocated;
         const bool horizontal = a.x + a.w <= b.x && std::abs(a.y - b.y) < .5f;
         const bool stacked = a.y + a.h <= b.y && std::abs(a.x - b.x) < .5f;
-        const float width = std::max(a.x + a.w, b.x + b.w) - a.x;
-        if ((!horizontal && !stacked) || (width < 39.f * list->fontSize - .5f && !stacked) ||
-            (width > 40.f * list->fontSize && !horizontal))
+        if ((!horizontal && !stacked) || a.w <= 0 || a.h <= 0 || b.w <= 0 || b.h <= 0)
             fail(std::format("{} 帧 {} 分栏方向或间距错误", name, latest.frame));
+        verify_record(*list, name);
+        verify_record(*detail, name);
+        verify_part(library ? "/libWave/waveform" : "/resWave/waveform", false, name);
+        verify_part("/heading", true, name);
+        if (library) {
+            verify_actions({"/libRescan", "/libPlay", "/libUse", "/libOpenDir"}, name);
+            if (const auto* text = find("/libText")) {
+                const auto* reference = find("/libText/reference");
+                if (!reference || reference->clip.h + 1 < text->fontSize * .88f * 1.45f * 2)
+                    fail(std::format("{} 参考台词不足两行", name));
+                verify_part("/libText/reference", false, name);
+            }
+        } else {
+            verify_actions({"/resOpenDir", "/resRefresh", "/resPlay", "/resOpenFolder", "/resDelete"}, name);
+        }
         if (show_progress) {
             const auto* bar = find(library ? "/libProgress" : "/resProgress");
             if (!bar || bar->clip.w < 1 || bar->clip.h < 1)
@@ -212,22 +243,47 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         checks.action([&, name, width, height] {
             if (name.ends_with("-output") || name.ends_with("-restored")) {
                 verify_split(false, name);
-                verify_actions({"/resOpenDir", "/resRefresh", "/resPlay", "/resOpenFolder", "/resDelete"}, name);
+                verify_part("/resName/fileName", false, name);
+                verify_part("/resMeta/format", false, name);
             }
             if (name.ends_with("-library")) {
                 verify_split(true, name);
                 const auto* list = find("/libList");
                 if (!list || list->clip.h + 1 < list->fontSize * 3.6f)
                     fail(std::format("{} 音色列表不足一行", name));
-                if (const auto* card = find("/libDetailCard"); card && card->allocated.h >= 19 * card->fontSize) {
-                    const auto* text = find("/libText");
-                    if (!text || text->clip.h + 1 < text->fontSize * 4.4f)
-                        fail(std::format("{} 参考台词不可见", name));
-                    verify_actions({"/libOpenDir"}, name);
+                verify_part("/libList/voiceRow", false, name);
+                verify_part("/libList/voiceName", false, name);
+                verify_part("/libList/voiceState", true, name);
+                if ((height >= 1000 || width >= 1000) && !find("/libText"))
+                    fail(std::format("{} 有足够的详情空间却缺少参考台词", name));
+                int filters = 0;
+                for (const auto& part : latest.records) {
+                    if (!part.path.ends_with("/libChips/filter")) continue;
+                    ++filters;
+                    verify_record(part, name);
+                    if (!part.hit || !part.submitted || part.hit->w + 1 < part.submitted->w ||
+                        part.hit->h + 1 < part.submitted->h) fail("音色筛选按钮命中范围不足");
                 }
-                verify_actions({"/libRescan", "/libPlay", "/libUse"}, name);
+                if (filters != 2) fail("缺少全部或角色筛选按钮");
+            }
+            if (name.ends_with("-slice")) {
+                verify_actions({"/swPlay"}, name);
+                if (auto* speed = find("/swSpeedLabel")) verify_record(*speed, name);
+                else fail("缺少切片倍速标签");
+            }
+            if (name.ends_with("-gsv-training")) {
+                verify_actions({"/trainDevice/dpo", "/trainDevice/device", "/trainDevice/amp"}, name);
+                for (auto id : {"/kindLabel", "/versionLabel", "/epochsLabel", "/batchLabel", "/saveLabel",
+                                "/deviceLabel", "/ampLabel"}) {
+                    if (auto* label = find(id)) verify_record(*label, name);
+                    else fail(std::format("训练标签缺失 {}", id));
+                }
             }
             if (name.ends_with("-studio")) {
+                verify_part("/voiceBody/source", false, name);
+                verify_part("/voiceBody/character", true, name);
+                verify_part("/voiceBody/scene", false, name);
+                verify_actions({"/clearText", "/pasteText"}, name);
                 const auto* body = find("/voiceBody");
                 if (!body || body->clip.h + 1 < body->fontSize * 4.82f)
                     fail("当前音色的参考台词行被裁剪");
@@ -297,6 +353,83 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         return app.result() && app.clip_path == app.selected_result && app.clip.valid();
     });
 
+    // 依据实际布局结果二分定位切换点，避免在自检里再实现一遍分栏和高度公式。
+    // 每次调整后等两帧，读取已完成布局的记录。单像素往返与平滑动画分开计数。
+    const auto search_field = [&]() -> auto& {
+        auto& library = main.get()->pages().library;
+        return library.root["libListCard"_id]["libCol"_id]["libSearchRow"_id]["libSearch"_id];
+    };
+    enum class Boundary { outputWidth, outputHeight, libraryWidth, libraryHeight };
+    const auto probe = [&](Boundary boundary, const char* name) {
+        const bool library = boundary == Boundary::libraryWidth || boundary == Boundary::libraryHeight;
+        const bool height = boundary == Boundary::outputHeight || boundary == Boundary::libraryHeight;
+        checks.action([&, library] {
+            if (library) {
+                std::snprintf(app.search_buf, sizeof(app.search_buf), "%s", "布局");
+                Mk::wg2::requestFocus(search_field());
+            } else if (auto* current = main.get()->pages().results.current) {
+                current->list.scroll = 64.f;
+            }
+        });
+        checks.each(name, 120, [&, library, height, name, lo = 0, hi = 0, next = 0,
+            wait = 0, step = -1, selection = std::string{}]() mutable {
+            static constexpr int offsets[] = {-1, 0, 1, 0, -1, 0};
+            const auto& selected = library ? app.selected_voice : app.selected_result;
+            if (!hi) {
+                selection = selected;
+                const auto limits = main.getWindow()->clientSizeLimits();
+                lo = height ? limits.requested.height : limits.requested.width;
+                hi = height ? (library ? 1040 : sweep.start_h) : sweep.start_w;
+                next = (lo + hi) / 2;
+            }
+            if (wait == 0) {
+                const int w = height ? (library ? 800 : sweep.start_w) : next;
+                const int h = height ? next : sweep.start_h;
+                if (!resize_client(sweep.hwnd, w, h) || !client_is(sweep.hwnd, w, h)) {
+                    fail(std::format("{} 调整到 {}×{} 失败", name, w, h));
+                    return true;
+                }
+                wait = 2;
+                return false;
+            }
+            if (--wait) return false;
+            note_font();
+            const auto* a = find(library ? "/libListCard" : "/resListCard");
+            const auto* b = find(library ? "/libDetailCard" : "/resPreviewCard");
+            if (!a || !b) { fail(std::format("{} 分栏记录缺失", name)); return true; }
+            const bool upper = height ? find(library ? "/libText" : "/resPath") != nullptr :
+                a->allocated.x + a->allocated.w <= b->allocated.x;
+            verify_split(library, name);
+            if (library) {
+                if (!Mk::wg2::hasFocus(search_field()) || std::string_view(search_field().c_str()) != "布局")
+                    fail(std::format("{} 搜索框焦点或文本丢失", name));
+            } else {
+                const auto* current = main.get()->pages().results.current;
+                if (!current || current->list.scroll != 64.f) fail(std::format("{} 列表滚动位置丢失", name));
+            }
+            if (selected.empty() || selection != selected) fail(std::format("{} 选中项丢失", name));
+            if (step < 0) {
+                if (upper) hi = next;
+                else lo = next;
+                if (hi - lo > 1) { next = (lo + hi) / 2; return false; }
+                step = 0;
+            } else {
+                if (upper != (offsets[step] >= 0))
+                    fail(std::format("{} {}px 切换结果不稳定", name, next));
+                if (++step == std::ssize(offsets)) {
+                    std::println("[voc] {} boundary {} px, +/-1 round trip", name, hi);
+                    return true;
+                }
+            }
+            next = hi + offsets[step];
+            return false;
+        });
+        checks.action([&, library] {
+            if (library) app.search_buf[0] = 0;
+            if (!resize_client(sweep.hwnd, sweep.width, sweep.height)) fail("临界尺寸检查后恢复失败");
+        });
+    };
+
     // 1) 输出页从宽屏逐帧平滑缩到 800×720，跨过上下分栏断点并逐级截图。
     shot_and_verify("resize-1600x960-output", 1600, 960);
     const std::pair<int, int> shrink_points[] = {
@@ -335,6 +468,9 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
     });
     shot_and_verify("resize-1600x960-restored", 1600, 960);
 
+    probe(Boundary::outputWidth, "output width");
+    probe(Boundary::outputHeight, "output height");
+
     // 单轴变化及选中音色。仅注入播放中的界面状态，不依赖系统音频设备。
     main.getWindow()->onFrame([&] {
         if (show_progress) app.clip_playing = true;
@@ -349,6 +485,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         show_progress = false;
         app.clip_playing = false;
         if (app.library.voices.empty()) { fail("缺少音色夹具"); return; }
+        if (!app.library.voices.front().usable()) fail("测试音色不可用，无法检查设为当前音色按钮");
         app.select_voice(app.library.voices.front().dir);
         app.page = screen::Library;
     });
@@ -356,6 +493,8 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         return app.voice() && app.clip_path == path_join(app.voice()->dir, "source.wav") && app.clip.valid();
     });
     checks.action([&] { show_progress = true; });
+    probe(Boundary::libraryWidth, "library width");
+    probe(Boundary::libraryHeight, "library height");
     for (const auto [width,height] : {std::pair{1600,720}, {1100,800}, {1000,760}, {800,720}, {800,1040}}) {
         animate(width, height, "library");
         shot_and_verify(std::format("resize-{}x{}-library", width, height), width, height);
@@ -477,6 +616,11 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
         return size.width == before_zoom.width && size.height == before_zoom.height;
     });
     if (const char* manifest = std::getenv("VOC_GUI_ANNOTATION_LIST")) {
+        // 在非默认缩放下开窗；同一标注会话还应跟随主窗恢复用户比例。
+        checks.action([&] { app.cfg.font_scale = probe_scale; });
+        checks.until("zoom before annotation", 5, [&] {
+            return std::abs(main.getWindow()->fontSize() - base_font * probe_scale / original_scale) <= .05f;
+        });
         checks.action([&, list = std::string(manifest)] {
             main.get()->pages().gsv.annotation_panel.open_review(list);
             app.page = 8;
@@ -484,6 +628,16 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
         checks.action([&] { app.page = 0; });
         auto target = [&] { return main.get()->pages().gsv.annotation_panel.editor().preview_handle(); };
         checks.until("annotation preview", 15, [target] { return target() != 0; });
+        const auto annotation_scaled = [&] {
+            const auto size = main.get()->pages().gsv.annotation_panel.editor().preview_font_size();
+            return std::abs(size - main.getWindow()->fontSize()) <= .05f;
+        };
+        checks.until("annotation initial zoom", 5, annotation_scaled);
+        checks.action([&] { app.cfg.font_scale = original_scale; });
+        checks.until("annotation follow zoom", 5, [&, annotation_scaled] {
+            return std::abs(main.getWindow()->fontSize() - base_font) <= .05f && annotation_scaled();
+        });
+        checks.action([&] { main.getWindow()->restoreLayout(before_zoom); });
         checks.shot("annotation", target);
         if (std::getenv("VOC_GUI_ANNOTATION_EDITS")) {
             checks.until("annotation edits and close guard", 30, [&] {

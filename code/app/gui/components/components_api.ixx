@@ -52,6 +52,30 @@ inline void style_card(CardT& card, float fs, bool elevated = false) {
 	card.background = mk::ColorSlot::ChildBg;
 }
 
+// 先尝试完整详情，再压缩间距和波形，最后才收起次要信息。只提交选中的一档。
+// 试算用波形下限，绘制时恢复首选高度并让波形优先收缩，操作行不参与让高。
+enum class PreviewDensity { full, compact, minimal };
+
+template<class Card, class Wave, class Configure>
+void fit_preview(Card& card, const Rect& area, Wave& wave, float minWaveEm, float waveEm, Configure configure) {
+	mk::LayoutCandidate plan;
+	for (auto density : {PreviewDensity::full, PreviewDensity::compact, PreviewDensity::minimal}) {
+		configure(plan, density);
+		const bool full = density == PreviewDensity::full;
+		plan.setSizeOverrides(wave, {.fixedHEm = full ? waveEm : minWaveEm});
+		if (density != PreviewDensity::minimal && plan.measureAtWidth(card, area.w).h > area.h) continue;
+		if (!full) plan.setSizeOverrides(wave, {
+			.minHEm = minWaveEm, .maxHEm = waveEm, .prefHEm = waveEm, .shrinkPriority = 1});
+		plan.apply();
+		return;
+	}
+}
+
+inline Size text_extent(float fontSize, std::string_view text) {
+	const auto pixels = mk::metrics::textSizeAt(fontSize, text);
+	return {pixels.x, pixels.y};
+}
+
 // 文字和自绘图元使用屏幕坐标。嵌套滚动区的偏移由 MKUI 提供。
 inline Rect screen_rect(const Rect& r) {
 	const auto pos = mk::metrics::cursorScreenPos();
@@ -68,10 +92,11 @@ struct SectionTitle {
 
 	Mk::wg2::ChromeSlot chromeSlot{};   // StaticWidget 协议要求（状态随控件对象生命周期）
 
-	Size hint(const Size& avail) const {
+	Size hint(const Size&) const {
 		const float fs = mk::metrics::fontSize();
-		const float h = fs * (subtitle.empty() ? 1.28f : 2.43f);
-		return {avail.w > 0.f ? avail.w : 240.f, h};
+		const float heading = mk::metrics::textSizeAt(fs * 1.04f, title).x + fs * .57f;
+		const float caption = subtitle.empty() ? 0.f : mk::metrics::textSizeAt(fs * .84f, subtitle).x;
+		return {std::ceil(std::max(heading, caption)), fs * (subtitle.empty() ? 1.28f : 2.43f)};
 	}
 	Policy policy() const { return {}; }
 

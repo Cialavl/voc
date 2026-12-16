@@ -24,6 +24,7 @@ inline constexpr float kDesignFontSize = 16.f;
 // 仅借用需要跨页操作的面板；所有页面均由 PageBook 所在的窗口拥有。
 struct Pages {
     StudioPage& studio;
+    LibraryPage& library;
     SliceWorkbenchPage& editor;
     GsvPage& gsv;
     ResultsPage& results;
@@ -78,7 +79,7 @@ inline Pages bind(auto& book, DesktopApp& app, AnnotationEditor& annotation,
             panel.bind(app);
     };
     std::apply([&](auto&... panel) { (bindPage(panel), ...); }, panels);
-    return {std::get<StudioPage&>(panels), std::get<SliceWorkbenchPage&>(panels),
+    return {std::get<StudioPage&>(panels), std::get<LibraryPage&>(panels), std::get<SliceWorkbenchPage&>(panels),
             std::get<GsvPage&>(panels), std::get<ResultsPage&>(panels), std::get<SettingsPage&>(panels)};
 }
 } // namespace catalog_ui

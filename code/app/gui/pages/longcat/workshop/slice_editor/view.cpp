@@ -351,12 +351,16 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     time.text = std::string(compact ? "" : "播放头 ") + format_time(playhead) + " / " + format_time(project.duration()) +
         (project.valid() ? "" : " · 未加载音频");
     // 窄窗仍保证标签可读：倍速与边界单位不被省略号吞掉，时间去掉冗余前缀，输入框/滑条承担伸缩。
-    setSizeOverrides(controls["swPlayRow"_id]["swSpeedLabel"_id],
-        {.fixedW = metrics::textSize("倍速").x + fs * 0.20f});
+    auto& speedLabel = controls["swPlayRow"_id]["swSpeedLabel"_id];
+    setFixedWidth(speedLabel, metrics::textSize("倍速").x + fs * .20f);
+    setRequireFullText(speedLabel);
+    setWarnOnCompression(play);
+    setWarnOnCompression(stop);
     const auto pin_edge_caption = [&](auto& edge, const char* wide, const char* narrow) {
         auto& caption = edge["caption"_id];
         caption.text = compact ? narrow : wide;
-        setSizeOverrides(caption, {.fixedW = metrics::textSize(caption.text.get()).x + fs * 0.15f});
+        setFixedWidth(caption, metrics::textSize(caption.text.get()).x + fs * 0.15f);
+        setRequireFullText(caption);
     };
     pin_edge_caption(controls["swFirst"_id], "起点 (ms)", "起点 ms");
     pin_edge_caption(controls["swLast"_id], "终点 (ms)", "终点 ms");

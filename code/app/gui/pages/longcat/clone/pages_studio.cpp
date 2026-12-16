@@ -122,28 +122,31 @@ void draw_voice_body(DesktopApp& app) {
 
 	if (v) {
 		float x = text_x;
-		auto one_chip = [&](const std::string& label, Color32 fg, Color32 bg) {
+		auto one_chip = [&](const char* id, const std::string& label, Color32 fg, Color32 bg) {
 			if (label.empty()) return;
 			const float font = fs * .72f;
 			const auto shown = fit_text(label, text_x + text_w - x - font * 1.1f, font);
 			if (shown.empty()) return;
 			const float w = chip_width(shown, font);
-			chip(dl, Rect{x, y + fs * 0.1f, w, fs * 1.35f}, shown, fg, bg, font);
+			const Rect badge{x, y + fs * 0.1f, w, fs * 1.35f};
+			chip(dl, badge, shown, fg, bg, font);
+			reportLayoutPart(id, badge, {.measured = text_extent(font, label), .checkOverlap = true});
 			x += w + fs * 0.35f;
 		};
-		one_chip(v->character, rgba(p.accent), rgba(p.accent_soft));
-		one_chip(v->scene, rgba(p.text_muted), rgba(Vec4(1.0f, 1.0f, 1.0f, 0.055f)));
+		one_chip("character", v->character, rgba(p.accent), rgba(p.accent_soft));
+		one_chip("scene", v->scene, rgba(p.text_muted), rgba(Vec4(1.0f, 1.0f, 1.0f, 0.055f)));
 		char dur[32];
 		std::snprintf(dur, sizeof(dur), "%.1fs", v->seconds);
-		one_chip(dur, rgba(p.text_dim), rgba(Vec4(1.0f, 1.0f, 1.0f, 0.04f)));
+		one_chip("duration", dur, rgba(p.text_dim), rgba(Vec4(1.0f, 1.0f, 1.0f, 0.04f)));
 		y += fs * 1.85f;
 
 		const Rect source_row{text_x, y, text_w, fs * 1.35f};
-		if (!v->source_text.empty()) {
-			text_clipped(dl, source_row, "参考台词 · " + v->source_text, rgba(p.text_dim), fs * 0.82f);
-		} else {
-			text_clipped(dl, source_row, "参考音频：" + path_join(v->dir, "source.wav"), rgba(p.text_dim), fs * 0.82f);
-		}
+		auto source = v->source_text.empty() ? "参考音频：" + path_join(v->dir, "source.wav")
+		                                           : "参考台词 · " + v->source_text;
+		std::replace(source.begin(), source.end(), '\n', ' ');
+		text_clipped(dl, source_row, source, rgba(p.text_dim), fs * .82f);
+		reportLayoutPart("source", source_row, {.measured = text_extent(fs * .82f, source),
+			.requireUnclipped = true, .checkOverlap = true});
 	}
 }
 
@@ -434,7 +437,7 @@ void StudioPage::bind(DesktopApp& a) {
 
 	// —— 台词脚本卡 ——
 	auto& scriptCard = left["scriptCard"_id];
-	setSizeOverrides(scriptCard, {.prefHEm = 10.0f});
+	setShrinkPriority(scriptCard, 1);
 	setStretch(scriptCard, 1.0f);
 
 	auto& scriptCol = scriptCard["scriptCol"_id];
@@ -507,7 +510,6 @@ void StudioPage::bind(DesktopApp& a) {
 
 	// —— 最近生成卡 ——
 	auto& recentCard = left["recentCard"_id];
-	setSizeOverrides(recentCard, {.fixedHEm = 8.6f});
 
 	auto& recentCol = recentCard["recentCol"_id];
 	flat(recentCol);
@@ -822,15 +824,11 @@ void StudioPage::draw(const Rect& r) {
     const float view_bar = compact ? fs * 2.7f : 0.f;
     const float body_em = (r.h - view_bar) / fs;
     // 头像、场景标签和参考台词共需 4.82em。卡片还要计入标题、间距和两侧内边距。
-    const float voice_body_em = a.voice() ? 4.85f : 2.7f;
-    setSizeOverrides(voiceCol["voiceBody"_id], {.fixedHEm = voice_body_em});
-    setSizeOverrides(voiceCard, {.fixedH = voice_body_em * fs + 1.9f * fs + voiceCol.spacing + 2 * voiceCard.paddingY});
-    setSizeOverrides(recentCard, {.fixedHEm = a.results.empty() ? 4.65f : std::clamp(body_em * .22f, 5.6f, 8.2f)});
-    // 只有剩余高度足以同时容纳音色卡、完整台词卡和最近生成时才显示最近生成；
-    // 矮窗（如 800×720 且已选音色）隐藏它，把高度留给台词编辑区，避免编辑框压住计数和底部按钮。
-    setVisible(recentCard, body_em > 27.2f);
+    setSizeOverrides(voiceCol["voiceBody"_id], {.fixedHEm = a.voice() ? 4.85f : 2.7f});
     setSizeOverrides(voiceHead, {.fixedHEm = 1.9f});
     setSizeOverrides(scriptFoot, {.fixedHEm = 1.5f});
+    setWarnOnCompression(scriptFoot["pasteText"_id]);
+    setWarnOnCompression(scriptFoot["clearText"_id]);
     const float run_height = std::clamp((r.h - view_bar) * .42f, fs * 10.6f, fs * 14.f);
     setSizeOverrides(runCard, {.fixedH = run_height});
     controls.barHeight = fs * 2.2f;
@@ -1127,6 +1125,16 @@ void StudioPage::draw(const Rect& r) {
 		set_text_color(hintA, p.text_muted);
 		set_text_color(hintB, p.text_dim);
 	}
+
+	// 头部、台词和自绘区的尺寸均已更新。按真实列宽试排最近生成，优先保留编辑器。
+	const float editorWidth = compact ? r.w : std::max(0.f, r.w - run_width - root.spacing);
+	setFixedHeight(voiceCard, measureAtWidth(voiceCard, editorWidth).h);
+	LayoutCandidate withRecent;
+	withRecent.setVisible(recentCard, true);
+	withRecent.setSizeOverrides(recentCard, {.fixedHEm = has_results
+		? std::clamp(body_em * .22f, 5.6f, 8.2f) : 4.65f});
+	if (withRecent.measureAtWidth(left, editorWidth).h <= r.h - view_bar) withRecent.apply();
+	else setVisible(recentCard, false);
 
 	// —— 布局（控件树一次性求解）——
     if (compact) {
