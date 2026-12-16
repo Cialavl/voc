@@ -308,8 +308,8 @@ void LibraryPage::draw(const Rect& r) {
 	if (!app) return;
 	DesktopApp& a = *app;
 	const float fs = metrics::fontSize();
-	// 与下方上下分栏条件一致：窄窗或矮窗的横向并排也会挤压详情，改用上下分栏紧凑布局。
-	const bool stacked = r.w < fs * 39.f || r.h < fs * 28.f;
+	// 与下方上下分栏条件一致：窄窗改用上下分栏紧凑布局；横向两栏在 1000×760 已验证不重叠。
+	const bool stacked = r.w < fs * 39.f;
 
 	// —— 逐帧同步：字号相关几何（字体缩放后跟随）；卡片内外边距统一走 style_card ——
 	root.spacing = fs * 0.9f;

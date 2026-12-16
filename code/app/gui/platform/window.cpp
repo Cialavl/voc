@@ -10,6 +10,39 @@ namespace voc::ui {
 namespace {
 HWND g_native_window = nullptr;
 HICON g_icon = nullptr;
+WNDPROC g_original_window_proc = nullptr;
+int g_min_client_width = 0;
+int g_min_client_height = 0;
+
+// 在 SDL/MKUI 原有窗口过程之后收紧最小跟踪尺寸；只影响主窗口，不修改外部 SDK。
+LRESULT CALLBACK constrained_window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+	const LRESULT result = g_original_window_proc
+		? CallWindowProcW(g_original_window_proc, hwnd, message, wparam, lparam)
+		: DefWindowProcW(hwnd, message, wparam, lparam);
+	if (message == WM_GETMINMAXINFO && lparam != 0 && g_min_client_width > 0 && g_min_client_height > 0) {
+		RECT window{}, client{};
+		if (GetWindowRect(hwnd, &window) && GetClientRect(hwnd, &client)) {
+			const int frame_w = (window.right - window.left) - (client.right - client.left);
+			const int frame_h = (window.bottom - window.top) - (client.bottom - client.top);
+			auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+			info->ptMinTrackSize.x = std::max<LONG>(info->ptMinTrackSize.x, g_min_client_width + frame_w);
+			info->ptMinTrackSize.y = std::max<LONG>(info->ptMinTrackSize.y, g_min_client_height + frame_h);
+		}
+	}
+	if (message == WM_WINDOWPOSCHANGING && lparam != 0 && g_min_client_width > 0 && g_min_client_height > 0) {
+		auto* position = reinterpret_cast<WINDOWPOS*>(lparam);
+		if (!(position->flags & SWP_NOSIZE) && !IsIconic(hwnd)) {
+			RECT window{}, client{};
+			if (GetWindowRect(hwnd, &window) && GetClientRect(hwnd, &client)) {
+				const int frame_w = (window.right - window.left) - (client.right - client.left);
+				const int frame_h = (window.bottom - window.top) - (client.bottom - client.top);
+				position->cx = std::max<int>(position->cx, g_min_client_width + frame_w);
+				position->cy = std::max<int>(position->cy, g_min_client_height + frame_h);
+			}
+		}
+	}
+	return result;
+}
 
 COLORREF to_colorref(unsigned r, unsigned g, unsigned b) {
 	return static_cast<COLORREF>(r | (g << 8) | (b << 16));
@@ -22,7 +55,21 @@ void set_native_window(std::uintptr_t handle) {
 		SendMessageW(g_native_window, WM_SETICON, ICON_BIG, 0);
 		DestroyIcon(std::exchange(g_icon, nullptr));
 	}
-	g_native_window = reinterpret_cast<HWND>(handle);
+	HWND next = reinterpret_cast<HWND>(handle);
+	if (g_native_window && g_original_window_proc && next != g_native_window) {
+		SetWindowLongPtrW(g_native_window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_original_window_proc));
+		g_original_window_proc = nullptr;
+	}
+	if (next && next != g_native_window) {
+		g_original_window_proc = reinterpret_cast<WNDPROC>(
+			SetWindowLongPtrW(next, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&constrained_window_proc)));
+	}
+	g_native_window = next;
+}
+
+void set_window_minimum_client_size(int width, int height) {
+	g_min_client_width = std::max(0, width);
+	g_min_client_height = std::max(0, height);
 }
 
 bool main_window_has_pointer() {

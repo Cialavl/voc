@@ -251,6 +251,38 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
     });
     shot_and_verify("resize-1600x960-restored", 1600, 960);
 
+    // 最小窗口约束：系统拖拽查询到的最小客户区与手动低于下限的 SetWindowPos 都必须被钳制。
+    checks.action([&] {
+        RECT window{}, client{};
+        if (!GetWindowRect(sweep.hwnd, &window) || !GetClientRect(sweep.hwnd, &client)) {
+            fail("无法读取最小窗口约束所需的边框尺寸");
+            return;
+        }
+        const int frame_w = (window.right - window.left) - (client.right - client.left);
+        const int frame_h = (window.bottom - window.top) - (client.bottom - client.top);
+        const float scale = std::clamp(app.cfg.font_scale, 0.85f, 1.30f);
+        const int min_w = static_cast<int>(std::lround(800.0f * scale));
+        const int min_h = static_cast<int>(std::lround(720.0f * scale));
+        MINMAXINFO limits{};
+        SendMessageW(sweep.hwnd, WM_GETMINMAXINFO, 0, reinterpret_cast<LPARAM>(&limits));
+        if (limits.ptMinTrackSize.x - frame_w < min_w || limits.ptMinTrackSize.y - frame_h < min_h) {
+            fail(std::format("WM_GETMINMAXINFO 最小客户区不足：{}x{}", limits.ptMinTrackSize.x - frame_w,
+                limits.ptMinTrackSize.y - frame_h));
+            return;
+        }
+        if (!resize_client(sweep.hwnd, 700, 600)) {
+            fail("低于下限的 SetWindowPos 调用失败");
+            return;
+        }
+        RECT clamped{};
+        if (!GetClientRect(sweep.hwnd, &clamped) || clamped.right - clamped.left < min_w ||
+            clamped.bottom - clamped.top < min_h)
+            fail(std::format("窗口被压缩到最小尺寸以下：{}x{}", clamped.right - clamped.left,
+                clamped.bottom - clamped.top));
+        if (!resize_client(sweep.hwnd, sweep.start_w, sweep.start_h))
+            fail("最小尺寸测试后恢复窗口失败");
+    });
+
     checks.action([&] {
         note_font();
         const double font_drift = std::max(std::abs(sweep.max_font - sweep.base_font),

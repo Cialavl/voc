@@ -11,6 +11,14 @@ import voc.foundation.text;
 
 namespace voc::ui {
 using Mk::ui::operator""_id;
+namespace {
+void apply_minimum_window_size(float scale) {
+    // 设计基准 800×720 客户区；手动放大界面时同步提高下限，避免把控件压到不可读。
+    const float layout_scale = std::clamp(scale, 0.85f, 1.30f);
+    set_window_minimum_client_size(static_cast<int>(std::lround(800.0f * layout_scale)),
+        static_cast<int>(std::lround(720.0f * layout_scale)));
+}
+}
 MainWindow::MainWindow(DesktopApp& app, AnnotationEditor& annotation) : app_(&app), annotation_(&annotation) {}
 
 void MainWindow::init() {
@@ -49,6 +57,7 @@ void MainWindow::init() {
         pages_.reset();
     });
     set_native_window(host.nativeWindowHandle());
+    apply_minimum_window_size(app.cfg.font_scale);
     apply_native_window_theme(app.cfg.light_theme);
     apply_window_icon();
 
@@ -123,6 +132,7 @@ void MainWindow::refresh() {
     if (font_scale_ != app.cfg.font_scale) {
         font_scale_ = app.cfg.font_scale;
         window.host().rescale(kDesignFontSize * mk::dpiScale() * font_scale_);
+        apply_minimum_window_size(font_scale_);
     }
     pages_->gsv.annotation_panel.poll_editor();
     const auto bounds = window.contentRect();

@@ -526,7 +526,7 @@ void ResultsPage::draw(const Rect& r) {
 	previewBody.spacing = fs * 0.55f;
 	// 窄窗或矮窗改用上下分栏的紧凑预览：保留文件名、元信息、波形、试听与操作，
 	// 收起次要详情行并压缩波形高度，避免中等窗口的横向布局挤压标题按钮或详情行。
-	const bool stacked = r.w < fs * 39.f || r.h < fs * 28.f;
+	const bool stacked = r.w < fs * 39.f || r.h < fs * 26.5f;
 	mk::setVisible(previewBody["resEngine"_id], !stacked);
 	mk::setVisible(previewBody["resRate"_id], !stacked);
 	mk::setVisible(previewBody["resWhere"_id], !stacked);

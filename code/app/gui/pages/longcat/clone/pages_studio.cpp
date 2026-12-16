@@ -822,7 +822,9 @@ void StudioPage::draw(const Rect& r) {
     const float body_em = (r.h - view_bar) / fs;
     setSizeOverrides(voiceCard, {.fixedHEm = a.voice() ? 8.1f : 5.8f});
     setSizeOverrides(recentCard, {.fixedHEm = a.results.empty() ? 4.65f : std::clamp(body_em * .22f, 5.6f, 8.2f)});
-    setVisible(recentCard, body_em > 20.5f);
+    // 只有剩余高度足以同时容纳音色卡、完整台词卡和最近生成时才显示最近生成；
+    // 矮窗（如 800×720 且已选音色）隐藏它，把高度留给台词编辑区，避免编辑框压住计数和底部按钮。
+    setVisible(recentCard, body_em > 26.5f);
     setSizeOverrides(voiceHead, {.fixedHEm = 1.9f});
     setSizeOverrides(scriptFoot, {.fixedHEm = 1.5f});
     const float run_height = std::clamp((r.h - view_bar) * .42f, fs * 10.6f, fs * 14.f);
