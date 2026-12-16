@@ -600,7 +600,8 @@ void ResultsPage::draw(const Rect& r) {
 					plan.setVisible(previewBody["resEngine"_id], info);
 					plan.setVisible(previewBody["resRate"_id], info);
 					plan.setVisible(previewBody["resWhere"_id], info);
-					plan.setVisible(previewBody["resFill"_id], full);
+					// 紧凑档由填充项接收余量，避免三条信息行一起拉高。最小档不增加行间距。
+					plan.setVisible(previewBody["resFill"_id], info);
 					plan.setVisible(previewBody["resPath"_id], full);
 					plan.setLength(previewBody.spacing, fs * (full ? .55f : .25f));
 					const auto margins = [&](auto& box) {
@@ -610,7 +611,7 @@ void ResultsPage::draw(const Rect& r) {
 					margins(previewCol);
 					margins(previewBody);
 					margins(actions);
-					plan.setSizeOverrides(actions, {.minHEm = full ? 0.f : 1.6f});
+					plan.setSizeOverrides(actions, {.fixedHEm = full ? -1.f : 1.6f});
 				});
 		}
 		mk::layout(listCard, split.first);

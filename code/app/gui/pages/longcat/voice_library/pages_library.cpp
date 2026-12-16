@@ -446,7 +446,8 @@ void LibraryPage::draw(const Rect& r) {
 				plan.setLength(detailCol.marginY, full ? -1.f : 0.f);
 				plan.setLength(detailCol.spacing, fs * (full ? .55f : .30f));
 				plan.setSizeOverrides(detailCol["libHeadInfo"_id], {.fixedHEm = full ? 3.4f : 3.1f});
-				plan.setSizeOverrides(actions, {.minHEm = 1.6f});
+				// 最小档收起台词后，波形达到上限时余量留在卡片底部。
+				plan.setSizeOverrides(actions, {.fixedHEm = 1.6f});
 			});
 		layout(listCard, split.first);
 		layout(detailCard, split.second);

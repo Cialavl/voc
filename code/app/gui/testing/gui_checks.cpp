@@ -183,7 +183,8 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         }
         verify_record(*part, name);
     };
-    const auto verify_actions = [&](std::initializer_list<std::string_view> ids, std::string_view name) {
+    const auto verify_actions = [&](std::initializer_list<std::string_view> ids, std::string_view name,
+                                    std::optional<float> height_em = {}) {
         for (const auto id : ids) {
             const auto* node = find(id);
             if (!node || !node->hit || !node->submitted || node->hit->w < 1 || node->hit->h < 1 ||
@@ -195,6 +196,13 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
             if (!node->measured || node->hit->h + 1 < node->measured->h)
                 fail(std::format("{} 操作高度不足 {} 实际 {:.1f} 自然 {:.1f}", name, id,
                     node->hit->h, node->measured.value_or(Mk::wg2::Size{}).h));
+            // 详情操作行按档位检查上下界。0 表示按钮自身的自然高度。
+            if (height_em && node->measured) {
+                const float target = *height_em > 0 ? *height_em * node->fontSize : node->measured->h;
+                if (std::abs(node->submitted->h - target) > 1 || std::abs(node->hit->h - target) > 1)
+                    fail(std::format("{} 操作高度异常 {} 提交 {:.1f} 命中 {:.1f} 目标 {:.1f}",
+                        name, id, node->submitted->h, node->hit->h, target));
+            }
             for (const auto& peer : latest.records) {
                 if (!peer.hit || &peer == node) continue;
                 const auto a = *node->hit, b = *peer.hit;
@@ -222,7 +230,8 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         verify_part(library ? "/libWave/waveform" : "/resWave/waveform", false, name);
         verify_part("/heading", true, name);
         if (library) {
-            verify_actions({"/libRescan", "/libPlay", "/libUse", "/libOpenDir"}, name);
+            verify_actions({"/libRescan"}, name);
+            verify_actions({"/libPlay", "/libUse", "/libOpenDir"}, name, 1.6f);
             if (const auto* text = find("/libText")) {
                 const auto* reference = find("/libText/reference");
                 if (!reference || reference->clip.h + 1 < text->fontSize * .88f * 1.45f * 2)
@@ -230,7 +239,15 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
                 verify_part("/libText/reference", false, name);
             }
         } else {
-            verify_actions({"/resOpenDir", "/resRefresh", "/resPlay", "/resOpenFolder", "/resDelete"}, name);
+            verify_actions({"/resOpenDir", "/resRefresh"}, name);
+            verify_actions({"/resPlay", "/resOpenFolder", "/resDelete"}, name, find("/resPath") ? 0.f : 1.6f);
+            if (find("/resEngine")) {
+                for (auto id : {"/resEngine", "/resRate", "/resWhere"}) {
+                    const auto* row = find(id);
+                    if (!row || !row->measured || std::abs(row->allocated.h - row->measured->h) > 1)
+                        fail(std::format("{} 信息行缺失或偏离自然高度 {}", name, id));
+                }
+            }
         }
         if (show_progress) {
             const auto* bar = find(library ? "/libProgress" : "/resProgress");
@@ -256,6 +273,8 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
                 verify_part("/libList/voiceState", true, name);
                 if ((height >= 1000 || width >= 1000) && !find("/libText"))
                     fail(std::format("{} 有足够的详情空间却缺少参考台词", name));
+                if (width == 800 && height <= 800 && find("/libText"))
+                    fail(std::format("{} 最小档不应显示参考台词", name));
                 int filters = 0;
                 for (const auto& part : latest.records) {
                     if (!part.path.ends_with("/libChips/filter")) continue;
@@ -495,7 +514,9 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
     checks.action([&] { show_progress = true; });
     probe(Boundary::libraryWidth, "library width");
     probe(Boundary::libraryHeight, "library height");
-    for (const auto [width,height] : {std::pair{1600,720}, {1100,800}, {1000,760}, {800,720}, {800,1040}}) {
+    // 在原有 8px 步长上停留，覆盖波形尚在增长、已达上限和台词重新出现三个区间。
+    for (const auto [width,height] : {std::pair{1600,720}, {1100,800}, {1000,760}, {800,720},
+                                     {800,744}, {800,760}, {800,784}, {800,800}, {800,1040}}) {
         animate(width, height, "library");
         shot_and_verify(std::format("resize-{}x{}-library", width, height), width, height);
         if (width == 800 && height == 720) {
