@@ -227,6 +227,13 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
             fail(std::format("{} 帧 {} 分栏方向或间距错误", name, latest.frame));
         verify_record(*list, name);
         verify_record(*detail, name);
+        // 贴边绘制使用子窗取整后可用的边界。检查所有上报项，包含可选的元信息徽章。
+        for (const auto& part : latest.records) {
+            if (part.reported && part.role == Mk::wg2::LayoutRole::Part) verify_record(part, name);
+        }
+        const auto* wave = find(library ? "/libWave" : "/resWave");
+        if (!wave || !wave->childBounds || wave->childBounds->w < 1 || wave->childBounds->h < 1)
+            fail(std::format("{} 波形子窗缺少有效绘制边界", name));
         verify_part(library ? "/libWave/waveform" : "/resWave/waveform", false, name);
         verify_part("/heading", true, name);
         if (library) {

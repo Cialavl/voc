@@ -171,7 +171,7 @@ void LibraryPage::bind(DesktopApp& a) {
 	// 角色筛选 chips：角色列表是动态数据，无法编译期建模 → ChildRegion 里自绘（含命中）
 	auto& chips = listCol["libChips"_id];
 	chips.idname = "vocLibChips";
-	chips.padding = Vec2(1.f, 0.f);
+	chips.padding = Vec2(0.f, 0.f);
 	chips.border = false;
 	chips.flags = regionFlags;
 	chips.body = [&a](const Vec2&) { draw_chips(a); };
@@ -180,7 +180,7 @@ void LibraryPage::bind(DesktopApp& a) {
 	// 音色列表：行是动态数据（头像 / 名称 / 状态 chip）→ ChildRegion 里自绘 + ScrollList 滚动
 	auto& list = listCol["libList"_id];
 	list.idname = "vocLibList";
-	list.padding = Vec2(1.f, 0.f);
+	list.padding = Vec2(0.f, 0.f);
 	list.border = false;
 	list.flags = regionFlags;
 	list.body = [&a, scroll = ScrollList{}](const Vec2&) mutable { draw_voice_list(a, scroll); };
@@ -213,8 +213,7 @@ void LibraryPage::bind(DesktopApp& a) {
 	// 参考音波形（自绘）
 	auto& wave = detailCol["libWave"_id];
 	wave.idname = "vocLibWave";
-	// ChildRegion 的原点会取整，波形和参考台词从内容区边缘内收一个物理像素。
-	wave.padding = Vec2(1.f, 1.f);
+	wave.padding = Vec2(0.f, 0.f);
 	wave.border = false;
 	wave.flags = regionFlags;
 	wave.body = [&a](const Vec2&) { draw_detail_wave(a); };
@@ -280,7 +279,7 @@ void LibraryPage::bind(DesktopApp& a) {
 	// 台词 / 来源（自绘，高度吃掉详情卡剩余空间）
 	auto& detailText = detailCol["libText"_id];
 	detailText.idname = "vocLibText";
-	detailText.padding = Vec2(1.f, 1.f);
+	detailText.padding = Vec2(0.f, 0.f);
 	detailText.border = false;
 	detailText.flags = regionFlags;
 	detailText.body = [&a](const Vec2&) { draw_detail_text(a); };

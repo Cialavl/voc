@@ -349,8 +349,8 @@ void ResultsPage::bind(DesktopApp& a) {
 
 		auto& body = col["resPreviewBody"_id];
 
-		// ChildRegion 的屏幕原点会取整，给贴边自绘项留 1 个物理像素，绘制和上报共用内容区。
-		const Vec2 previewPadding(1.f, 1.f);
+		// ChildRegion 已处理像素取整，绘制和诊断共用贴边的 screenContentRect。
+		const Vec2 previewPadding(0.f, 0.f);
 		// 文件名（自绘：大一号，与音色库详情卡同名号）
 		auto& name = body["resName"_id];
 		name.idname = "vocResultName";
