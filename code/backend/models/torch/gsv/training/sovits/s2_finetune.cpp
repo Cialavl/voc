@@ -801,6 +801,8 @@ static int run_rank(const S2FinetuneOptions& options, const TrainingControl& con
     for (const WeightTensor& parameter : optimizer_parameters) {
         parameters.push_back(parameter.tensor);
     }
+    if (parameters.empty()) throw std::runtime_error("S2 没有可训练的参数");
+    control.notify({.stage = TrainingStage::Loading, .device = parameters.front().device().str()});
     // AMP 非有限梯度诊断用（参数名 + 张量，只在 found_inf 时打日志，不参与训练）
     std::vector<std::pair<std::string, Tensor>> diagnostic_parameters;
     diagnostic_parameters.reserve(optimizer_parameters.size());
@@ -970,6 +972,7 @@ static int run_rank(const S2FinetuneOptions& options, const TrainingControl& con
         if (resumed_cpu_rng.defined()) cpu_generator.set_state(resumed_cpu_rng);
         if (device.is_cuda() && resumed_cuda_rng.defined()) device_generator.set_state(resumed_cuda_rng);
     }
+    std::int64_t effective_updates = 0, skipped_updates = 0;
     for (int epoch = start_epoch; epoch < options.epochs; ++epoch) {
         if (control.stop.stop_requested()) return kTrainingCancelled;
         if (lora_enabled && options.max_steps > 0 && global_step >= options.max_steps) break;
@@ -1091,6 +1094,7 @@ static int run_rank(const S2FinetuneOptions& options, const TrainingControl& con
             const bool found_inf = scaler.unscale(parameters);
             const double grad_norm = found_inf ? std::numeric_limits<double>::quiet_NaN() : total_grad_norm(parameters);
             if (found_inf) {
+                ++skipped_updates;
                 const std::vector<std::string> bad = find_non_finite_gradients(diagnostic_parameters);
                 std::string bad_names;
                 for (const std::string& name : bad) {
@@ -1102,6 +1106,7 @@ static int run_rank(const S2FinetuneOptions& options, const TrainingControl& con
                                global_step + 1, bad_names.empty() ? "(未定位)" : bad_names, bad.size());
             } else {
                 optimizer.step();
+                ++effective_updates;
             }
             scaler.update();
             epoch_loss += loss_value;
@@ -1128,7 +1133,8 @@ static int run_rank(const S2FinetuneOptions& options, const TrainingControl& con
         const auto progress = [&](std::size_t batch_index, const voc::compute::Metrics& metrics) {
             control.notify({.stage = TrainingStage::Batch, .epoch = epoch + 1, .epochs = options.epochs,
                             .batch = batch_index + 1, .batches = epoch_batches.size(),
-                            .global_step = global_step, .loss = metrics.loss});
+                            .global_step = global_step, .loss = metrics.loss,
+                            .effective_updates = effective_updates, .skipped_updates = skipped_updates});
         };
         const auto result = voc::compute::run_epoch(
             {epoch_batches.size(), global_step, options.max_steps}, control.stop, submit, progress);
@@ -1142,7 +1148,8 @@ static int run_rank(const S2FinetuneOptions& options, const TrainingControl& con
         val.second = rank.leader_value(val.second);
         if (control.stop.stop_requested()) return kTrainingCancelled;
         TrainingProgress publication{.stage = TrainingStage::Saving, .epoch = epoch + 1, .epochs = options.epochs,
-                                     .global_step = global_step};
+                                     .global_step = global_step, .effective_updates = effective_updates,
+                                     .skipped_updates = skipped_updates};
         control.notify(publication);
         const double train_loss = epoch_loss / std::max(1, batches);
         gsv::log::plain("[epoch {}] train loss={:.6f} | val loss={:.6f} | lr={:.9g} | {} batches ({:.1f}s)", epoch + 1,
@@ -1150,7 +1157,7 @@ static int run_rank(const S2FinetuneOptions& options, const TrainingControl& con
         report << "epoch " << (epoch + 1) << ": train_loss=" << train_loss << " val_loss=" << val.first
                << " lr=" << current_lr << " batches=" << batches << "\n";
         const std::int64_t epoch_done = static_cast<std::int64_t>(epoch) + 1;
-        const bool improved = best_tracker.observe(!val_indices.empty(), val.first);
+        const bool improved = effective_updates > 0 && best_tracker.observe(!val_indices.empty(), val.first);
         const S2EpochPlan epoch_plan = plan_s2_epoch(publication_policy, S2EpochFacts{
             .epoch_done = epoch_done,
             .global_step = global_step,
@@ -1158,6 +1165,7 @@ static int run_rank(const S2FinetuneOptions& options, const TrainingControl& con
             .batches_ran = batches > 0,
             .has_validation = !val_indices.empty(),
             .validation_improved = improved,
+            .effective_updates = effective_updates,
             .base_config_available = !weights_config.isNone(),
         });
         if (rank.index == 0 && !lora_enabled && improved) {
@@ -1235,11 +1243,18 @@ static int run_rank(const S2FinetuneOptions& options, const TrainingControl& con
         }
     }
     if (control.stop.stop_requested()) return kTrainingCancelled;
+    report << "effective_updates=" << effective_updates << " skipped_updates=" << skipped_updates << "\n";
+    control.notify({.stage = TrainingStage::Saving, .epochs = options.epochs, .global_step = global_step,
+                    .effective_updates = effective_updates, .skipped_updates = skipped_updates});
+    if (effective_updates == 0) {
+        report << "result=no_effective_update\n";
+        gsv::log::warn("S2 本次没有有效参数更新，跳过 {} 次，未发布模型", skipped_updates);
+        return kTrainingNoEffectiveUpdate;
+    }
     const FinalArtifactPlan final_plan = plan_final_artifacts(lora_enabled ? TrainingKind::S2Lora : TrainingKind::S2Full,
                                                                options.out_dir, rank.index == 0,
-                                                               control.stop.stop_requested());
+                                                               control.stop.stop_requested(), effective_updates);
     if (final_plan.finetuned) {
-        control.notify({.stage = TrainingStage::Saving, .epochs = options.epochs, .global_step = global_step});
         switch_mode(module.module(), false, "保存最终 TorchScript 模块前切 eval()");
         save_training_module(*final_plan.finetuned, module.module(), options.use_grad_ckpt);
         report << "final: saved s2_finetuned.pt\n";

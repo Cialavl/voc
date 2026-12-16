@@ -1,3 +1,5 @@
+module;
+#include <windows.h>
 module voc.workflows.app_log;
 import std;
 import voc.foundation.paths;
@@ -20,13 +22,17 @@ double AppLog::now() const {
 
 void AppLog::append_log(std::string text, int level) {
 	// 无控制台窗口时的排查手段：VOC_LOG_FILE=<路径> 把运行日志同步落到文件
-	static const std::string log_path = [] {
-		const char* env = std::getenv("VOC_LOG_FILE");
-		return env ? std::string(env) : std::string();
+	static const auto log_path = [] {
+		std::wstring path(32768, L'\0');
+		const auto size = GetEnvironmentVariableW(L"VOC_LOG_FILE", path.data(), static_cast<DWORD>(path.size()));
+		path.resize(size < path.size() ? size : 0);
+		return std::filesystem::path(path);
 	}();
 	if (!log_path.empty()) {
-		std::ofstream f(to_path(log_path), std::ios::app);
-		if (f) f << text << '\n';
+		std::ofstream f(log_path, std::ios::app);
+		f << text << '\n';
+		f.close();
+		if (!f) std::cerr << "无法写入 VOC_LOG_FILE\n";
 	}
 
 	LogLine l;

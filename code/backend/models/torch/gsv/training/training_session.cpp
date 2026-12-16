@@ -154,77 +154,12 @@ TrainingJobResult TorchTrainingSession::run_training_job(const TrainingJobOption
     if (!training_lock.owns_lock()) throw std::runtime_error("已有 V5 训练任务正在运行");
     const OutputLock lock(output);
     const FeatureDirectory features(output);
-    TrainingJobResult result;
-    const TrainingControl control{stop, [&](const TrainingProgress& update) {
-        if (!update.checkpoint.empty()) result.checkpoint = update.checkpoint;
-        if (!update.weights.empty()) result.weights = update.weights;
-        if (progress) progress(update);
-    }};
-    control.notify({.stage = TrainingStage::Features});
-    int status = build_experiment_features(s1,options.dataset,options.frontend,options.train_models,features.path,control);
-    if (status == kTrainingCancelled || stop.stop_requested()) return {.cancelled = true};
-    if (status != 0) throw std::runtime_error("训练特征构建失败，请检查数据集的样本与训练日志");
-
-    const auto train_with_report = [&](const auto& train, auto trainer) {
-        try {
-            return trainer(train, control, hooks);
-        } catch (const std::exception& error) {
-            std::ofstream report(output / "train_report.txt", std::ios::binary | std::ios::app);
-            report << "\nerror: " << error.what() << '\n';
-            throw;
-        }
-    };
-    if (s1) {
-        S1FinetuneOptions train;
-        train.experiment_name = utf8::to_utf8(fs::weakly_canonical(options.dataset).filename());
-        train.version = options.version == TrainingVersion::Dev ? "v5dev" : "v5turbo";
-        train.dpo = options.dpo;
-        train.features_dir = features.path;
-        train.train_models = options.train_models;
-        train.out_dir = output;
-        train.epochs = options.epochs;
-        train.batch = options.batch;
-        train.cuda = options.cuda;
-        train.devices = options.devices;
-        train.amp = options.amp;
-        train.max_steps = options.max_steps;
-        train.resume = options.resume;
-        train.resume_from = options.resume_from;
-        train.full_ckpt_every_epochs = options.save_every;
-        train.keep_latest_ckpt = options.keep_latest;
-        train.save_half_ckpt = options.save_weights;
-        status = train_with_report(train, run_s1_finetune);
-    } else {
-        S2FinetuneOptions train;
-        const auto experiment = fs::weakly_canonical(options.dataset).filename();
-        if (!experiment.empty()) train.experiment_name = utf8::to_utf8(experiment);
-        train.features_dir = features.path;
-        train.train_models = options.train_models;
-        train.out_dir = output;
-        train.epochs = options.epochs;
-        train.batch = options.batch;
-        train.cuda = options.cuda;
-        train.devices = options.devices;
-        train.amp = options.amp;
-        train.max_steps = options.max_steps;
-        train.resume = options.resume;
-        train.resume_from = options.resume_from;
-        train.full_ckpt_every_epochs = options.save_every;
-        train.keep_latest_ckpt = options.keep_latest;
-        train.lora_rank = lora ? options.lora_rank : 0;
-        train.lora_version = options.version == TrainingVersion::Dev ? "v5dev" : "v5turbo";
-        if (lora) train.lora_base = options.sovits_base;
-        else train.full_base = options.sovits_base;
-        train.save_inference_weights = options.save_weights;
-        train.lora_weights_at_checkpoint = true;
-        train.use_grad_ckpt = options.grad_checkpointing;
-        status = train_with_report(train, run_s2_finetune);
-    }
-    if (status != 0 && status != kTrainingCancelled) {
-        throw std::runtime_error("训练失败，请检查设备、模型与训练日志");
-    }
-    result.cancelled = status == kTrainingCancelled;
-    return result;
+    return run_training_stages(options, features.path, stop, progress, hooks, {
+        [&](const TrainingControl& control) {
+            return build_experiment_features(s1, options.dataset, options.frontend, options.train_models,
+                                             features.path, control);
+        },
+        run_s1_finetune, run_s2_finetune});
 }
 
 std::shared_ptr<TrainingBackend> make_torch_training_session() {

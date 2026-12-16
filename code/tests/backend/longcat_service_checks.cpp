@@ -635,6 +635,23 @@ void write_test_file(const std::filesystem::path& path, std::string_view bytes) 
     require(static_cast<bool>(out), "cannot write asset fixture file");
 }
 
+// 仅构造扫描所需的 ZIP 目录字段，真实 Torch 序列化另由工作台用例覆盖。
+std::string profile_directory_fixture() {
+    std::string archive = "PK\x03\x04";
+    for (const std::string name : {"pack/data.pkl", "pack/data/0", "pack/data/1"}) {
+        std::string record(46, '\0');
+        record.replace(0, 4, "PK\x01\x02");
+        record[24] = 8;
+        record[28] = static_cast<char>(name.size());
+        archive += record + name;
+    }
+    std::string end(22, '\0');
+    end.replace(0, 4, "PK\x05\x06");
+    end[12] = static_cast<char>(archive.size() - 4);
+    end[16] = 4;
+    return archive + end;
+}
+
 // 真实临时目录夹具：模型目录 + 音色包，供服务资产身份检查使用。
 struct AssetFixture {
     std::filesystem::path root;
@@ -650,7 +667,7 @@ struct AssetFixture {
         write_test_file(models / "umt5_spiece.model", "spiece-1");
         write_test_file(models / "dit_lt256_pkg" / "shape.txt", "256 256");
         write_test_file(models / "dit_lt256_pkg" / "abc_weights.blob", "dit-weights-1");
-        write_test_file(voice / "profile.pt", "PK-profile-1");
+        write_test_file(voice / "profile.pt", profile_directory_fixture());
         write_test_file(voice / "source.txt", "参考台词abc");
         write_test_file(voice / "source.wav", "wav-1");
         models_utf8 = to_utf8_path(models);
@@ -727,6 +744,9 @@ void check_voice_asset_assessment() {
         require(assessment.synthesize_hint.find("空") != std::string::npos, "blank text hint must mention empty text");
     }
     write_test_file(fixture.voice / "source.txt", "参考台词");
+    write_test_file(fixture.voice / "profile.pt", "PK-not-a-profile");
+    require(!assets::inspect_voice_assets(fixture.voice_utf8).profile_readable,
+            "nonempty garbage profile must fail the shared archive preflight");
     // 0 字节 profile 不可读/无效。
     write_test_file(fixture.voice / "profile.pt", "");
     {
@@ -743,6 +763,36 @@ void check_voice_asset_assessment() {
                 "missing profile hint must name the file");
     }
     std::println("[ok] voice asset assessment: complete, missing wav/source/profile, blank text");
+}
+
+void check_asset_replaced_while_loading() {
+    reset_fake();
+    AssetFixture fixture("asset_during_load");
+    LongCatSession session;
+    auto& state = fake_state();
+    {
+        std::lock_guard lock(state.mutex);
+        state.block_load = true;
+    }
+    require(session.load(fixture_load_request(fixture)).has_value(), "blocked load");
+    require(wait_until([&] {
+        std::lock_guard lock(state.mutex);
+        return state.entered_load;
+    }), "load must reach backend");
+    write_test_file(fixture.voice / "source.txt", "changed while loading");
+    {
+        std::lock_guard lock(state.mutex);
+        state.block_load = false;
+        state.changed.notify_all();
+    }
+    const auto updates = wait_load(session);
+    const auto* done = find_update<LoadFinished>(updates);
+    require(done && done->result.error.kind == ErrorKind::ModelMismatch && !session.snapshot().loaded,
+            "mixed asset versions must be rejected");
+    require(session.load(fixture_load_request(fixture)).has_value(), "immediate retry after terminal event");
+    const auto retry = wait_load(session);
+    const auto* loaded = find_update<LoadFinished>(retry);
+    require(loaded && loaded->result.outcome == Outcome::Succeeded && !session.busy(), "retry must finish idle");
 }
 
 void check_asset_identity_and_reload() {
@@ -865,6 +915,7 @@ int main() {
         check_release_and_close_lifecycle();
         check_destructor_joins_inflight_work();
         check_voice_asset_assessment();
+        check_asset_replaced_while_loading();
         check_asset_identity_and_reload();
         std::println("all LongCat service checks passed");
         return 0;

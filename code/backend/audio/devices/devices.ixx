@@ -65,7 +65,9 @@ struct DuplexOpenOptions {
 struct DuplexStreamStats {
     std::uint64_t captured_blocks = 0;
     std::uint64_t rendered_blocks = 0;
-    std::uint64_t dropped_blocks = 0;    ///< 输入队列满：丢弃最旧块
+    std::uint64_t dropped_blocks = 0;    ///< 队列满时丢弃新块，统计输入和输出之和
+    std::uint64_t input_dropped = 0, output_dropped = 0;
+    std::uint64_t callback_last_ns = 0, callback_max_ns = 0;
     std::uint64_t underrun_blocks = 0;   ///< 输出队列空：补静音
     int sample_rate = 0;
     int block_frames = 0;

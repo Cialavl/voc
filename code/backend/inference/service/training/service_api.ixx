@@ -29,6 +29,7 @@ struct TrainingDevices {
     bool plugin_present = false;   // 训练 GPU 插件模块可加载
     bool api_version_ok = false;   // 与宿主版本协商通过
     bool exports_ok = false;       // 必需入口导出齐全
+    int cuda_device_count = 0;
     bool gpu_available = false;    // 实际可用 CUDA 训练设备
     std::string device;            // 可用时的执行设备标识（cuda / cuda:N）
     std::string detail;            // 不可用时的具体原因
@@ -91,6 +92,8 @@ struct TrainingStatus {
     std::string device, error;
     std::int64_t global_step = 0;
     bool cancelled = false;
+    bool no_effective_update = false, deliverable = false;
+    std::int64_t effective_updates = 0, skipped_updates = 0, pending_gradients = 0;
 };
 
 struct TrainingJob {

@@ -323,9 +323,20 @@ void check_s2_publication_plan() {
     facts.global_step = 120;
     facts.leader = true;
     facts.batches_ran = true;
+    facts.effective_updates = 1;
     facts.has_validation = true;
     facts.validation_improved = true;
     facts.base_config_available = true;
+
+    for (bool lora : {false, true}) {
+        auto p = policy;
+        p.lora_enabled = lora;
+        auto skipped = facts;
+        skipped.effective_updates = 0;
+        const auto plan = plan_s2_epoch(p, skipped);
+        require(!plan.inference && !plan.best && !plan.full_checkpoint && !plan.prune_native_after,
+                "S2 skipped updates must preserve previous artifacts");
+    }
 
     // S2 全参：G_<step>.pth + best + full 推理权重（本地名 vs 共享名不同）。
     {
@@ -500,15 +511,17 @@ void check_final_and_best() {
     namespace fs = std::filesystem;
     using namespace gsv::train;
     const fs::path out = "out";
-    require(plan_final_artifacts(TrainingKind::S1, out, true, false).finetuned == out / "s1_finetuned.pt",
+    require(!plan_final_artifacts(TrainingKind::S2Full, out, true, false, 0).finetuned,
+            "S2 resumed at target epoch must not publish");
+    require(plan_final_artifacts(TrainingKind::S1, out, true, false, 1).finetuned == out / "s1_finetuned.pt",
             "S1 final artifact");
-    require(!plan_final_artifacts(TrainingKind::S1, out, true, true).finetuned, "S1 cancelled no final");
-    require(!plan_final_artifacts(TrainingKind::S1, out, false, false).finetuned, "S1 non-leader no final");
-    require(plan_final_artifacts(TrainingKind::S2Full, out, true, false).finetuned == out / "s2_finetuned.pt",
+    require(!plan_final_artifacts(TrainingKind::S1, out, true, true, 1).finetuned, "S1 cancelled no final");
+    require(!plan_final_artifacts(TrainingKind::S1, out, false, false, 1).finetuned, "S1 non-leader no final");
+    require(plan_final_artifacts(TrainingKind::S2Full, out, true, false, 1).finetuned == out / "s2_finetuned.pt",
             "S2 full final artifact");
-    require(!plan_final_artifacts(TrainingKind::S2Full, out, true, true).finetuned, "S2 cancelled no final");
-    require(!plan_final_artifacts(TrainingKind::S2Full, out, false, false).finetuned, "S2 non-leader no final");
-    require(!plan_final_artifacts(TrainingKind::S2Lora, out, true, false).finetuned, "S2 LoRA no final TorchScript");
+    require(!plan_final_artifacts(TrainingKind::S2Full, out, true, true, 1).finetuned, "S2 cancelled no final");
+    require(!plan_final_artifacts(TrainingKind::S2Full, out, false, false, 1).finetuned, "S2 non-leader no final");
+    require(!plan_final_artifacts(TrainingKind::S2Lora, out, true, false, 1).finetuned, "S2 LoRA no final TorchScript");
 
     BestTracker tracker;
     require(tracker.best() == 1e30 && tracker.epochs_without_improvement() == 0, "BestTracker initial");

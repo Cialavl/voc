@@ -35,7 +35,7 @@ struct LongCatSession::Impl {
     // 声明顺序即销毁逆序：job 必须最先销毁（取消并 join worker），然后才能释放后端。
     std::unique_ptr<detail::Backend> backend;
     mutable std::mutex mutex;
-    std::deque<Update> queue;
+    std::list<Update> queue;
     bool closed = false;
     bool loaded = false;
     SessionState state = SessionState::Idle;
@@ -50,9 +50,17 @@ struct LongCatSession::Impl {
     assets::AssetStamp voice_stamp;
     bool assets_valid = false;
     bool assets_changed = false;
+    std::list<Update> terminal;
     std::optional<tasks::Job<WorkOutcome>> job;
 
-    Impl() : backend(detail::make_backend()) { job.emplace(); }
+    Impl() : backend(detail::make_backend()) {
+        job.emplace();
+        job->set_completion_signal([this]() noexcept {
+            std::lock_guard lock(mutex);
+            if (!closed) queue.splice(queue.end(), terminal);
+            else terminal.clear();
+        });
+    }
 
     void push(Update update) {
         std::lock_guard lock(mutex);
@@ -95,13 +103,23 @@ struct LongCatSession::Impl {
             requested_device = request.device;
             actual_device = actual;
         }
-        const bool started = job->start([this, request = std::move(request), actual](tasks::JobContext context) mutable {
+        const bool started = job->start([this, request = std::move(request), actual,
+                                         current_models_stamp, current_voice_stamp](tasks::JobContext context) mutable {
             LoadRequest req = std::move(request);
             LoadResult result;
             result.execution = ExecutionInfo{req.device, actual, {}};
             try {
                 const detail::UpdateSink sink = [this](const Update& update) { push(update); };
                 result = backend->load(req, sink, context.stop);
+                if (result.outcome == Outcome::Succeeded && context.stop.stop_requested()) {
+                    result.outcome = Outcome::Cancelled;
+                    result.error = Error{ErrorKind::Cancelled, "已取消"};
+                } else if (result.outcome == Outcome::Succeeded &&
+                           (current_models_stamp != assets::stamp_model_assets(req.models_dir) ||
+                            current_voice_stamp != assets::stamp_voice_assets(req.voice_dir))) {
+                    result.outcome = Outcome::Failed;
+                    result.error = Error{ErrorKind::ModelMismatch, "加载期间模型或音色已变化，请重新加载"};
+                }
                 if (result.outcome != Outcome::Succeeded && result.error.kind == ErrorKind::None) {
                     result.error = Error{result.outcome == Outcome::Cancelled ? ErrorKind::Cancelled
                                                                              : ErrorKind::ModelLoadFailed,
@@ -130,8 +148,8 @@ struct LongCatSession::Impl {
                     encoder = req.encoder;
                     requested_device = req.device;
                     actual_device = actual;
-                    this->models_stamp = assets::stamp_model_assets(req.models_dir);
-                    this->voice_stamp = assets::stamp_voice_assets(req.voice_dir);
+                    this->models_stamp = current_models_stamp;
+                    this->voice_stamp = current_voice_stamp;
                     assets_valid = true;
                     assets_changed = false;
                 } else {
@@ -145,8 +163,8 @@ struct LongCatSession::Impl {
                     assets_valid = false;
                     assets_changed = false;
                 }
+                terminal.emplace_back(LoadFinished{std::move(result)});
             }
-            push(Update{LoadFinished{result}});
             return WorkOutcome{WorkOutcome::Kind::Load};
         });
         if (!started) {
@@ -218,8 +236,8 @@ struct LongCatSession::Impl {
                 std::lock_guard lock(mutex);
                 if (!result.execution.backend.empty()) backend_name = result.execution.backend;
                 state = SessionState::Ready;
+                terminal.emplace_back(SynthesisFinished{std::move(result)});
             }
-            push(Update{SynthesisFinished{result}});
             return WorkOutcome{WorkOutcome::Kind::Synthesize};
         });
         if (!started) {

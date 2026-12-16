@@ -153,11 +153,7 @@ voc::longcat::profile::VoiceAssetFacts inspect_voice_assets(const std::string& v
     std::error_code ec;
     const auto profile = dir / "profile.pt";
     facts.has_profile = fs::is_regular_file(profile, ec) && !ec;
-    if (facts.has_profile) {
-        const auto size = fs::file_size(profile, ec);
-        std::ifstream in(profile, std::ios::binary);
-        facts.profile_readable = !ec && size > 0 && static_cast<bool>(in);
-    }
+    facts.profile_readable = facts.has_profile && voc::longcat::profile::has_profile_archive(profile);
     const auto source = dir / "source.txt";
     facts.has_source_text = fs::is_regular_file(source, ec) && !ec;
     if (facts.has_source_text) {

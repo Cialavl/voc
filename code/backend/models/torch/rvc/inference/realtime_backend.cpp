@@ -93,10 +93,19 @@ torch::Device resolve_device(const RealtimeBackendConfig& config, bool& out_cuda
         out_reason = "CPU + fp32（自动模式回退：" + detail + "）";
         return torch::kCPU;
     }
+    const auto count = torch::cuda::device_count();
+    if (config.device_index < 0 || static_cast<std::size_t>(config.device_index) >= count) {
+        if (explicit_cuda) return explicit_cuda_error("卡号无效，设备数 " + std::to_string(count));
+        if (count == 0) {
+            out_reason = "CPU + fp32（未发现可用的 CUDA 设备）";
+            return torch::kCPU;
+        }
+        out_device_index = 0;
+    }
     const auto mode = rvc::core::parse_precision_mode(config.fp16_mode).value_or(
         rvc::core::PrecisionMode::Auto);
     const rvc::core::PrecisionDecision decision =
-        rvc::core::resolve_precision(mode, /*use_cuda=*/true, config.device_index);
+        rvc::core::resolve_precision(mode, /*use_cuda=*/true, out_device_index);
     out_reason = decision.reason;
     if (!decision.cuda_available) {
         const std::string detail = "精度决策报告 CUDA 设备不可用：" + decision.reason;
@@ -106,7 +115,7 @@ torch::Device resolve_device(const RealtimeBackendConfig& config, bool& out_cuda
     }
     out_cuda = true;
     out_fp16 = decision.use_fp16;
-    return torch::Device(torch::kCUDA, config.device_index);
+    return torch::Device(torch::kCUDA, out_device_index);
 }
 
 std::expected<LoadedRealtimeModels, std::string> load_models(const RealtimeBackendConfig& config,
@@ -114,7 +123,7 @@ std::expected<LoadedRealtimeModels, std::string> load_models(const RealtimeBacke
     LoadedRealtimeModels loaded;
     const auto root = rvc::core::utf8_path(config.rvc_root);
     if (config.rvc_root.empty() || !is_directory(config.rvc_root)) {
-        return std::unexpected("RVC 包根目录无效（需要包含 assets/hubert_base、assets/rmvpe）：" +
+        return std::unexpected("RVC 包根目录无效（需要包含 assets/hubert_base）：" +
                                config.rvc_root);
     }
     if (config.model_path.empty() || !path_exists(config.model_path)) {
@@ -139,16 +148,18 @@ std::expected<LoadedRealtimeModels, std::string> load_models(const RealtimeBacke
     if (!hubert) return std::unexpected("加载 HuBERT 失败：" + hubert.error());
     loaded.hubert = std::move(*hubert);
 
-    auto rmvpe_checkpoint = checkpoint(root / "assets" / "rmvpe" / "rmvpe.pt");
-    if (!rmvpe_checkpoint) return std::unexpected(rmvpe_checkpoint.error());
-    auto rmvpe = rvc::models::Rmvpe::load(*rmvpe_checkpoint);
-    if (!rmvpe) return std::unexpected("加载 RMVPE 失败：" + rmvpe.error());
-    loaded.rmvpe = std::move(*rmvpe);
+    if (config.f0_method == 0 && loaded.synthesizer->config().if_f0) {
+        auto rmvpe_checkpoint = checkpoint(root / "assets" / "rmvpe" / "rmvpe.pt");
+        if (!rmvpe_checkpoint) return std::unexpected(rmvpe_checkpoint.error());
+        auto rmvpe = rvc::models::Rmvpe::load(*rmvpe_checkpoint);
+        if (!rmvpe) return std::unexpected("加载 RMVPE 失败：" + rmvpe.error());
+        loaded.rmvpe = std::move(*rmvpe);
+    }
     if (config.use_directml_features) {
         rvc::models::dml::DmlOptions options;
         options.rvc_root = root;
         options.adapter_index = config.device_index;
-        auto backend = rvc::models::dml::DmlBackend::load_features(options, true, true);
+        auto backend = rvc::models::dml::DmlBackend::load_features(options, true, loaded.rmvpe != nullptr);
         if (!backend) return std::unexpected(backend.error());
         if ((*backend)->info().execution_provider != "dml") {
             return std::unexpected("实时特征提取未取得 DirectML 执行提供程序");
@@ -170,7 +181,7 @@ std::expected<LoadedRealtimeModels, std::string> load_models(const RealtimeBacke
         const auto dtype = fp16 ? torch::kFloat16 : torch::kFloat32;
         loaded.synthesizer->to(loaded.device, dtype);
         loaded.hubert->to(loaded.device, dtype);
-        loaded.rmvpe->to(loaded.device, dtype);
+        if (loaded.rmvpe) loaded.rmvpe->to(loaded.device, dtype);
     } else if (fp16) {
         fp16 = false;
         loaded.fp16 = false;
@@ -200,7 +211,7 @@ std::expected<LoadedRealtimeModels, std::string> load_models(const RealtimeBacke
             if (!result) return std::unexpected(result.error());
         }
     }
-    loaded.fcpe_path = (root / "assets" / "fcpe" / "fcpe.pt").string();
+    loaded.fcpe_path = path_join(config.rvc_root, "assets/fcpe/fcpe.pt");
 
     if (log_line != nullptr) {
         *log_line = "设备：" + (loaded.cuda ? "CUDA fp16/fp32（" + loaded.device.str() + "）" : std::string("CPU fp32")) +
@@ -377,11 +388,13 @@ std::expected<RealtimeModelInfo, std::string> RealtimeBackend::load(const Realti
 std::expected<RealtimeEngineInfo, std::string> RealtimeBackend::create_engine(
     int sample_rate, const RealtimeBackendConfig& config) {
     auto& models = impl_->models;
-    if (!models.synthesizer || !models.hubert || !models.rmvpe) {
+    if (!models.synthesizer || !models.hubert || (config.f0_method == 0 && !models.rmvpe)) {
         return std::unexpected(std::string("RVC 实时模型尚未加载"));
     }
     try {
         rvc::pipeline::RealtimeConfig realtime_config;
+        realtime_config.warmup_f0 = engine_f0_method(config.f0_method);
+        realtime_config.rmvpe_path = rvc::core::utf8_path(config.rvc_root) / "assets/rmvpe/rmvpe.pt";
         realtime_config.sample_rate = sample_rate;
         realtime_config.block_ms = config.block_ms;
         realtime_config.crossfade_ms = config.crossfade_ms;
@@ -392,7 +405,7 @@ std::expected<RealtimeEngineInfo, std::string> RealtimeBackend::create_engine(
         realtime_config.directml_features = models.directml_features;
         realtime_config.fcpe_path = rvc::core::utf8_path(models.fcpe_path);
         auto engine = std::make_unique<rvc::pipeline::RealtimeEngine>(
-            *models.hubert, *models.synthesizer, *models.rmvpe, realtime_config);
+            *models.hubert, *models.synthesizer, models.rmvpe.get(), realtime_config);
         RealtimeEngineInfo info;
         info.block_frame = engine->block_frame();
         info.crossfade_frame = engine->crossfade_frame();
@@ -689,6 +702,8 @@ bool run_realtime_engine_selfcheck(const RealtimeBackendConfig& config, const Ba
         const int block_frames =
             static_cast<int>(derive_block_frames(model_sr, config.block_ms));
         rvc::pipeline::RealtimeConfig realtime_config;
+        realtime_config.warmup_f0 = engine_f0_method(config.f0_method);
+        realtime_config.rmvpe_path = rvc::core::utf8_path(config.rvc_root) / "assets/rmvpe/rmvpe.pt";
         realtime_config.sample_rate = model_sr;
         realtime_config.block_ms = config.block_ms;
         realtime_config.crossfade_ms = config.crossfade_ms;
@@ -701,7 +716,7 @@ bool run_realtime_engine_selfcheck(const RealtimeBackendConfig& config, const Ba
 
         const auto engine_started = std::chrono::steady_clock::now();
         rvc::pipeline::RealtimeEngine engine(*loaded->hubert, *loaded->synthesizer,
-                                             *loaded->rmvpe, realtime_config);
+                                             loaded->rmvpe.get(), realtime_config);
         const double construct_ms = std::chrono::duration<double, std::milli>(
                                         std::chrono::steady_clock::now() - engine_started)
                                         .count();

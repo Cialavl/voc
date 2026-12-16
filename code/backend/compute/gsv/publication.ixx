@@ -126,6 +126,7 @@ struct S2EpochFacts {
     bool batches_ran = false;            // 本 epoch 实际处理 batch 数 > 0
     bool has_validation = false;
     bool validation_improved = false;
+    std::int64_t effective_updates = 0; // 本次启动后成功执行的 optimizer.step 数量
     bool base_config_available = true;   // 当前 !weights_config.isNone()
 };
 
@@ -150,9 +151,9 @@ struct FinalArtifactPlan {
     std::optional<std::filesystem::path> finetuned;  // S1: s1_finetuned.pt；非 LoRA S2: s2_finetuned.pt
 };
 
-// 收尾产物：取消不写；仅 leader；S1 始终写 s1_finetuned.pt，S2 仅全参写 s2_finetuned.pt，LoRA 不写。
+// 只允许主副本在有有效更新且未取消时发布最终模型。
 FinalArtifactPlan plan_final_artifacts(TrainingKind kind, const std::filesystem::path& out_dir,
-                                       bool leader, bool cancelled);
+                                       bool leader, bool cancelled, std::int64_t effective_updates);
 
 // best 检查点/早停的纯状态：初始 best=1e30，严格小于才算改善；无验证集的 epoch
 // 按现有 S1 计数口径计为“未改善”（早停仍要求有验证集）。

@@ -194,6 +194,8 @@ struct RealtimeConfig {
     bool use_cuda_graphs = false;
     /// 可选 FCPE TorchScript 路径；含 f0 的模型首次选择 FCPE 时加载。
     std::filesystem::path fcpe_path;
+    std::filesystem::path rmvpe_path; // 切换算法时按需加载
+    int warmup_f0 = 0;
 };
 
 /// 每次 process 的参数（对应共享内存里的 VST 参数区）。
@@ -248,6 +250,12 @@ class RealtimeEngine {
     RealtimeEngine(const models::HubertModel& hubert,
                    const models::Synthesizer& synthesizer,
                    const models::Rmvpe& rmvpe,
+                   RealtimeConfig config,
+                   NoiseProvider* noise = nullptr)
+        : RealtimeEngine(hubert, synthesizer, &rmvpe, std::move(config), noise) {}
+    RealtimeEngine(const models::HubertModel& hubert,
+                   const models::Synthesizer& synthesizer,
+                   const models::Rmvpe* rmvpe,
                    RealtimeConfig config,
                    NoiseProvider* noise = nullptr);
     ~RealtimeEngine();

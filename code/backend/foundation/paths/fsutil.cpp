@@ -33,6 +33,20 @@ std::filesystem::path to_path(std::string_view utf8) {
 	return std::filesystem::path(utf8_to_wide(std::string(utf8)));
 }
 
+// 输出尚不存在时也要去重，不能依赖进程的 C locale 或现有文件句柄。
+std::string path_case_key(std::wstring_view path) {
+	if (path.empty()) return {};
+	const auto map = [&](wchar_t* buffer, int capacity) {
+		return LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, path.data(),
+			static_cast<int>(path.size()), buffer, capacity, nullptr, nullptr, 0);
+	};
+	const int length = map(nullptr, 0);
+	if (!length) throw std::system_error(GetLastError(), std::system_category(), "路径大小写映射失败");
+	std::wstring key(length, L'\0');
+	if (!map(key.data(), length)) throw std::system_error(GetLastError(), std::system_category(), "路径大小写映射失败");
+	return wide_to_utf8(key);
+}
+
 std::string exe_directory() {
 	wchar_t buf[MAX_PATH * 2]{};
 	const DWORD len = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));

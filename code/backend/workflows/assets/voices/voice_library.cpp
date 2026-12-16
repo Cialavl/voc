@@ -42,17 +42,7 @@ void VoiceLibrary::scan(const std::string& voices_dir) {
 		if (v.has_audio) v.seconds = wav_duration(audio);
 		if (v.has_source_text) v.source_text = trim_copy(read_text_file(source));
 		if (path_exists(from)) v.from_text = trim_copy(read_text_file(from));
-		// profile.pt 的可读性检查保持轻量：扫描音色库时这里不解析 Torch 张量（那会把推理运行时
-		// 拉进资产扫描）；张量级校验发生在生成音色包时（verify_profile）与模型加载时。
-		if (v.has_profile) {
-			std::error_code ec;
-			const auto path = to_path(profile);
-			const auto size = std::filesystem::file_size(path, ec);
-			if (!ec && size > 0) {
-				std::ifstream input(path, std::ios::binary);
-				v.profile_readable = static_cast<bool>(input);
-			}
-		}
+		v.profile_readable = v.has_profile && voc::longcat::profile::has_profile_archive(to_path(profile));
 		// 与模型加载条件共用同一份纯规则（voc.longcat.profile，审查 R12），避免工作台判定再次漂移。
 		voc::longcat::profile::VoiceAssetFacts facts;
 		facts.has_profile = v.has_profile;

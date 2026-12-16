@@ -87,7 +87,7 @@ void test_app_log(const TempDir& dir) {
     file_log.append_log("disk line 1", 0);
     file_log.append_log("disk line 2", 3);
     // std::ofstream 文本模式在 Windows 落盘为 CRLF（沿用旧 App::append_log 的写入方式）。
-    require_eq(read_text(dir.path / "run.log"), "disk line 1\r\ndisk line 2\r\n",
+    require_eq(read_text(dir.path / L"日志 𠮷.log"), "disk line 1\r\ndisk line 2\r\n",
                "VOC_LOG_FILE should append every log line synchronously");
 
     AppLog log(&fake_clock);
@@ -665,8 +665,8 @@ void test_controller_poll(const TempDir& dir) {
 int main() {
     try {
         TempDir dir;
-        const std::string log_path = utf8_path(dir.path / "run.log");
-        require(_putenv_s("VOC_LOG_FILE", log_path.c_str()) == 0, "failed to set VOC_LOG_FILE for test process");
+        const auto log_path = dir.path / L"日志 𠮷.log";
+        require(_wputenv_s(L"VOC_LOG_FILE", log_path.c_str()) == 0, "failed to set VOC_LOG_FILE for test process");
 
         test_app_log(dir);
         std::cout << "[OK] AppLog: VOC_LOG_FILE append, 600-line ring, audit prefix/dedup, log_ui, injected clock\n";

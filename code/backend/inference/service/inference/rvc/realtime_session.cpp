@@ -268,10 +268,13 @@ void RealtimeSession::Impl::run(RealtimeHostConfig config, std::stop_token token
             publish(stats);
         }
 
+        const auto last = transport.stats();
         transport.stop();
         stats.ready = false;
         stats.loading = false;
-        stats.status = "已停止";
+        stats.status = std::format("已停止 · 输入/输出丢块 {}/{} · 回调最近/最长 {:.2f}/{:.2f} ms",
+                                   last.input_dropped, last.output_dropped,
+                                   last.callback_last_ns / 1e6, last.callback_max_ns / 1e6);
         publish(stats);
 
         // ---- 6) 自测采集写盘（官方 GUI 不落盘；仅配置了采集路径时启用）----

@@ -9,10 +9,113 @@ import voc.workflows.workshop.voice_export;
 import voc.workshop.emotion;
 
 import voc.foundation.paths;
+import voc.foundation.file_identity;
 import voc.foundation.text;
 
 namespace voc {
 namespace {
+
+// 每个快照仅撤下自己上次写出的、身份与最后写入时间仍匹配的文件。
+// 清单里保存相对路径，不接受任意绝对路径或跨目录的删除请求。
+class SliceInventory {
+public:
+    SliceInventory(std::string root, bool longcat)
+        : root_(std::move(root)), longcat_(longcat),
+          path_(path_join(root_, longcat ? ".mkvoc-longcat.files" : ".mkvoc-gsv.files")) {}
+
+    void track(const std::string& name, const std::string& staged) {
+        current_.emplace(name, file_identity(staged));
+    }
+
+    bool read_previous(std::string& error) {
+        if (!path_exists(path_)) return true;
+        std::ifstream input(to_path(path_), std::ios::binary);
+        std::string line;
+        if (!std::getline(input, line) || line != "mkvoc-slices-v1") {
+            error = "无法识别切片归属清单：" + path_;
+            return false;
+        }
+        while (std::getline(input, line)) {
+            std::istringstream row(line);
+            FileIdentity saved;
+            std::string name;
+            if (!(row >> std::quoted(name) >> saved.volume >> saved.id >> saved.bytes >> saved.modified) ||
+                !owned_name(to_path(name)) || !previous_.emplace(name, saved).second) {
+                error = "切片归属清单损坏：" + path_;
+                return false;
+            }
+        }
+        if (!input.eof() || previous_.empty()) {
+            error = "读取切片归属清单失败：" + path_;
+            return false;
+        }
+        return true;
+    }
+
+    bool includes_folder(const std::string& folder) const {
+        return previous_.empty() || previous_.contains(path_join(folder, "from.txt"));
+    }
+
+    bool commit(StagedOutput& staged, SliceExportReport& report, std::string& error) {
+        namespace fs = std::filesystem;
+        std::ostringstream inventory;
+        inventory << "mkvoc-slices-v1\n";
+        std::set<std::string> keys;
+        for (const auto& [name, stamp] : current_) {
+            keys.insert(path_case_key(to_path(name).generic_wstring()));
+            inventory << std::quoted(name) << ' ' << stamp.volume << ' ' << stamp.id << ' '
+                      << stamp.bytes << ' ' << stamp.modified << '\n';
+        }
+        std::set<fs::path> old_dirs;
+        if (!read_previous(error)) return false;
+        for (const auto& [name, saved] : previous_) {
+            const auto relative = to_path(name);
+            if (keys.contains(path_case_key(relative.generic_wstring()))) continue;
+            const auto final = path_join(root_, name);
+            const auto actual = file_identity(final);
+            if (!actual.id || actual.id != saved.id || actual.volume != saved.volume ||
+                actual.bytes != saved.bytes || actual.modified != saved.modified) continue;
+            std::error_code ec;
+            const auto parent = fs::canonical(to_path(root_), ec);
+            if (ec || actual.path != parent / relative) continue;
+            staged.retire(final);
+            if (longcat_) old_dirs.insert(actual.path.parent_path());
+        }
+        if (!staged.stage_text(path_, inventory.str(), error) || !staged.commit(error, &report.warnings)) return false;
+        for (const auto& dir : old_dirs) {
+            std::error_code ec;
+            fs::remove(dir, ec);  // 只移除已空的目录，保留用户添加的文件。
+        }
+        return true;
+    }
+
+private:
+    bool owned_name(const std::filesystem::path& name) const {
+        if (name.has_root_path() || name.native().find(L':') != std::wstring::npos) return false;
+        const auto stem = longcat_ ? name.parent_path() : name.stem();
+        if (stem.empty() || stem.has_parent_path()) return false;
+        std::wstring_view text = stem.native();
+        if (longcat_) {
+            if (!text.ends_with(L"ms")) return false;
+            text.remove_suffix(2);
+        } else if (name.has_parent_path() || name.extension() != L".wav") return false;
+        const auto sep = text.rfind(L'_');
+        const auto digits = [](std::wstring_view s) {
+            return !s.empty() && s.find_first_not_of(L"0123456789") == std::wstring_view::npos;
+        };
+        if (sep == text.npos || !digits(text.substr(sep + 1))) return false;
+        if (!longcat_) return true;
+        if (!digits(text.substr(0, sep))) return false;
+        const auto leaf = name.filename();
+        return leaf == L"source.wav" || leaf == L"source.txt" || leaf == L"from.txt";
+    }
+
+    std::string root_;
+    bool longcat_;
+    std::string path_;
+    std::map<std::string, FileIdentity> previous_;
+    std::map<std::string, FileIdentity> current_;
+};
 
 bool read_samples(const std::string& text, double& start, double& end) {
     const std::string tag = "samples@24000=";
@@ -134,9 +237,11 @@ bool SliceProject::import_slice_output(const std::string& output_root, const std
         error = "找不到切片输出角色目录：" + role_dir;
         return false;
     }
+    SliceInventory inventory(role_dir, true);
+    if (!inventory.read_previous(error)) return false;
     std::vector<SliceCut> imported;
     for (const auto& entry : list_directory(role_dir)) {
-        if (!entry.directory) continue;
+        if (!entry.directory || !inventory.includes_folder(entry.name)) continue;
         const std::string text_path = path_join(entry.path, "source.txt");
         const std::string from_path = path_join(entry.path, "from.txt");
         if (!path_exists(text_path) || !path_exists(from_path)) continue;
@@ -400,6 +505,7 @@ bool SliceProject::export_longcat(const std::string& root, const std::string& ch
     const std::string source_name = audio.source_path.empty() ? std::string("audio") : path_filename(audio.source_path);
     // 全部切片先写临时文件；任一切片失败则整批放弃，上一个完整快照保持不变。
     StagedOutput staged;
+    SliceInventory inventory(base, true);
     std::vector<std::string> created_dirs;
     for (const SliceCut* item : items) {
         const SliceCut& cut = *item;
@@ -442,6 +548,8 @@ bool SliceProject::export_longcat(const std::string& root, const std::string& ch
                 record_failure(report, path_join(dir, "from.txt"), error, error);
                 break;
             }
+            for (const auto* leaf : {"source.wav", "source.txt", "from.txt"})
+                inventory.track(path_join(name, leaf), staged.staged_path(path_join(dir, leaf), error));
         } catch (const std::exception& e) {
             record_failure(report, dir, std::string("导出龙猫切片失败：") + e.what(), error);
             break;
@@ -455,7 +563,7 @@ bool SliceProject::export_longcat(const std::string& root, const std::string& ch
             record_failure(report, cuts_path, error.empty() ? "无法序列化切点快照" : error, error);
         } else if (!staged.stage_text(cuts_path, json, error)) {
             record_failure(report, cuts_path, error, error);
-        } else if (!staged.commit(error)) {
+        } else if (!inventory.commit(staged, report, error)) {
             record_failure(report, base, error, error);
         } else {
             report.committed = true;
@@ -512,6 +620,7 @@ bool SliceProject::export_gsv(const std::string& root, const std::string& speake
 
     // 音频与清单先全部写临时文件；任一失败整批放弃，避免留下与旧清单不一致的半套音频。
     StagedOutput staged;
+    SliceInventory inventory(root, false);
     std::vector<std::string> rows;
     for (const SliceCut* item : items) {
         const SliceCut& cut = *item;
@@ -540,6 +649,7 @@ bool SliceProject::export_gsv(const std::string& root, const std::string& speake
                 record_failure(report, wav_path, error, error);
                 break;
             }
+            inventory.track(path_filename(wav_path), wav_staged);
             rows.push_back(std::format("{}|{}|{}|{}", wav_path, speaker, language_value, cut.text));
         } catch (const std::exception& e) {
             record_failure(report, wav_path, std::string("导出 GSV 音频失败：") + e.what(), error);
@@ -559,7 +669,7 @@ bool SliceProject::export_gsv(const std::string& root, const std::string& speake
             record_failure(report, list_path, error, error);
         } else if (!staged.stage_text(cuts_path, json, error)) {
             record_failure(report, cuts_path, error, error);
-        } else if (!staged.commit(error)) {
+        } else if (!inventory.commit(staged, report, error)) {
             record_failure(report, root, error, error);
         } else {
             report.committed = true;
@@ -681,7 +791,7 @@ bool SliceProject::export_voice_pack(const std::string& voices_root, const std::
         ++report.staged;
     }
     if (report.failed == 0) {
-        if (!staged.commit(error)) {
+        if (!staged.commit(error, &report.warnings)) {
             record_failure(report, voices_root, error, error);
         } else {
             report.committed = true;

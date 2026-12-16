@@ -11,6 +11,7 @@ module;
 module rvc.pipeline;
 import std;
 import rvc.core.api;
+import rvc.io;
 import rvc.models;
 import rvc.models.dml;
 import rvc.models.fcpe;
@@ -259,7 +260,7 @@ RealtimeF0 realtime_pm_f0(const std::vector<float>& audio_16k, double key_shift)
 struct RealtimeEngine::Impl {
     Impl(const models::HubertModel& hubert_model,
          const models::Synthesizer& synthesizer_model,
-         const models::Rmvpe& rmvpe_model,
+         const models::Rmvpe* rmvpe_model,
          RealtimeConfig engine_config,
          NoiseProvider* noise);
 
@@ -275,7 +276,8 @@ struct RealtimeEngine::Impl {
     const models::HubertModel& hubert;
     const models::Synthesizer& synthesizer;
     std::optional<models::dml::SynthNetworks> directml_networks;
-    const models::Rmvpe& rmvpe;
+    const models::Rmvpe* rmvpe;
+    std::unique_ptr<models::Rmvpe> switched_rmvpe;
     std::unique_ptr<models::Fcpe> fcpe;
     RealtimeConfig config;
     NoiseProvider* noise_provider = nullptr;
@@ -337,7 +339,7 @@ struct RealtimeEngine::Impl {
 
 RealtimeEngine::Impl::Impl(const models::HubertModel& hubert_model,
                            const models::Synthesizer& synthesizer_model,
-                           const models::Rmvpe& rmvpe_model,
+                           const models::Rmvpe* rmvpe_model,
                            RealtimeConfig engine_config,
                            NoiseProvider* noise)
     : hubert(hubert_model),
@@ -450,7 +452,8 @@ void RealtimeEngine::Impl::prewarm() {
                                    static_cast<double>(config.sample_rate));
     auto probe_host = probe.to(torch::kCPU).contiguous();
     std::vector<float> scratch(static_cast<std::size_t>(block_frame), 0.0F);
-    RealtimeParams params;  // Python prewarm 用的默认参数
+    RealtimeParams params;
+    params.f0_method = config.warmup_f0;
     process(probe_host.data_ptr<float>(), scratch.data(), static_cast<std::size_t>(block_frame),
             params);
     reset_state();
@@ -536,10 +539,21 @@ std::pair<torch::Tensor, torch::Tensor> RealtimeEngine::Impl::get_f0(const torch
         }
         // 图固定使用 16 kHz / float32 / local_argmax / threshold=0.006。
         f0 = fcpe->infer_from_audio(audio);
-    } else if (config.directml_features) {
-        f0 = rmvpe.decode(config.directml_features->rmvpe_salience(rmvpe.extract_mel(audio)), 0.03F);
     } else {
-        f0 = rmvpe.infer_from_audio(audio, 0.03F);
+        if (!rmvpe) {
+            // PM/FCPE 启动时未创建 RMVPE 图，切换后在推理线程首次按需加载。
+            auto checkpoint = io::load_checkpoint(config.rmvpe_path);
+            if (!checkpoint) throw std::runtime_error("读取 RMVPE 失败：" + checkpoint.error());
+            auto model = models::Rmvpe::load(*checkpoint);
+            if (!model) throw std::runtime_error("加载 RMVPE 失败：" + model.error());
+            (*model)->to(config.device, model_dtype);
+            switched_rmvpe = std::move(*model);
+            rmvpe = switched_rmvpe.get();
+        }
+        if (config.directml_features)
+            f0 = rmvpe->decode(config.directml_features->rmvpe_salience(rmvpe->extract_mel(audio)), 0.03F);
+        else
+            f0 = rmvpe->infer_from_audio(audio, 0.03F);
     }
     const std::size_t count = f0.size();
     if (count == 0) {
@@ -896,7 +910,7 @@ void RealtimeEngine::Impl::process(const float* input,
 
 RealtimeEngine::RealtimeEngine(const models::HubertModel& hubert,
                                const models::Synthesizer& synthesizer,
-                               const models::Rmvpe& rmvpe,
+                               const models::Rmvpe* rmvpe,
                                RealtimeConfig config,
                                NoiseProvider* noise)
     : impl_(std::make_unique<Impl>(hubert, synthesizer, rmvpe, std::move(config), noise)) {}

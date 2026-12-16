@@ -328,7 +328,6 @@ public:
 	std::vector<ResultItem> registered_results;
 	void register_results(const std::vector<std::string>& paths, std::string_view module, std::string_view origin);
 	// 将登记表并入当前 results（去重 + 按 write_time 排序）；不触发目录扫描。
-	void merge_registered_results();
 
 	std::string script;   // 台词唯一来源（编辑器 InputTextString 直接写回）
 
@@ -476,7 +475,11 @@ private:
     struct ScriptImport { std::string filename, original, text; };
     tasks::Latest<ScriptImport> script_job_;
     tasks::Latest<VoiceLibrary> voice_job_;
-    tasks::Latest<std::vector<ResultItem>> result_job_;
+    struct ResultScan {
+        std::vector<ResultItem> registered;
+        std::vector<ResultItem> merged;
+    };
+    tasks::Latest<ResultScan> result_job_;
     tasks::Latest<audio::Preview> wave_job_;
     std::shared_ptr<audio::PreviewFile> preview_file_;
     std::string wave_path_;

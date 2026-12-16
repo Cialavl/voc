@@ -84,7 +84,7 @@ extern "C" int gsv_train_run(const GsvTrainRequest* request,
                                    GsvTrainLogFn log_fn, GsvTrainProgressFn progress_fn,
                                    GsvTrainCancelledFn cancelled_fn, void* user,
                                    char* error, int error_size);
-// v2 入口：与 v1 返回值语义一致（0 成功 / 1 取消 / 负数失败），另经 outcome 回传
+// v2 入口：0 成功 / 1 取消 / 4 无有效更新 / 负数失败，另经 outcome 回传
 // 发布路径计数、取消/停止/完成状态与实际设备。宿主按 gsv_train_api_version 选择入口。
 extern "C" int gsv_train_run_v2(const GsvTrainRequest* request,
                                 GsvTrainLogFn log_fn, GsvTrainProgressV2Fn progress_fn,

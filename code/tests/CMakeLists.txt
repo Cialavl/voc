@@ -54,7 +54,7 @@ voc_add_check(voc_backend_rvc_training_checks backend/rvc_training_contract_chec
 target_link_libraries(voc_backend_rvc_training_checks PRIVATE voc_rvc_training_session)
 
 voc_add_check(voc_backend_job_runners_checks backend/job_runners_checks.cpp)
-target_link_libraries(voc_backend_job_runners_checks PRIVATE voc_training voc_workshop voc_gsv_contracts voc_longcat_profile)
+target_link_libraries(voc_backend_job_runners_checks PRIVATE voc_training voc_workshop voc_gsv_contracts voc_longcat_profile voc_torch_cpu_link)
 
 # R19(2)：GSV 契约拆分后，模块 gsv 的兼容门面与 gsv.contracts / gsv.service 两个子模块的编译期回归。
 voc_add_check(voc_backend_gsv_contract_checks backend/gsv_contract_layers_checks.cpp)

@@ -3,6 +3,8 @@ import gsv;
 import voc.tasks.job;
 import voc.training.service;
 import voc.workflows.workshop.voice_export;
+import voc.workflows.workshop.project.slice_project;
+import voc.longcat.profile;
 import voc.workflows.workshop.data_job;
 import voc.workflows.workshop.slicing;
 import voc.workflows.enhancement.separation_job;
@@ -48,6 +50,65 @@ struct TempCleanup {
     }
 };
 
+void check_slice_reexport() {
+    namespace fs = std::filesystem;
+    const auto root = unique_temp_path("slices");
+    TempCleanup cleanup{root};
+    const auto gsv = root / "gsv";
+    const auto role = root / "test";
+    fs::create_directories(gsv);
+    voc::SliceProject project;
+    project.pcm = voc::SliceSamples::analyze(std::vector<float>(4 * voc::SliceProject::kEditRate, 0.15f));
+    project.character = "test";
+    project.cuts = {{1, 0., 1., "A"}, {2, 1.2, 2.2, "B"}, {3, 2.6, 3.6, "C"}};
+    project.recheck();
+    std::string error;
+    const auto export_both = [&] {
+        if (!project.export_gsv(path_text(gsv), "spk", "zh", error) ||
+            !project.export_longcat(path_text(root), "test", error)) throw std::runtime_error(error);
+    };
+    export_both();
+    require(fs::exists(gsv / "spk_3.wav") && fs::exists(role / "3_2600ms" / "source.wav"),
+            "initial export must write all three cuts");
+    std::ofstream(gsv / "other_3.wav") << "user";
+    std::ofstream(role / "2_1200ms" / "notes.txt") << "user";
+    fs::copy(role / "1_0ms", role / "99_0ms", fs::copy_options::recursive);
+    project.cuts.erase(project.cuts.begin() + 1);
+    project.cuts.back().start = 2.7;
+    project.recheck();
+    export_both();
+    require(!fs::exists(gsv / "spk_3.wav") && !fs::exists(role / "3_2600ms") &&
+            !fs::exists(role / "2_1200ms" / "source.wav"), "old owned cuts must be retired");
+    require(fs::exists(gsv / "other_3.wav") && fs::exists(role / "2_1200ms" / "notes.txt") &&
+            fs::exists(role / "99_0ms" / "from.txt"), "untracked files must survive re-export");
+    voc::SliceProject imported;
+    require(imported.import_slice_output(path_text(root), "test", error) && imported.cuts.size() == 2 &&
+            imported.cuts.back().text == "C", "reimport must see only the new snapshot");
+    std::ofstream(gsv / "spk_2.wav", std::ios::trunc) << "user";
+    project.cuts.pop_back();
+    project.recheck();
+    require(project.export_gsv(path_text(gsv), "spk", "zh", error) && fs::file_size(gsv / "spk_2.wav") == 4,
+            "manual replacements must not be retired");
+    fs::rename(role / "cuts.json", role / "previous.json");
+    fs::create_directory(role / "cuts.json");
+    require(!project.export_longcat(path_text(root), "test", error) &&
+            fs::exists(role / "2_2700ms" / "source.wav"), "failed snapshot must preserve previous cuts");
+
+    const auto output = path_text(root / "rollback.txt");
+    std::ofstream(root / "rollback.txt") << "old";
+    voc::StagedOutput staged;
+    require(staged.stage_text(output, "replacement", error), "cannot stage rollback fixture");
+    // 在备份阶段撤下暂存文件，让正式替换失败，检查已备份的原文件能恢复。
+    staged.retire(staged.staged_path(output, error));
+    require(!staged.commit(error) && fs::file_size(root / "rollback.txt") == 3, "rollback lost old content");
+
+    const auto file = root / "profile.pt";
+    const auto info = voc::longcat::profile::write_profile(std::vector<float>(4800, 0.05f), 480, 1, path_text(file));
+    require(voc::longcat::profile::has_profile_archive(file) &&
+            voc::longcat::profile::verify_profile(path_text(file), info.frames, error), "actual profile must pass preflight and load");
+    std::println("[ok] slice replacement, rollback, reimport and real LongCat profile");
+}
+
 void check_training_job_failure_and_restart() {
     voc::TrainingJob job;
     {
@@ -68,7 +129,7 @@ void check_training_job_failure_and_restart() {
         require(!snap.running && !snap.cancelling, "TrainingJob failure must clear running/cancelling");
         require(!snap.completed && !snap.cancelled, "TrainingJob failure must not report completed/cancelled");
         require(snap.job == "bad-options", "TrainingJob failure must preserve the job label");
-        require(snap.device == "cpu", "CPU TrainingJob must report the cpu device");
+        require(snap.device.empty(), "invalid options must not claim a device before loading a model");
         require(snap.error.find("请提供训练数据集") != std::string::npos, "TrainingJob failure error lost");
         require(snap.message.starts_with("训练失败"), "TrainingJob failure message wrong");
         auto events = job.drain();
@@ -505,8 +566,25 @@ void check_gsv_runner_slots() {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     try {
+        // 可选真实特征构建。仅供带本地权重的小样本验证，普通 CTest 不读取模型。
+        if (argc == 6 && std::string_view(argv[1]) == "--prepare-gsv") {
+            gsv::train::PrepareDatasetOptions options;
+            options.input = argv[2];
+            options.output = argv[3];
+            options.models = argv[4];
+            options.data = argv[5];
+            options.n_process = 1;
+            require(!std::filesystem::exists(options.output), "use a new dataset directory");
+            const auto result = voc::prepare_gsv_dataset(options, {}, [](const auto& event) {
+                if (!event.error.empty()) std::println(std::cerr, "{}", event.error);
+            });
+            std::println("prepared={} failed={} cancelled={}", result.succeeded, result.failed, result.cancelled);
+            return result.succeeded && !result.failed && !result.cancelled ? 0 : 1;
+        }
+        require(argc == 1, "usage: [--prepare-gsv list output models frontend]");
+        check_slice_reexport();
         check_training_job_failure_and_restart();
         check_factory_runner_lifecycle();
         check_data_job_failure_paths();

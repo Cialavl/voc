@@ -396,25 +396,12 @@ std::expected<std::string, std::string> show_model_info(const std::filesystem::p
                        field("info"), field("sr"), field("f0"), field("version"));
 }
 
-std::expected<void, std::string> change_model_info(const std::filesystem::path& path,
-                                                  const std::filesystem::path& output,
-                                                  std::string info, bool force) {
-    if (output.empty()) {
-        return std::unexpected("缺少输出模型路径");
-    }
+namespace {
+template<class Write>
+std::expected<void, std::string> commit_model(const std::filesystem::path& output, bool force,
+                                              std::stop_token stop, Write write) {
+    if (stop.stop_requested()) return std::unexpected("已取消");
     std::error_code error;
-    if (!force && std::filesystem::exists(output, error)) {
-        return std::unexpected("输出已存在（用 --force 覆盖）");
-    }
-    auto root = load_checkpoint_value(path);
-    if (!root) {
-        return std::unexpected(root.error());
-    }
-    if (!root->is_dict()) {
-        return std::unexpected("模型检查点的顶层必须是字典");
-    }
-    root->set(Value::string("info"), Value::string(std::move(info)));
-
     const auto parent = output.parent_path();
     if (!parent.empty()) {
         std::filesystem::create_directories(parent, error);
@@ -423,12 +410,25 @@ std::expected<void, std::string> change_model_info(const std::filesystem::path& 
         }
     }
     std::random_device random;
-    const auto staging = parent / std::format(".rvc-info-{:08x}{:08x}", random(), random());
+    const auto staging = parent / std::format(".rvc-model-{:08x}{:08x}", random(), random());
     if (!std::filesystem::create_directory(staging, error)) {
         return std::unexpected("无法创建临时目录：" + error.message());
     }
     const auto temporary = staging / "model.pth";
-    auto saved = save_value_checkpoint(temporary, *root);
+    // 最后一个可取消点在正式文件替换前。提交成功后始终返回产物。
+    auto cleanup = [&] {
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        std::filesystem::remove(staging, ignored);
+    };
+    std::expected<void, std::string> saved;
+    try {
+        saved = write(temporary);
+    } catch (...) {
+        cleanup();
+        throw;
+    }
+    if (saved && stop.stop_requested()) saved = std::unexpected("已取消");
     if (saved) {
 #ifdef _WIN32
         const DWORD flags = force ? MOVEFILE_REPLACE_EXISTING : 0;
@@ -446,10 +446,33 @@ std::expected<void, std::string> change_model_info(const std::filesystem::path& 
             saved = std::unexpected("无法写入输出模型：" + error.message());
         }
     }
-    std::error_code ignored;
-    std::filesystem::remove(temporary, ignored);
-    std::filesystem::remove(staging, ignored);
+    cleanup();
     return saved;
+}
+} // namespace
+
+std::expected<void, std::string> change_model_info(const std::filesystem::path& path,
+                                                  const std::filesystem::path& output,
+                                                  std::string info, bool force, std::stop_token stop) {
+    if (output.empty()) {
+        return std::unexpected("缺少输出模型路径");
+    }
+    std::error_code error;
+    if (!force && std::filesystem::exists(output, error)) {
+        return std::unexpected("输出已存在（用 --force 覆盖）");
+    }
+    auto root = load_checkpoint_value(path);
+    if (!root) {
+        return std::unexpected(root.error());
+    }
+    if (!root->is_dict()) {
+        return std::unexpected("模型检查点的顶层必须是字典");
+    }
+    root->set(Value::string("info"), Value::string(std::move(info)));
+
+    return commit_model(output, force, stop, [&](const auto& temporary) {
+        return save_value_checkpoint(temporary, *root);
+    });
 }
 
 std::expected<ModelWeights, std::string> load_model_weights(const std::filesystem::path& path) {
@@ -667,7 +690,9 @@ std::expected<void, std::string> merge_models(const std::filesystem::path& model
     if (!out_path.parent_path().empty()) {
         std::filesystem::create_directories(out_path.parent_path(), error);
     }
-    return save_checkpoint(out_path, payload);
+    return commit_model(out_path, options.force, options.stop, [&](const auto& temporary) {
+        return save_checkpoint(temporary, payload);
+    });
 }
 
 std::expected<void, std::string> extract_small_model(const std::filesystem::path& model_path,
@@ -720,7 +745,9 @@ std::expected<void, std::string> extract_small_model(const std::filesystem::path
     if (!out_path.parent_path().empty()) {
         std::filesystem::create_directories(out_path.parent_path(), error);
     }
-    return save_checkpoint(out_path, payload);
+    return commit_model(out_path, options.force, options.stop, [&](const auto& temporary) {
+        return save_checkpoint(temporary, payload);
+    });
 }
 
 }  // namespace rvc::io

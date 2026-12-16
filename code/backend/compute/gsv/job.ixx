@@ -4,6 +4,8 @@ import std;
 export extern "C++" {
 namespace gsv::train {
 
+inline constexpr int kTrainingNoEffectiveUpdate = 4;
+
 enum class TrainingKind { S1, S2Lora, S2Full };
 enum class TrainingVersion { Turbo, Dev };
 enum class AmpMode { Auto, On, Off };
@@ -44,6 +46,7 @@ struct TrainingProgress {
     std::int64_t effective_updates = 0;
     std::int64_t skipped_updates = 0;
     std::int64_t pending_gradients = 0;
+    std::string device;  // 主副本实际绑定的设备
 };
 
 using TrainingProgressFn = std::function<void(const TrainingProgress&)>;
@@ -51,12 +54,31 @@ using TrainingProgressFn = std::function<void(const TrainingProgress&)>;
 struct TrainingJobResult {
     bool cancelled = false;
     std::filesystem::path checkpoint, weights;
-    // R07：终态计数与交付性（默认保持旧语义：可交付且假定有有效更新）。
+    // 每次启动重新计数，不包含续训断点的历史更新。
     std::int64_t effective_updates = 0;
     std::int64_t skipped_updates = 0;
     std::int64_t pending_gradients = 0;
-    bool deliverable = true;         // false = 仅诊断断点，不作为可交付推理权重
-    bool training_effective = true;  // false = 本次零有效参数更新
+    bool deliverable = false;
+    bool training_effective = false;
+    std::string device;
+
+    void observe(const TrainingProgress& update) {
+        if (!update.device.empty()) device = update.device;
+        if (!update.checkpoint.empty()) checkpoint = update.checkpoint;
+        if (!update.weights.empty()) weights = update.weights;
+        if (update.stage == TrainingStage::Batch || update.stage == TrainingStage::Saving) {
+            effective_updates = update.effective_updates;
+            skipped_updates = update.skipped_updates;
+            pending_gradients = update.pending_gradients;
+        }
+    }
+
+    void finish(bool stopped) {
+        cancelled = stopped;
+        training_effective = effective_updates > 0;
+        deliverable = training_effective && !weights.empty();
+        if (!training_effective) weights.clear();
+    }
 };
 
 // ---------------------------------------------------------------------------

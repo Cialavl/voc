@@ -26,8 +26,9 @@ void print_usage() {
     std::println("      自检：WAV 往返 / 文本处理 / 能量谷 / profile.pt / 媒体解码 / 分割");
     std::println("  voc selftest --gsv-cancel --models <模型目录> --ref <WAV> --ref-text <TXT> --out <空目录> --device cpu|cuda");
     std::println("  voc selftest --gsv-train s1|s2-lora --dataset <目录> --frontend <目录> --graphs <目录> --out <目录>");
+    std::println("      [--base <S2底模>] [--resume-from <断点>] [--epochs 1] [--max-steps 5] [--device cpu|cuda] [--save-weights 0|1] [--expect-no-update 0|1]");
     std::println("  voc selftest --rvc-train --media <音频> --rvc-root <目录> --base <权重> --out <目录>");
-    std::println("      [--base <S2底模>] [--resume-from <断点>] [--epochs 1] [--max-steps 5] [--device cpu|cuda] [--save-weights 0|1]");
+    std::println("      [--device cpu|cuda] [--resume 0|1] [--epochs N] [--expect-no-update 0|1]");
     std::println("  voc selftest --rvc-duplex --rvc-root <目录> --rvc-model <权重> --out <日志前缀> [--seconds 8] [--device cpu|cuda]");
     std::println("");
     std::println("  voc models");

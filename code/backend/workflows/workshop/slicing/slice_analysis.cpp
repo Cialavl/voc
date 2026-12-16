@@ -351,7 +351,7 @@ std::vector<SliceCut> transcribe(const SliceSamples &pcm, const std::string &mod
     std::vector<float> probabilities;
     if (!vad_model.empty() && path_exists(vad_model)) {
         set_phase("检测语音和停顿");
-        if (!inference::speech_probabilities(vad_model, buffer.mono, probabilities, error)) probabilities.clear();
+        if (!inference::speech_probabilities(vad_model, buffer.mono, probabilities, error, use_gpu ? "auto" : "cpu")) probabilities.clear();
     }
     if (token.stop_requested()) throw std::runtime_error("已取消 ASR");
     set_phase("整理 ASR 文本");

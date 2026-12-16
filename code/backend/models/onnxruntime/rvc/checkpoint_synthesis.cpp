@@ -16,6 +16,7 @@ std::expected<std::shared_ptr<DmlBackend>, std::string> DmlBackend::load(
         if (!model) return std::unexpected("DirectML 需要已加载的原始模型");
         AssetResolveOptions resolve;
         resolve.allow_generated_net_g = true;
+        resolve.require_rmvpe = options.require_rmvpe;
         resolve.onnx_dir = options.onnx_dir;
         resolve.rvc_root = options.rvc_root;
         resolve.model_path = options.model_path;

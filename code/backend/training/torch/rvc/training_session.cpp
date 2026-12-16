@@ -35,6 +35,12 @@ RvcTrainOutcome failed_outcome(RvcTrainStage stage, std::string error, Clock::ti
 
 RvcTrainOutcome run_rvc_training(const RvcTrainOptions& options, std::stop_token token, const RvcTrainingEvents& events) {
     const auto started = Clock::now();
+    if (token.stop_requested()) {
+        auto stopped = failed_outcome(options.stage, "已取消", started);
+        stopped.cancelled = stopped.cancel_requested = true;
+        stopped.terminal = classify_rvc_train_terminal(false, true, false, true);
+        return stopped;
+    }
     try {
         auto backend = require_rvc_training_backend();
         return backend->run_training(options, token, events);

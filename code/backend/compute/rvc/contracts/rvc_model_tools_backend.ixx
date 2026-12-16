@@ -41,6 +41,7 @@ struct ToolRequest {
 	std::optional<std::int64_t> f0;
 	bool half = true;
 	bool force = false;
+	std::stop_token stop;
 };
 
 /// 产物元数据（权重个数 / version / sr / f0），用于服务层格式化模型摘要。

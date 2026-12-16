@@ -24,7 +24,7 @@ std::string join_names(const std::vector<const char*>& names) {
 
 // RVC GPU 插件绑定（R01）：先走统一运行时握手 open_engine(VOC_INFERENCE_RVC)，再校验 RVC 自身的
 // 接口版本导出与 _v2 入口，全部通过后才允许调用转换；任何不兼容都在调用转换/打开设备之前返回
-// 明确错误。成功绑定会固定模块句柄并缓存入口；失败不缓存，修复/替换插件后下一次调用可重试。
+// 明确错误。缺失插件可补齐后重试，已经载入的 Torch DLL 由运行时固定，更换版本须重启。
 VocRvcGpuConvertV2Fn load_rvc_gpu_convert_v2(std::string& error) {
 	static std::mutex mutex;
 	static VocRvcGpuConvertV2Fn cached = nullptr;
@@ -48,14 +48,14 @@ VocRvcGpuConvertV2Fn load_rvc_gpu_convert_v2(std::string& error) {
 	if (!missing.empty()) {
 		voc::gpu::detail::record_missing_exports(library, missing);
 		error = "RVC GPU 插件接口不兼容：" + module_path + " 缺少导出 " + join_names(missing) +
-			"（插件过旧或不是 RVC 推理插件），必须与主程序同版本重建";
+			"（插件过旧或不是 RVC 推理插件），请退出程序，更换与主程序同版本的插件后重启";
 		return nullptr;
 	}
 	const std::uint32_t plugin_version = version(VOC_RVC_GPU_API_VERSION);
 	if (plugin_version != VOC_RVC_GPU_API_VERSION) {
 		error = "RVC GPU 插件接口版本不兼容：模块 " + module_path + " 报告版本 " +
 			std::to_string(plugin_version) + "，主程序要求版本 " +
-			std::to_string(VOC_RVC_GPU_API_VERSION) + "，必须与主程序同版本重建";
+			std::to_string(VOC_RVC_GPU_API_VERSION) + "，请退出程序，更换与主程序同版本的插件后重启";
 		return nullptr;
 	}
 	pinned = std::move(library);
@@ -206,6 +206,11 @@ RvcOutcome run_conversion_job(RvcOptions options, const tasks::JobContext& job_c
 			apply_rvc_gpu_summary(gpu_summary, plugin_outcome);
 			plugin_outcome.out_path = gpu_out;
 			plugin_outcome.audio_seconds = gpu_audio_seconds;
+			if (!plugin_ok && plugin_outcome.batch && plugin_outcome.batch_ok > 0) {
+				const auto device = rvc_plugin_device_result(true, gpu_device);
+				if (device.accepted) plugin_outcome.device = device.device;
+				else events.push_line(device.error, 4);
+			}
 			if (plugin_ok != 0) {
 				// 插件回报的是会话真实执行设备（cpu / cuda:N / directml:N）；批量全部跳过时为空，
 				// 保持为空不伪造；非法非空值不猜测、不伪报。
@@ -238,7 +243,6 @@ RvcOutcome run_conversion_job(RvcOptions options, const tasks::JobContext& job_c
 				outcome = std::move(plugin_outcome);
 				outcome.ok = false;
 				outcome.cancelled = true;
-				outcome.device.clear();
 				outcome.error = "已取消";
 				if (outcome.batch) apply_rvc_gpu_items(items, outcome);
 				return finish();
@@ -249,7 +253,6 @@ RvcOutcome run_conversion_job(RvcOptions options, const tasks::JobContext& job_c
 				outcome = std::move(plugin_outcome);
 				outcome.ok = false;
 				outcome.cancelled = false;
-				outcome.device.clear();
 				apply_rvc_gpu_items(items, outcome);
 				if (outcome.out_path.empty() && !outcome.out_paths.empty()) {
 					outcome.out_path = outcome.out_paths.front();

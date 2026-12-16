@@ -6,7 +6,6 @@ import voc.audio.codec;
 import voc.workflows;
 import voc.workflows.assets.history.result_catalog;
 
-import voc.foundation.file_identity;
 import voc.foundation.paths;
 import voc.foundation.text;
 
@@ -45,49 +44,43 @@ void App::rescan_library() {
 }
 
 void App::rescan_results() {
-    result_job_.submit([directory = cfg.output_dir](std::stop_token stop) {
-        // 目录筛选/模块归属/排序在纯模块中；这里只注入生产侧 WAV 头探测。
-        return workflows::assets::scan_results(
-            directory, stop, [](const std::string &path, workflows::assets::AudioProbeInfo &out) {
-                WavInfo info;
-                if (!wav_info(path, info)) return false;
-                out.sample_rate = info.sample_rate;
-                out.channels = info.channels;
-                out.seconds = info.seconds;
-                return true;
-            });
+    result_job_.submit([directory = cfg.output_dir, entries = registered_results](std::stop_token stop) mutable {
+        const auto probe = [](const std::string& path, workflows::assets::AudioProbeInfo& out) {
+            WavInfo info;
+            if (!wav_info(path, info)) return false;
+            out.sample_rate = info.sample_rate;
+            out.channels = info.channels;
+            out.seconds = info.seconds;
+            return true;
+        };
+        workflows::assets::refresh_registered_results(entries, stop, probe);
+        auto merged = entries;
+        workflows::assets::merge_result_items(merged, workflows::assets::scan_results(directory, stop, probe));
+        return ResultScan{std::move(entries), std::move(merged)};
     });
 }
 
 void App::register_results(const std::vector<std::string>& paths, std::string_view module,
                            std::string_view origin) {
-    // R17：成功产物按「绝对路径 + 模块 + 任务来源」登记；元数据用一次文件句柄快照（不枚举目录），
-    // 之后重扫只做合并，自定义输出目录/递归子目录的产物不会从结果页消失。
+    // 新登记优先，立即显示，WAV 头和外部目录元数据由最新一轮后台扫描更新。
     std::vector<ResultItem> fresh;
     fresh.reserve(paths.size());
     for (const auto& raw : paths) {
         if (raw.empty()) continue;
-        const auto identity = file_identity(raw);
-        if (identity.bytes == 0 && identity.modified == 0) continue;   // 已被删除/不可读：不登记
         ResultItem item;
         item.path = raw;
         item.name = path_filename(raw);
         item.module = std::string(module);
         item.origin = std::string(origin);
         item.format = workflows::assets::audio_format_label(raw);
-        item.bytes = identity.bytes;
-        // FILETIME（100ns，1601 起）→ Unix 秒，与 scan_results 的 write_time 口径一致。
-        constexpr std::uint64_t kEpochDiff = 116'444'736'000'000'000ULL;
-        if (identity.modified > kEpochDiff)
-            item.write_time = static_cast<std::int64_t>((identity.modified - kEpochDiff) / 10'000'000ULL);
         fresh.push_back(std::move(item));
     }
-    workflows::assets::merge_result_items(registered_results, fresh);
-    merge_registered_results();
-}
-
-void App::merge_registered_results() {
-    workflows::assets::merge_result_items(results, registered_results);
+    workflows::assets::refresh_registered_results(fresh);
+    workflows::assets::merge_result_items(fresh, registered_results);
+    registered_results = fresh;
+    workflows::assets::merge_result_items(fresh, results);
+    results = std::move(fresh);
+    rescan_results();
 }
 
 void App::load_clip(const std::string &path) {
@@ -137,10 +130,8 @@ void App::poll_assets() {
     }
     if (auto update = result_job_.poll()) {
         if (update->first) {
-            results = std::move(*update->first);
-            // R17：输出页结果 = 目录扫描 ∪ 登记表；重扫不会抹掉自定义目录/递归子目录的产物，
-            // 选中项若仍在登记表中就继续保留（只在两处都找不到时才清空选择）。
-            merge_registered_results();
+            registered_results = std::move(update->first->registered);
+            results = std::move(update->first->merged);
             if (!selected_result.empty() && !result())
                 selected_result.clear();
             if (initial_result_scan_) {

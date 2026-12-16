@@ -20,6 +20,17 @@ export import gsv.training.sovits;
 export extern "C++" {
 namespace gsv::train {
 
+// 设备后端提供数值计算入口，训练层统一映射参数、汇总进度和处理终态。
+struct TrainingStages {
+    std::function<int(const TrainingControl&)> features;
+    decltype(&run_s1_finetune) s1 = nullptr;
+    decltype(&run_s2_finetune) s2 = nullptr;
+};
+
+TrainingJobResult run_training_stages(const TrainingJobOptions& options, const std::filesystem::path& features,
+                                      std::stop_token stop, const TrainingProgressFn& progress,
+                                      const PublicationHooks& hooks, const TrainingStages& stages);
+
 class TrainingBackend {
 public:
     virtual ~TrainingBackend() = default;

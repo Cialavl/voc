@@ -158,7 +158,14 @@ RvcTrainOutcome RvcTrainingSession::run_training(const RvcTrainOptions& options,
     const auto push_progress = [&](RvcTrainProgress progress) {
         if (events.progress) events.progress(progress);
     };
+    const auto stopped = [&] {
+        if (!token.stop_requested()) return false;
+        outcome.cancelled = true;
+        finish(false, "已取消");
+        return true;
+    };
     const auto execute = [&] {
+        if (stopped()) return;
         try {
             // —— 0. 输入检查 ——
             if (preprocess && (options.media_path.empty() || !path_exists(options.media_path))) {
@@ -334,6 +341,7 @@ RvcTrainOutcome RvcTrainingSession::run_training(const RvcTrainOptions& options,
                 push_line("[audit] 非 WAV 素材解码：" + (media_ext.empty() ? std::string("未知扩展名") : media_ext) +
                               " → FFmpeg 解码到 48k WAV（vocsp::decode_audio）",
                           3);
+                if (stopped()) return;
                 const auto audio = vocsp::decode_audio(options.media_path, 48000);
                 if (token.stop_requested()) {
                     outcome.cancelled = true;
@@ -421,11 +429,22 @@ RvcTrainOutcome RvcTrainingSession::run_training(const RvcTrainOptions& options,
                 push_line(text, level <= 0 ? 4 : (level == 1 ? 3 : 2));
             };
             using rvc::train::DatasetStage;
+            if (stopped()) return;
+            const auto validate = [&](const std::string& path, bool staged)
+                -> std::expected<rvc::train::DatasetSummary, std::string> {
+                const auto before = rvc_capture_manifest_identity(path);
+                auto prepared = rvc::train::validate_prepared_dataset(path, staged);
+                if (!prepared) return std::unexpected(prepared.error());
+                if (!rvc_manifest_identity_matches(before, path))
+                    return std::unexpected("读取期间数据集清单已变化，请重新加载");
+                outcome.dataset_modified = before.modified;
+                return prepared;
+            };
             auto dataset = [&]() -> std::expected<rvc::train::DatasetSummary, std::string> {
                 if (all) {
                     auto built = session.prepare(dataset_options, DatasetStage::All, log_dataset);
                     if (!built || token.stop_requested()) return built;
-                    auto checked = rvc::train::validate_prepared_dataset(built->manifest_path, true);
+                    auto checked = validate(built->manifest_path, true);
                     if (!checked) return std::unexpected(checked.error());
                     built->read_lock = std::move(checked->read_lock);
                     return built;
@@ -449,7 +468,7 @@ RvcTrainOutcome RvcTrainingSession::run_training(const RvcTrainOptions& options,
                 }
                 const auto manifest = voc::rvc_prepared_manifest(options.dataset_dir);
                 const bool staged = manifest == path_join(options.dataset_dir, "dataset/manifest.json");
-                auto prepared = rvc::train::validate_prepared_dataset(manifest, staged);
+                auto prepared = validate(manifest, staged);
                 if (!prepared) return std::unexpected(prepared.error());
                 for (const auto& speaker : prepared->speakers) speaker_pairs.emplace_back(speaker.id, speaker.name);
                 multispeaker = !prepared->speakers.empty();
@@ -480,7 +499,8 @@ RvcTrainOutcome RvcTrainingSession::run_training(const RvcTrainOptions& options,
                 return;
             }
             outcome.dataset_manifest = dataset->manifest_path;
-            outcome.dataset_modified = std::filesystem::last_write_time(to_path(dataset->manifest_path));
+            if (!all && (preprocess || extract))
+                outcome.dataset_modified = std::filesystem::last_write_time(to_path(dataset->manifest_path));
             outcome.segments = segments;
             if (!all && (preprocess || extract)) {
                 push_progress(RvcTrainProgress{"完成", 1.0F});
@@ -598,8 +618,6 @@ RvcTrainOutcome RvcTrainingSession::run_training(const RvcTrainOptions& options,
                 outcome.model_path = trained->out_path;
                 outcome.dataset_manifest = dataset->manifest_path;
                 outcome.segments = segments;
-                // R07/R13：本次有效更新数取训练器本次计数；amp_skipped_steps 为 GradScaler 累计值
-                // （含续训恢复的旧计数）；RVC 每步 optimizer.zero_grad()，结束时无待累积梯度。
                 outcome.effective_updates = trained->generator_steps_applied;
                 outcome.skipped_updates = trained->amp_skipped_steps;
                 outcome.pending_gradients = 0;

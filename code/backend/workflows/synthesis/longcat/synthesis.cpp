@@ -53,6 +53,7 @@ SynthesisResult synthesize_file(const SynthesisRequest& request, const ProgressC
         if (!loaded) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
+    if (stop.stop_requested()) return failure_result(request, Error{ErrorKind::Cancelled, "已取消"});
     if (auto accepted = session.synthesize(request); !accepted) {
         return failure_result(request, accepted.error());
     }

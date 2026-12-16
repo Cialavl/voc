@@ -26,11 +26,15 @@ struct RealtimeGpuApi {
     VocRvcRealtimeUpdateFn update = nullptr;
     VocRvcRealtimeStatsFn stats = nullptr;
     bool available = false;
-    std::string failure;   // 首次加载/校验失败的具体原因；后续调用复用同一诊断
+    std::string failure;   // 本次加载失败的诊断
 };
 
-const RealtimeGpuApi& realtime_gpu_api() {
-    static const RealtimeGpuApi api = []() -> RealtimeGpuApi {
+const RealtimeGpuApi* realtime_gpu_api(std::string& error) {
+    static std::mutex mutex;
+    static std::optional<RealtimeGpuApi> ready;
+    std::lock_guard lock(mutex);
+    if (ready) return &*ready;
+    auto loaded = []() -> RealtimeGpuApi {
         RealtimeGpuApi api;
         api.module = gpu::RuntimeLibrary::open_engine(VOC_INFERENCE_RVC_REALTIME);
         if (!api.module) {
@@ -77,7 +81,10 @@ const RealtimeGpuApi& realtime_gpu_api() {
         api.available = true;
         return api;
     }();
-    return api;
+    if (loaded.available) return &ready.emplace(std::move(loaded));
+    if (loaded.module) loaded.failure += "。已加载的模块需退出程序后更换并重启";
+    error = std::move(loaded.failure);
+    return nullptr;
 }
 
 } // namespace
@@ -95,12 +102,8 @@ struct RealtimeHost::GpuBackend {
     }
 
     bool open(std::string& error) {
-        const RealtimeGpuApi& loaded = realtime_gpu_api();
-        if (!loaded.available) {
-            error = loaded.failure.empty() ? std::string("实时 GPU 插件 voc_torch_gpu.dll 不可用") : loaded.failure;
-            return false;
-        }
-        api = &loaded;
+        api = realtime_gpu_api(error);
+        if (!api) return false;
         handle = api->create();
         if (handle == nullptr) {
             error = "实时 GPU 插件 voc_torch_gpu.dll 初始化失败：voc_rvc_realtime_create 返回空";

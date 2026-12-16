@@ -76,9 +76,10 @@ struct AssetResolveOptions {
     /// 目标模型 .pth（决定走 <stem>/net_g.onnx）。
     std::filesystem::path model_path;
     bool allow_generated_net_g = false;
+    bool require_rmvpe = true;
 };
 
-/// 解析并检查必需资产（hubert/rmvpe/net_g 的 onnx 与 net_g.meta.json）是否存在。
+/// 解析并检查必需资产（hubert、按需加载的 rmvpe、net_g 的 onnx 与 net_g.meta.json）是否存在。
 /// 失败时返回可读错误（列出缺失路径 + 导出脚本提示）；hubert/rmvpe 的 meta 只提示不报错。
 std::expected<DmlAssetPaths, std::string> resolve_assets(const AssetResolveOptions& options);
 

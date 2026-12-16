@@ -41,7 +41,7 @@ function(voc_add_torch_script sdk_target)
     target_sources(voc_torch_script PUBLIC FILE_SET CXX_MODULES BASE_DIRS "${source_dir}" FILES
         "${source_dir}/runtime.ixx")
     # PUBLIC: 消费 voc_torch_script 的目标同时获得 LibTorch 头路径与静态库链接闭包。
-    target_link_libraries(voc_torch_script PUBLIC $<BUILD_INTERFACE:${sdk_target}>)
+    target_link_libraries(voc_torch_script PUBLIC ${sdk_target})
 endfunction()
 
 # 组合根：主工程构建中 voc_torch_script 只由 Torch 后端在此创建并配置。

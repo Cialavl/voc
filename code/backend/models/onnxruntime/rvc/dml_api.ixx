@@ -69,6 +69,7 @@ struct DmlOptions {
     /// 参数为失败原因（仅在本次调用期间有效）；返回 true 才改用 CPU EP 继续加载，false 则按失败上报。
     /// 是否回退、告警如何记录都由注入方决定；模型接口不涉及服务运行时类型。
     std::function<bool(std::string_view failure)> allow_cpu_fallback;
+    bool require_rmvpe = true;  // PM 和 FCPE 无需加载 RMVPE 图
 };
 
 /// DML 会话集运行期信息（日志/报告用）。

@@ -1138,7 +1138,7 @@ static std::expected<TrainSummary, std::string> train_rank(const TrainOptions& o
             summary.resumed_from_epoch = static_cast<int>(resume_epoch);
             summary.checkpoint_dir = enable_checkpoint ? path_text(checkpoint_dir) : std::string();
             summary.amp_enabled = use_amp;
-            summary.amp_skipped_steps = scaler.skipped_steps();
+            summary.amp_skipped_steps = 0;
             summary.generator_steps_applied = 0;
             summary.amp_reason = amp_decision.reason;
             summary.speaker_rows = static_cast<int>(speaker_rows);
@@ -1768,7 +1768,7 @@ static std::expected<TrainSummary, std::string> train_rank(const TrainOptions& o
             }
         }
 
-        summary.amp_skipped_steps = scaler.skipped_steps();
+        summary.amp_skipped_steps = run_skipped_updates;
         summary.generator_steps_applied = generator_steps_applied;
         summary.seconds = seconds_since(started);
         (void)discriminator_steps_applied;

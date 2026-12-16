@@ -542,6 +542,8 @@ int check_gpu_abi(const std::filesystem::path& dll) {
         auto service = voc::gpu::RuntimeLibrary::open_engine(backend, dll.parent_path());
         if (!service || !std::filesystem::equivalent(service.path(), dll)) return 1;
         if (backend == VOC_INFERENCE_GSV && (!service.symbol<void*>("gsv_gpu_run") ||
+            !service.symbol<void*>("gsv_gpu_set_device_policy") || !service.symbol<void*>("gsv_gpu_actual_device") ||
+            !service.symbol<void*>("gsv_train_api_version") || !service.symbol<void*>("gsv_train_run_v2") ||
             !service.symbol<void*>("gsv_train_run") || !service.symbol<void*>("gsv_prepare_dataset_gpu"))) return 1;
         if (backend == VOC_INFERENCE_RVC) {
             // R01：v2 入口与版本协商导出必须存在；旧导出必须已删除（旧宿主绑定阶段应失败）。
@@ -556,7 +558,10 @@ int check_gpu_abi(const std::filesystem::path& dll) {
                 service.symbol<void*>("voc_rvc_realtime_start"))
                 return 1;
         }
-        if (backend == VOC_INFERENCE_RVC_TRAINING && !service.symbol<void*>("voc_rvc_train_gpu_run")) return 1;
+        if (backend == VOC_INFERENCE_RVC_TRAINING && (!service.symbol<void*>("voc_rvc_train_gpu_run") ||
+            !service.symbol<void*>("voc_rvc_train_gpu_run_v2") || !service.symbol<void*>("voc_rvc_train_gpu_devices") ||
+            !service.symbol<void*>("voc_rvc_train_gpu_api_version") ||
+            !service.symbol<void*>("voc_rvc_train_gpu_run_with_manifest"))) return 1;
     }
     for (auto version : {VOC_INFERENCE_GPU_ABI, VOC_INFERENCE_GPU_ABI + 1u}) {
         for (unsigned id = 1; id <= VOC_INFERENCE_TORCH_ASR + 1; ++id) {

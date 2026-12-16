@@ -288,7 +288,7 @@ std::expected<std::string, std::string> show_model_info(const std::filesystem::p
 /// 修改顶层 info 后写出完整检查点，保留模型权重和其他字段。
 std::expected<void, std::string> change_model_info(const std::filesystem::path& path,
                                                   const std::filesystem::path& output,
-                                                  std::string info, bool force = false);
+                                                  std::string info, bool force = false, std::stop_token stop = {});
 
 /// 从权重推断生成器结构（训练检查点无 config 时用）：
 ///   版本：enc_p.emb_phone 输入通道 256=v1 / 768=v2；
@@ -317,6 +317,7 @@ struct MergeOptions {
     std::optional<std::int64_t> f0;
     std::string info;                    // 官方 merge 的 info 原样写入（可为空）
     bool force = false;                  // out 已存在时是否覆盖
+    std::stop_token stop;
 };
 
 std::expected<void, std::string> merge_models(const std::filesystem::path& model_a,
@@ -332,6 +333,7 @@ struct ExtractOptions {
     std::string info = "从训练检查点提取的模型";
     bool half = true;                    // 官方固定 half；false 仅调试用（fp32 权重）
     bool force = false;
+    std::stop_token stop;
 };
 
 std::expected<void, std::string> extract_small_model(const std::filesystem::path& model_path,

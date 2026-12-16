@@ -30,6 +30,7 @@ std::expected<void, std::string> execute_model_tool(const ToolRequest& request) 
 		if (request.f0) options.f0 = *request.f0;
 		options.info = request.info;
 		options.force = request.force;
+		options.stop = request.stop;
 		auto merged = rvc::io::merge_models(to_path(request.model_a), to_path(request.model_b),
 			to_path(request.output), options);
 		if (!merged) return std::unexpected(merged.error());
@@ -43,6 +44,7 @@ std::expected<void, std::string> execute_model_tool(const ToolRequest& request) 
 		if (!request.info.empty()) options.info = request.info;
 		options.half = request.half;
 		options.force = request.force;
+		options.stop = request.stop;
 		auto extracted = rvc::io::extract_small_model(to_path(request.model_a),
 			to_path(request.output), options);
 		if (!extracted) return std::unexpected(extracted.error());
@@ -50,7 +52,7 @@ std::expected<void, std::string> execute_model_tool(const ToolRequest& request) 
 	}
 	case ToolKind::ChangeInfo: {
 		auto changed = rvc::io::change_model_info(to_path(request.model_a),
-			to_path(request.output), request.info, request.force);
+			to_path(request.output), request.info, request.force, request.stop);
 		if (!changed) return std::unexpected(changed.error());
 		return {};
 	}

@@ -276,7 +276,7 @@ struct TrainSummary {
     bool amp_enabled = false;
     /// 本次实际缓存到 device 的数据量（MB）；0 = 未启用/回退 CPU。
     std::int64_t cached_data_mb = 0;
-    /// AMP GradScaler 因非有限梯度跳过的 optimizer step 次数。
+    /// 本次 AMP 跳过的更新数。续训断点的累计值只用于恢复缩放器。
     std::int64_t amp_skipped_steps = 0;
     /// 实际执行 optimizer.step() 的生成器步数（被 GradScaler 跳过的步不计入；
     /// 非 AMP 时等于 steps_done）。

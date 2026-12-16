@@ -228,15 +228,12 @@ void check_facade_dispatch() {
                 returned.stage == RvcTrainStage::Model && returned.device == "cuda",
             "backend outcome must pass through unchanged");
 
-    // Empty event callbacks are valid; a cancelled outcome passes through as-is.
-    fake->emit_events = true;
+    const auto cancelled = run_rvc_training(options, stop.get_token(), {});
+    require(fake->calls == 1 && cancelled.cancel_requested && cancelled.cancelled &&
+            !cancelled.ok && cancelled.stage == options.stage, "pre-cancel must not enter the backend");
     fake->result = {};
     fake->result.cancelled = true;
-    stop.request_stop();
-    const auto cancelled = run_rvc_training(options, stop.get_token(), {});
-    require(fake->calls == 2 && fake->seen_stop.stop_requested(), "requested stop must reach the backend");
-    require(!cancelled.ok && cancelled.cancelled && cancelled.stage == RvcTrainStage::All,
-            "cancelled backend outcome must pass through");
+    require(run_rvc_training(options, {}, {}).cancelled && fake->calls == 2, "backend cancellation passes through");
 
     // Exceptions escaping the backend are converted into the legacy failure outcome.
     fake->emit_events = false;

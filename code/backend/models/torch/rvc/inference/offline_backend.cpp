@@ -217,6 +217,7 @@ std::expected<OfflineModelInfo, std::string> OfflineBackend::load(
             dml_options.rvc_root = to_path(request.rvc_root);
             dml_options.model_path = to_path(request.model_path);
             dml_options.adapter_index = request.device_index;
+            dml_options.require_rmvpe = state->synthesizer->config().if_f0 && request.f0_method == "rmvpe";
             if (request.automatic_device) {
                 dml_options.allow_cpu_fallback = [&](std::string_view failure) {
                     note("DirectML 不可用，回退原生 CPU：" + std::string(failure), 3);

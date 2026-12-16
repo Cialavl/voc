@@ -8,6 +8,7 @@ export namespace voc {
 // UTF-8 → std::filesystem::path。
 // 注意：fs::path(std::string) 会按 ANSI(GBK) 解读，中文路径必须走这个函数。
 std::filesystem::path to_path(std::string_view utf8);
+std::string path_case_key(std::wstring_view path);
 
 std::string exe_directory();
 std::string path_join(const std::string& a, const std::string& b);

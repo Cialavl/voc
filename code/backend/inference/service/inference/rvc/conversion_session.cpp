@@ -256,8 +256,9 @@ RvcOutcome RvcConversionSession::run(RvcOptions options, const RvcConversionEven
         }
 
         // —— 模型加载（缓存命中则复用；实际模型缓存与设备/精度状态在后端对象内）——
-        const std::string device_tag = plan.use_cuda ? "cuda" : plan.use_directml ?
+        std::string device_tag = plan.use_cuda ? "cuda" : plan.use_directml ?
             (options.automatic_device ? "dml-auto" : "dml") : "cpu";
+        if (plan.use_directml && options.f0_method == "rmvpe") device_tag += "-rmvpe";
         const std::string precision_tag = plan.use_fp16 ? "fp16" : "fp32";
         const auto key = inference::conversion_key(options.rvc_root, options.model_path, resolved_index_path,
                                                    device_tag, options.device_index, precision_tag);

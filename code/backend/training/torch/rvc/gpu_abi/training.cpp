@@ -99,7 +99,7 @@ int run_training_impl(const VocRvcTrainGpuOptions* options, void* user,
                       VocRvcTrainGpuResult* result, char* error, int error_size, char* model_path,
                       int model_size, char* index_path, int index_size, char* manifest, int manifest_size,
                       char* checkpoint_dir, int checkpoint_size, int* segments, int* speaker_count,
-                      double* seconds) {
+                      double* seconds, long long* modified = nullptr) {
     if (options == nullptr) {
         copy_text(error, error_size, "RVC 训练 GPU 模块收到空参数");
         return 0;
@@ -139,6 +139,7 @@ int run_training_impl(const VocRvcTrainGpuOptions* options, void* user,
     // 训练返回后先读取宿主取消状态，再停止并汇合监视线程，最后才提交/回传结果（R22）。
     const bool cancel_requested = watcher.requested() || host_cancelled();
     watcher.stop_now();
+    if (modified) *modified = outcome.dataset_modified.time_since_epoch().count();
     if (seconds) *seconds = outcome.seconds;
     if (segments) *segments = outcome.segments;
     if (speaker_count) *speaker_count = outcome.speaker_count;
@@ -210,6 +211,20 @@ extern "C" __declspec(dllexport) int voc_rvc_train_gpu_run_v2(const VocRvcTrainG
     return run_training_impl(options, user, log_fn, progress_fn, loss_fn, cancel_fn, result, error,
                              error_size, model_path, model_size, index_path, index_size, manifest, manifest_size,
                              checkpoint_dir, checkpoint_size, segments, speaker_count, seconds);
+}
+
+extern "C" __declspec(dllexport) int voc_rvc_train_gpu_run_with_manifest(const VocRvcTrainGpuOptions* options, void* user,
+    VocRvcTrainGpuLogFn log_fn, VocRvcTrainGpuProgressFn progress_fn, VocRvcTrainGpuLossFn loss_fn,
+    VocRvcTrainGpuCancelFn cancel_fn, VocRvcTrainGpuResult* result, char* error, int error_size,
+    char* model_path, int model_size, char* index_path, int index_size, char* manifest, int manifest_size,
+    char* checkpoint_dir, int checkpoint_size, int* segments, int* speaker_count, double* seconds, long long* modified) {
+    if (result == nullptr) {
+        copy_text(error, error_size, "RVC 训练 GPU v2 调用缺少结果结构（VocRvcTrainGpuResult* 为空），必须与主程序同版本重建");
+        return 0;
+    }
+    return run_training_impl(options, user, log_fn, progress_fn, loss_fn, cancel_fn, result, error,
+                             error_size, model_path, model_size, index_path, index_size, manifest, manifest_size,
+                             checkpoint_dir, checkpoint_size, segments, speaker_count, seconds, modified);
 }
 
 // 旧 v1 入口：签名与返回语义保持不变，供旧宿主兼容使用。

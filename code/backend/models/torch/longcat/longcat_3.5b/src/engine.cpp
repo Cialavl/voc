@@ -211,14 +211,17 @@ Status Engine::load(const std::string& models_dir, const std::string& voice_dir,
             throw std::runtime_error("音色目录不存在：" + voice_dir);
 
         // —— 模型：只在 models_dir / encoder 变化时重载 ——
-        if (!impl_->models_match(models_dir, encoder)) {
+        const auto models_before = stamp_models(models_dir);
+        const auto voice_before = stamp_voice(voice_dir);
+        if (!impl_->backend || impl_->models_dir != models_dir || impl_->encoder != encoder ||
+            impl_->models_stamp != models_before) {
             impl_->drop();   // 先丢掉旧的，避免两份权重同时驻留
             auto backend = detail::make_backend();
             backend->load_models(models_dir, encoder, events, stop);
             impl_->backend = std::move(backend);
             impl_->models_dir = models_dir;
             impl_->encoder = encoder;
-            impl_->models_stamp = stamp_models(models_dir);
+            impl_->models_stamp = models_before;
         }
         if (stop.stop_requested()) {
             status.cancelled = true;
@@ -228,11 +231,11 @@ Status Engine::load(const std::string& models_dir, const std::string& voice_dir,
         }
 
         // —— 音色：只在 voice_dir 变化时重新编码参考音 ——
-        if (!impl_->voice_match(voice_dir)) {
+        if (!impl_->voice_ready || impl_->voice_dir != voice_dir || impl_->voice_stamp != voice_before) {
             impl_->backend->load_voice(voice_dir, events, stop);
             impl_->voice_dir = voice_dir;
             impl_->voice_ready = true;
-            impl_->voice_stamp = stamp_voice(voice_dir);
+            impl_->voice_stamp = voice_before;
         }
         if (stop.stop_requested()) {
             status.cancelled = true;
@@ -241,6 +244,8 @@ Status Engine::load(const std::string& models_dir, const std::string& voice_dir,
             return status;
         }
 
+        if (models_before != stamp_models(models_dir) || voice_before != stamp_voice(voice_dir))
+            throw std::runtime_error("加载期间模型或音色已变化，请重新加载");
         status.ok = true;
         detail::report_stage(events, Stage::Idle);
     } catch (const std::exception& e) {

@@ -120,8 +120,10 @@ std::expected<DmlAssetPaths, std::string> resolve_assets(const AssetResolveOptio
     }
     paths.hubert_onnx = find_shared_file(paths.model_dir, paths.onnx_root, kHubertOnnxFile);
     paths.hubert_meta = find_shared_file(paths.model_dir, paths.onnx_root, kHubertMetaFile);
-    paths.rmvpe_onnx = find_shared_file(paths.model_dir, paths.onnx_root, kRmvpeOnnxFile);
-    paths.rmvpe_meta = find_shared_file(paths.model_dir, paths.onnx_root, kRmvpeMetaFile);
+    if (options.require_rmvpe) {
+        paths.rmvpe_onnx = find_shared_file(paths.model_dir, paths.onnx_root, kRmvpeOnnxFile);
+        paths.rmvpe_meta = find_shared_file(paths.model_dir, paths.onnx_root, kRmvpeMetaFile);
+    }
     paths.net_g_onnx = paths.model_dir / kNetGOnnxFile;
     paths.net_g_meta = paths.model_dir / kNetGMetaFile;
 
@@ -132,7 +134,7 @@ std::expected<DmlAssetPaths, std::string> resolve_assets(const AssetResolveOptio
         }
     };
     check(paths.hubert_onnx, "HuBERT 图");
-    check(paths.rmvpe_onnx, "RMVPE 图");
+    if (options.require_rmvpe) check(paths.rmvpe_onnx, "RMVPE 图");
     if (options.allow_generated_net_g && !fs::exists(paths.net_g_onnx) && !fs::exists(paths.net_g_meta)) {
         paths.net_g_onnx.clear();
         paths.net_g_meta.clear();

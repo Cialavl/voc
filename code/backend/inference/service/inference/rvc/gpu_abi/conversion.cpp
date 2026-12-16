@@ -69,9 +69,8 @@ extern "C" __declspec(dllexport) int voc_rvc_gpu_convert_v2(const VocRvcGpuOptio
     if (audio_seconds) *audio_seconds = outcome.audio_seconds;
     if (elapsed_seconds) *elapsed_seconds = outcome.elapsed_seconds;
     copy_text(out_path, out_path_size, outcome.out_path);
-    // 语义保持：仅整体成功（返回 1）时回传实际执行设备；失败/部分失败/取消时 device 一律为空串，
-    // 不携带旧缓存设备或已完成项的设备（批量全部跳过时 outcome.ok=true 但 device 本身为空）。
-    copy_text(device, device_size, outcome.ok ? outcome.device : std::string());
+    // 会话按实际完成项确定设备，部分成功时仍保留。
+    copy_text(device, device_size, outcome.device);
     if (summary != nullptr) {
         *summary = VocRvcGpuBatchSummary{};
         summary->batch = outcome.batch ? 1 : 0;

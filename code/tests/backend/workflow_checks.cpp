@@ -861,6 +861,16 @@ void check_registered_result_merge() {
     const auto restarted = scan_results(utf8_path(root));
     require(!contains_result_path(restarted, utf8_path(custom_file)),
             "after restart without registry only default directory outputs are visible");
+    std::vector<ResultItem> current{registered};
+    current.front().origin = "再次转换";
+    std::ofstream(custom_file, std::ios::binary | std::ios::trunc) << "replacement";
+    refresh_registered_results(current);
+    merge_result_items(current, {registered});
+    require(current.size() == 1 && current.front().bytes == 11 && current.front().origin == "再次转换",
+            "new registration must replace metadata and origin for the same path");
+    fs::remove(custom_file);
+    refresh_registered_results(current);
+    require(current.empty(), "rescan must remove missing registered files");
     std::println("[OK] registered result merge (R17)");
 }
 

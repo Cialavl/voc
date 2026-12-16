@@ -111,7 +111,7 @@ GSV 合成在后台准备 G2PW，权重不可用时可使用词典处理多音�
 
 [顶层 CMake](../code/CMakeLists.txt) 在创建应用目标后登记部署场景。无应用时为 0 个，有应用且未启用 GUI 测试时为 5 个，启用后为 6 个。`backend.build_registration` 核对登记规则，[场景脚本](../code/tests/CMakeLists.txt) 由配置阶段生成。按名称筛选后无用例时视为失败。
 
-主工程 `install` 发布 `VocRuntime` 到 `dist/voc/`，`tvlib_install` 单独发布 `TvlibSDK` 到 `<CPP_LIBS_ROOT>/tvlib/`。`verify` 工作流只执行构建和验证，`release` 在相同流程通过后安装应用。构建与安装均须保留用户模型、训练产物、音色、素材与配置。
+主工程 `install` 发布 `VocRuntime` 到 `dist/voc/`，tvlib 仅作为内部静态库使用。`verify` 工作流只执行构建和验证，`release` 在相同流程通过后安装应用。构建与安装均须保留用户模型、训练产物、音色、素材与配置。
 
 | 场景 | 验收条件 |
 | --- | --- |

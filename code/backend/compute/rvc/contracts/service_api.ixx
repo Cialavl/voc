@@ -65,7 +65,7 @@ struct RvcOutcome {
 	bool cancelled = false;
 	std::string error;
 	// 实际执行设备：cpu / cuda:N / directml:N。只在真实成功或批量有实际完成文件时填写；
-	// 失败/取消/全部跳过时不沿用缓存设备（保持为空）。
+	// 批量部分失败或取消时保留已完成项的设备。没有成功项时保持为空。
 	std::string device;
 	std::string out_path;            // 单文件产物 / 批量时第一个产物
 	float audio_seconds = 0.0F;      // 单文件：输出音频时长；批量：所有产物时长之和
@@ -122,7 +122,7 @@ inline std::optional<RvcExecutionDevice> parse_rvc_execution_device(std::string_
 }
 
 /// RvcOutcome 是否允许填写实际设备：单文件必须真实成功；批量必须至少有一个文件真实完成。
-/// 批量全部跳过/全部失败、单文件失败或取消都不算真实完成，不得沿用缓存里的旧设备。
+/// 批量取消也按成功项数判断。全部跳过、全部失败、单文件失败或取消时不沿用缓存设备。
 inline bool rvc_should_report_actual_device(bool ok, bool batch, int batch_ok) noexcept {
 	return batch ? batch_ok > 0 : ok;
 }
@@ -143,8 +143,8 @@ struct RvcPluginDeviceResult {
 	std::string error;
 };
 
-/// 把 GPU 转换插件的返回码与回报设备转换为宿主结果：
-///   - 插件失败（plugin_ok=false）：不接受、不回报设备（即使缓冲区残留旧值也不得沿用）；
+/// 校验 GPU 插件设备。plugin_ok 表示整体成功或批量有成功项，仅用于设备判定：
+///   - 没有成功项且插件失败（plugin_ok=false）：不接受、不回报设备（即使缓冲区残留旧值也不得沿用）；
 ///   - 插件成功且回报合法实际设备（cpu / cuda:N / directml:N）：接受并规范化该设备；
 ///   - 插件成功但回报为空：接受成功、设备保持为空（仅合法来源是批量全部跳过/无实际执行）；
 ///   - 插件成功但回报非法（包括旧占位 "cuda:plugin"）：按失败处理，不猜测设备。

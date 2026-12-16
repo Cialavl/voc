@@ -1,6 +1,7 @@
 module voc.workflows.assets.history.result_catalog;
 import std;
 import voc.foundation.paths;
+import voc.foundation.file_identity;
 import voc.foundation.text;
 
 namespace voc::workflows::assets {
@@ -70,12 +71,25 @@ std::string result_identity(std::string_view path) {
     std::error_code error;
     auto full = std::filesystem::weakly_canonical(native, error);
     if (error || full.empty()) full = std::filesystem::absolute(native, error).lexically_normal();
-    std::wstring text = full.generic_wstring();
-#ifdef _WIN32
-    for (auto& ch : text)
-        if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch - L'A' + L'a');
-#endif
-    return wide_to_utf8(text);
+    return path_case_key(full.generic_wstring());
+}
+
+void refresh_registered_results(std::vector<ResultItem>& items, std::stop_token stop, const AudioProbe& probe) {
+    std::erase_if(items, [&](ResultItem& item) {
+        if (stop.stop_requested()) return false;
+        const auto identity = file_identity(item.path);
+        if (!identity.bytes && !identity.modified) return true;
+        constexpr std::uint64_t epoch = 116'444'736'000'000'000ULL;
+        item.bytes = identity.bytes;
+        item.write_time = identity.modified > epoch
+            ? static_cast<std::int64_t>((identity.modified - epoch) / 10'000'000ULL) : 0;
+        AudioProbeInfo info;
+        if (probe && path_extension(item.path) == ".wav" && !probe(item.path, info)) info = {};
+        item.sample_rate = info.sample_rate;
+        item.channels = info.channels;
+        item.seconds = info.seconds;
+        return false;
+    });
 }
 
 void merge_result_items(std::vector<ResultItem>& target, const std::vector<ResultItem>& extra) {

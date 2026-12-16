@@ -84,7 +84,7 @@ inline constexpr std::string_view kRvcHubertConfigPath = "assets/hubert_base/con
 inline constexpr std::string_view kRvcRmvpePath = "assets/rmvpe/rmvpe.pt";
 inline constexpr std::string_view kRvcFcpePath = "assets/fcpe/fcpe.pt";
 /// 仅 DirectML 且已随 fcpe.pt 提供时才会被 Fcpe::load 选用的可选图（缺失回退 fcpe.pt）。
-inline constexpr std::string_view kRvcFcpeDmlGraphPath = "assets/fcpe/fcpe.onnx";
+inline constexpr std::string_view kRvcFcpeDmlGraphPath = "assets/onnx/fcpe.onnx";
 
 /// 一条资源需求：清单展示名、缺失提示与加载前检查共用同一份标签/提示。
 struct RvcAssetSpec {
@@ -107,7 +107,7 @@ struct RvcAssetSelection {
 ///   * 不带 f0 的模型：不列音高模型；
 ///   * rmvpe：仅固定 assets/rmvpe/rmvpe.pt（任意首个 .pt/.onnx 不再视为有效）；
 ///   * fcpe：固定 assets/fcpe/fcpe.pt 必需（即使 DirectML 也先要求它）；DirectML 下另有可选
-///     assets/fcpe/fcpe.onnx（存在时 Fcpe::load 才用 ORT-DML 图，缺失回退 fcpe.pt）；
+///     assets/onnx/fcpe.onnx（存在时 Fcpe::load 才用 ORT-DML 图，缺失回退 fcpe.pt）；
 ///   * pm：纯 Praat AC 移植，不需要模型文件。
 inline std::vector<RvcAssetSpec> rvc_required_assets(const RvcAssetSelection& selection) {
     std::vector<RvcAssetSpec> assets;
@@ -143,7 +143,7 @@ inline std::vector<RvcAssetSpec> rvc_required_assets(const RvcAssetSelection& se
                 RvcAssetSpec optional;
                 optional.relative_path = std::string(kRvcFcpeDmlGraphPath);
                 optional.label = "FCPE DirectML 图（可选）";
-                optional.display_name = "FCPE DirectML 图（可选） · assets/fcpe/fcpe.onnx";
+                optional.display_name = "FCPE DirectML 图（可选） · assets/onnx/fcpe.onnx";
                 optional.hint = "（存在时 DirectML 下优先使用；缺失回退 fcpe.pt）";
                 optional.required = false;
                 assets.push_back(std::move(optional));

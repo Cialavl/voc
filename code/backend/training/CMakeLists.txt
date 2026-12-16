@@ -56,7 +56,7 @@ target_link_libraries(voc_rvc_training_api PUBLIC voc_rvc_training_contracts PRI
 
 # Business facade: public DTO re-exports + run_rvc_training dispatch through the
 # installed backend port. Concrete Torch/RVC compute is linked only by the
-# composition root (voc_rvc_training_backend in models/torch/rvc/training).
+# composition root (voc_rvc_training_backend in inference/service).
 voc_library(voc_rvc_training_session ${rvc_dir}/training_session.cpp)
 target_sources(voc_rvc_training_session PUBLIC FILE_SET CXX_MODULES FILES ${rvc_dir}/rvc_api.ixx)
 target_link_libraries(voc_rvc_training_session PUBLIC voc_rvc_training_api)

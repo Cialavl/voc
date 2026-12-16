@@ -36,6 +36,14 @@ bool cuda_option(const Arguments& args) {
     return device == "cuda";
 }
 
+bool matches_training_device(std::string_view actual, bool cuda) {
+    if (!cuda) return actual == "cpu";
+    if (actual == "cuda") return true;
+    if (!actual.starts_with("cuda:")) return false;
+    actual.remove_prefix(5);
+    return !actual.empty() && actual.find_first_not_of("0123456789") == actual.npos;
+}
+
 void wait_for_gsv(voc::App& app, bool cancel) {
     // CPU v5dev can spend several minutes in a single CFM chunk without a
     // progress event. Allow the same budget as the CPU training self-test.
@@ -166,13 +174,20 @@ int check_gsv_training(std::string_view kind, const Arguments& args) {
         status = job.snapshot();
     }
     if (cancel) {
-        if (!status.cancelled || status.global_step <= 0 || status.device != (cuda ? "cuda" : "cpu"))
+        if (!status.cancelled || status.global_step <= 0 || !matches_training_device(status.device, cuda))
             throw std::runtime_error("GSV 训练未报告预期的取消、设备和进度");
         std::println("[OK] GSV {} 在 {} 个批次后取消", status.device, status.global_step);
         return 0;
     }
+    if (integer_option(args, "--expect-no-update", "0", 0, 1)) {
+        if (!status.no_effective_update || status.completed || status.cancelled || status.deliverable ||
+            status.effective_updates != 0 || !status.weights.empty() || !matches_training_device(status.device, cuda))
+            throw std::runtime_error("GSV 未返回预期的无有效更新终态");
+        std::println("[OK] GSV {} {} {}", kind, status.device, status.message);
+        return 0;
+    }
     if (!status.completed) throw std::runtime_error(status.message);
-    if (status.device != (cuda ? "cuda" : "cpu") || status.global_step <= 0 ||
+    if (!matches_training_device(status.device, cuda) || status.global_step <= 0 ||
         status.checkpoint.empty() || !std::filesystem::is_regular_file(voc::to_path(status.checkpoint)))
         throw std::runtime_error("GSV 训练服务未返回实际设备、进度或检查点");
     if (!std::filesystem::is_regular_file(report))
@@ -278,12 +293,23 @@ int check_rvc_training(const Arguments& args) {
         std::println("[OK] RVC 训练阶段取消");
         return 0;
     }
+    if (integer_option(args, "--expect-no-update", "0", 0, 1)) {
+        if (!outcome.no_effective_update || outcome.ok || outcome.cancelled || outcome.deliverable ||
+            outcome.effective_updates != 0 || !outcome.model_path.empty() || !matches_training_device(outcome.device, cuda))
+            throw std::runtime_error("RVC 未返回预期的无有效更新终态");
+        std::println("[OK] RVC {} 无有效更新，跳过 {}，未发布模型", outcome.device, outcome.skipped_updates);
+        return 0;
+    }
     if (!outcome.ok) throw std::runtime_error(outcome.error);
-    if (outcome.device != (cuda ? "cuda" : "cpu") || step != (resume ? 2 : 1) ||
+    if (!matches_training_device(outcome.device, cuda) || step != (resume ? 2 : 1) ||
+        outcome.effective_updates != 1 || outcome.skipped_updates != 0 || !outcome.deliverable ||
+        outcome.dataset_manifest.empty() || outcome.dataset_modified !=
+            std::filesystem::last_write_time(voc::to_path(outcome.dataset_manifest)) ||
         !voc::path_exists(outcome.model_path) ||
         !std::filesystem::is_regular_file(voc::to_path(outcome.checkpoint_dir) / std::format("G_{}.pth", step)))
         throw std::runtime_error("RVC 训练服务未返回预期的设备、步数或产物");
-    std::println("[OK] RVC {} 步数 {} 检查点 {}", outcome.device, step, outcome.checkpoint_dir);
+    std::println("[OK] RVC {} 步数 {} 本次有效更新 {} 跳过 {} 检查点 {}", outcome.device, step,
+                 outcome.effective_updates, outcome.skipped_updates, outcome.checkpoint_dir);
     if (args.contains("--infer-out")) {
         voc::RvcRunner runner;
         voc::RvcOptions conversion;

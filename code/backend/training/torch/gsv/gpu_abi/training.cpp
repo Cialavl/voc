@@ -82,12 +82,6 @@ void copy_device(char (&device)[32], const std::string& text) {
     device[count] = '\0';
 }
 
-void fill_device_outcome(const GsvTrainRequest& request, GsvTrainRunOutcome& outcome) {
-    const auto label = gsv::train::training_device_label(request.devices ? request.devices : "");
-    outcome.device_index = label.device_index;
-    copy_device(outcome.device, label.label);
-}
-
 // v1/v2 共用的执行体：独立取消监视线程（R22）+ 进度/发布路径跟踪（R13）。
 int run_with_progress(const GsvTrainRequest* request, GsvTrainLogFn log_fn,
                       const std::function<void(const gsv::train::TrainingProgress&)>& emit,
@@ -103,7 +97,7 @@ int run_with_progress(const GsvTrainRequest* request, GsvTrainLogFn log_fn,
     }
     try {
         auto options = map_request(*request);
-        fill_device_outcome(*request, outcome);
+        outcome.device_index = -1;
 
         std::stop_source stop_source;
         // 与进度/日志回调频率解耦：训练阶段长时间不回调时也能在可中断点停止。
@@ -121,6 +115,10 @@ int run_with_progress(const GsvTrainRequest* request, GsvTrainLogFn log_fn,
         }
 
         const auto progress = [&](const gsv::train::TrainingProgress& update) {
+            if (!update.device.empty()) {
+                copy_device(outcome.device, update.device);
+                outcome.device_index = gsv::train::training_device_label(update.device).device_index;
+            }
             observe_progress(tracker, update);
             if (emit) emit(update);
         };
@@ -130,11 +128,15 @@ int run_with_progress(const GsvTrainRequest* request, GsvTrainLogFn log_fn,
         watcher.stop_now();
         outcome.cancel_requested = watcher.requested() || stop_source.get_token().stop_requested() ? 1 : 0;
         outcome.stopped = result.cancelled ? 1 : 0;
-        outcome.completed = result.cancelled ? 0 : 1;
+        outcome.completed = !result.cancelled && result.training_effective ? 1 : 0;
         outcome.published = tracker.published ? 1 : 0;
         if (result.cancelled) {
             if (log_fn != nullptr) log_fn(user, 0, "GPU 训练已取消");
             return 1;
+        }
+        if (!result.training_effective) {
+            copy_error(error, error_size, "本次训练无有效参数更新，未发布模型");
+            return gsv::train::kTrainingNoEffectiveUpdate;
         }
         if (log_fn != nullptr) {
             if (outcome.cancel_requested)
@@ -178,7 +180,8 @@ extern "C" int gsv_train_run(const GsvTrainRequest* request,
             progress_fn(user, map_stage(update.stage), update.epoch, update.epochs, update.global_step,
                         static_cast<int>(update.batch), static_cast<int>(update.batches), update.loss);
     };
-    return run_with_progress(request, log_fn, emit, cancelled_fn, user, tracker, outcome, error, error_size);
+    const int rc = run_with_progress(request, log_fn, emit, cancelled_fn, user, tracker, outcome, error, error_size);
+    return rc == gsv::train::kTrainingNoEffectiveUpdate ? -1 : rc;
 }
 
 extern "C" int gsv_train_run_v2(const GsvTrainRequest* request,

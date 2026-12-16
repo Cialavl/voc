@@ -68,7 +68,8 @@ CudaDeviceInfo query_cuda_device(int device_index) {
     if (cudaGetDeviceCount(&count) != cudaSuccess || count <= 0) {
         return info;
     }
-    const int index = (device_index >= 0 && device_index < count) ? device_index : 0;
+    if (device_index < 0 || device_index >= count) return info;
+    const int index = device_index;
     cudaDeviceProp properties{};
     if (cudaGetDeviceProperties(&properties, index) != cudaSuccess) {
         return info;

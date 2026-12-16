@@ -274,7 +274,7 @@ struct RvcBatchPlan {
 };
 
 /// 路径身份键：绝对化 + weakly_canonical（解析 . / .. / 符号链接/联接与短名等别名）+
-/// Windows 小写折叠，输出 UTF-8。不存在的路径也返回确定性的规范化键。
+/// Windows Unicode 大小写折叠，输出 UTF-8。不存在的路径也返回确定性的规范化键。
 inline std::string rvc_path_identity_key(std::string_view utf8_path) {
 	namespace fs = std::filesystem;
 	if (utf8_path.empty()) return {};
@@ -286,9 +286,7 @@ inline std::string rvc_path_identity_key(std::string_view utf8_path) {
 		key = fs::absolute(original, error);
 		if (error) key = original;
 	}
-	std::wstring text = key.lexically_normal().generic_wstring();
-	for (wchar_t& ch : text) ch = static_cast<wchar_t>(std::towlower(ch));
-	return wide_to_utf8(text);
+	return path_case_key(key.lexically_normal().generic_wstring());
 }
 
 /// 已有文件的等价身份键（卷序列号:文件索引；硬链接/大小写/别名均命中同一身份）。

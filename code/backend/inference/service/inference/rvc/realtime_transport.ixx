@@ -55,6 +55,8 @@ struct RealtimeTransportStats {
 	std::uint64_t captured_blocks = 0;
 	std::uint64_t rendered_blocks = 0;
 	std::uint64_t dropped_blocks = 0;
+	std::uint64_t input_dropped = 0, output_dropped = 0;
+	std::uint64_t callback_last_ns = 0, callback_max_ns = 0;
 	std::uint64_t underrun_blocks = 0;
 	int capture_bytes = 4;
 	int render_bytes = 4;

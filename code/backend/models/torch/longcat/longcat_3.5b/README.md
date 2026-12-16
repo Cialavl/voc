@@ -70,7 +70,7 @@ engine.unload();
 
 ## 构建与链接
 
-工作台通过 `tvlib::tvlib` 链接。使用主工程时，在 `code/` 下执行 `cmake --preset backend` 和 `cmake --build --preset sdk`。后者构建 `tvlib_install`，将 `TvlibSDK` 组件安装到 `C:/Cpp_Libs/mt/lib/Release/tvlib/`。可用 `-DTVLIB_INSTALL_PREFIX=...` 设置 SDK 位置。主应用 `install` 只发布运行文件。独立配置本目录时，标准 `install` 仍安装 SDK，路径由该独立工程的 `CMAKE_INSTALL_PREFIX` 决定。
+工作台在构建树内通过 `tvlib::tvlib` 链接内部静态库。主工程和独立配置均不生成安装包或导出 SDK，独立配置仍可编译库和示例。
 
 单独生成示例时，从仓库根目录运行以下命令，输出位置由 `TVLIB_OUTPUT_DIR` 指定。
 
@@ -84,6 +84,6 @@ cmake --build build/tvlib --target tv_demo --parallel 4
 
 [tv_demo](tools/tv_demo.cpp) 的 `--selftest` 检查文本与 WAV 处理，真实合成需要 `--models`、`--voice`、`--text` 和输出路径。运行时应能找到 Intel OpenMP 运行库 `libiomp5md.dll`。
 
-[CMake 配置](CMakeLists.txt)使用 MSVC x64、CMake 4.5+、Ninja、`/MT` 和默认 `CPP_LIBS_ROOT=C:/Cpp_Libs/mt/lib/Release`。第三方依赖包含静态 LibTorch、SentencePiece、Boost.Locale、OpenBLAS 和 OpenMP。使用导入的 `tvlib::tvlib` 可继承库依赖、`/STACK:16777216` 以及 Torch、Torch CPU 和 c10 的 `/WHOLEARCHIVE` 链接选项。[Torch 链接实现](../../../../inference/backends/torch/link_stubs.cpp)提供配套桩符号。
+[CMake 配置](CMakeLists.txt)使用 MSVC x64、CMake 4.5+、Ninja、`/MT` 和默认 `CPP_LIBS_ROOT=C:/Cpp_Libs/mt/lib/Release`。第三方依赖包含静态 LibTorch、SentencePiece、Boost.Locale、OpenBLAS 和 OpenMP。使用构建树中的 `tvlib::tvlib` 可继承库依赖、`/STACK:16777216` 以及 Torch、Torch CPU 和 c10 的 `/WHOLEARCHIVE` 链接选项。[Torch 链接实现](../../../../inference/backends/torch/link_stubs.cpp)提供配套桩符号。
 
 默认 `TVLIB_WITH_CUDA=OFF`。开启链接选项不会生成 CUDA 版 DiT 权重或内核。随源码提供的 [DiT 静态实现](dit/aoti_static/README.md)采用 AVX2 或 AVX512，完整合成路径按 CPU 使用。`TVLIB_THREADS` 用于设置线程数，线程池初始化后更改需重新启动进程。

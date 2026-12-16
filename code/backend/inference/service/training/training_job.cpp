@@ -27,6 +27,15 @@ struct TrainingJobState {
     std::deque<TrainingJob::Event> events;
 };
 
+void no_effective_update(TrainingJobState& state) {
+    auto& status = state.status;
+    status.no_effective_update = true;
+    status.weights.clear();
+    status.message = gsv_format("无有效更新，未发布模型（跳过 {} · 待累积 {}）",
+                                status.skipped_updates, status.pending_gradients);
+    state.events.push_back({status.message, 3, true});
+}
+
 // The v1 progress callback includes the save point but carries no file paths.
 std::filesystem::path gpu_checkpoint(const TrainingJobOptions& options, int epoch, std::int64_t step) {
     if (epoch <= 0 || (options.save_every > 1 && epoch % options.save_every != 0)) return {};
@@ -85,14 +94,17 @@ TrainingDevices query_training_devices(TrainingModel model, const std::string& h
         devices.detail = status.detail;
         return devices;
     }
-    constexpr bool cpu = true;
-    const bool cuda = rvc_train_cuda_available();
-    // RVC 侧的结构化设备查询由 RVC 训练运行器负责（WS3/R13-RVC）；这里保持旧语义。
-    TrainingDevices devices{.cpu = cpu, .cuda = cuda,
-                            .cuda_error = cuda ? std::string{} : "RVC CUDA 训练入口或设备不可用"};
-    devices.gpu_available = cuda;
-    devices.device = cuda ? "cuda" : "";
-    devices.detail = devices.cuda_error;
+    const auto probe = rvc_train_devices();
+    TrainingDevices devices{.cpu = true, .cuda = probe.cuda_available};
+    devices.plugin_present = probe.state != RvcTrainDeviceState::PluginMissing &&
+                             probe.state != RvcTrainDeviceState::Disabled;
+    devices.api_version_ok = devices.plugin_present && probe.state != RvcTrainDeviceState::ApiMismatch;
+    devices.exports_ok = devices.api_version_ok && probe.state != RvcTrainDeviceState::MissingExports;
+    devices.gpu_available = probe.cuda_available;
+    devices.cuda_device_count = probe.cuda_device_count;
+    devices.device = probe.cuda_available ? "cuda" : "";
+    devices.detail = probe.reason;
+    if (!devices.cuda) devices.cuda_error = probe.reason;
     return devices;
 }
 
@@ -123,8 +135,7 @@ void TrainingJob::start(TrainingJobOptions options, std::string label, bool use_
     state->status = {.running = true,
                      .job = std::move(label),
                      .message = gsv_caption("正在检查训练输入"),
-                     .output = output,
-                     .device = use_gpu ? "" : "cpu"};
+                     .output = output};
 
     // A single work item handles both GPU and CPU branches. Domain failures are
     // recorded in the adapter and rethrown so Job publishes Failed; cancellation
@@ -193,9 +204,11 @@ void TrainingJob::start(TrainingJobOptions options, std::string label, bool use_
                     auto *ctx = &callback;
                     std::scoped_lock lock(ctx->state->mutex);
                     auto& status = ctx->state->status;
-                    ctx->effective_updates = update.effective_updates;
-                    ctx->skipped_updates = update.skipped_updates;
-                    ctx->pending_gradients = update.pending_gradients;
+                    if (update.stage == 2 || update.stage == 3) {
+                        status.effective_updates = ctx->effective_updates = update.effective_updates;
+                        status.skipped_updates = ctx->skipped_updates = update.skipped_updates;
+                        status.pending_gradients = ctx->pending_gradients = update.pending_gradients;
+                    }
                     status.global_step = std::max(status.global_step, update.global_step);
                     if (update.stage == 2 && update.epochs > 0 && update.batches > 0) {
                         status.fraction = (update.epoch - 1 + static_cast<float>(update.batch) / update.batches) /
@@ -214,7 +227,7 @@ void TrainingJob::start(TrainingJobOptions options, std::string label, bool use_
                             ctx->weights = update.weights;
                             status.weights = update.weights;
                         }
-                        if (update.checkpoint.empty() && ctx->options != nullptr) {
+                        if (update.checkpoint.empty() && update.weights.empty() && ctx->options != nullptr) {
                             std::error_code error;
                             const auto path = gpu_checkpoint(*ctx->options, update.epoch, update.global_step);
                             if (!path.empty() && std::filesystem::is_regular_file(path, error))
@@ -235,18 +248,23 @@ void TrainingJob::start(TrainingJobOptions options, std::string label, bool use_
                 if (outcome.rc < 0)
                     throw std::runtime_error(outcome.error.empty() ? "GPU 训练失败" : outcome.error);
                 std::string weights = outcome.weights;
-                if (weights.empty() && callback.published && options.save_weights)
+                if (!outcome.published_paths_supported && weights.empty() && callback.published && options.save_weights)
                     weights = published_weights(options.output);   // 旧 v1 插件：读 report 的 shared_weights
                 const auto terminal = classify_training_run_terminal(false, outcome.completed,
                                                                      outcome.cancel_requested, outcome.published);
                 {
                     std::scoped_lock lock(state->mutex);
                     auto& status = state->status;
-                    if (!outcome.device.empty())
-                        status.device = outcome.device;
-                    else if (status.device.empty())
-                        status.device = options.devices.empty() ? "cuda" : options.devices;
+                    status.device = outcome.device;
+                    status.effective_updates = callback.effective_updates;
+                    status.skipped_updates = callback.skipped_updates;
+                    status.pending_gradients = callback.pending_gradients;
+                    if (outcome.rc == kTrainingNoEffectiveUpdate) {
+                        no_effective_update(*state);
+                        return {};
+                    }
                     status.weights = weights;
+                    status.deliverable = !weights.empty();
                     if (status.checkpoint.empty() && !outcome.checkpoint.empty())
                         status.checkpoint = outcome.checkpoint;
                     switch (terminal) {
@@ -286,6 +304,12 @@ void TrainingJob::start(TrainingJobOptions options, std::string label, bool use_
             const auto result = run_training_job(options, stop, [state](const TrainingProgress &update) {
                 std::scoped_lock lock(state->mutex);
                 auto& status = state->status;
+                if (!update.device.empty()) status.device = update.device;
+                if (update.stage == TrainingStage::Batch || update.stage == TrainingStage::Saving) {
+                    status.effective_updates = update.effective_updates;
+                    status.skipped_updates = update.skipped_updates;
+                    status.pending_gradients = update.pending_gradients;
+                }
                 status.global_step = std::max(status.global_step, update.global_step);
                 switch (update.stage) {
                 case TrainingStage::Features:
@@ -314,15 +338,27 @@ void TrainingJob::start(TrainingJobOptions options, std::string label, bool use_
                 if (!update.weights.empty())
                     status.weights = display_path(update.weights);
             });
-            const auto weights = !result.weights.empty() ? published_weights(options.output) : "";
+            const auto weights = display_path(result.weights);
             std::scoped_lock lock(state->mutex);
             auto& status = state->status;
-            if (!weights.empty()) status.weights = weights;
+            status.device = result.device;
+            status.effective_updates = result.effective_updates;
+            status.skipped_updates = result.skipped_updates;
+            status.pending_gradients = result.pending_gradients;
+            status.deliverable = result.deliverable;
+            if (!result.cancelled && !result.training_effective) {
+                no_effective_update(*state);
+                return {};
+            }
+            status.weights = weights;
             status.completed = !result.cancelled;
             status.cancelled = result.cancelled;
             status.message = result.cancelled ? gsv_caption("训练已取消") : gsv_caption("训练完成");
-            if (!result.cancelled)
+            if (!result.cancelled) {
                 status.fraction = 1;
+                status.message += gsv_format("（有效更新 {} · 跳过 {} · 待累积 {}）",
+                                             result.effective_updates, result.skipped_updates, result.pending_gradients);
+            }
             return {};
         } catch (const std::exception &error) {
             std::scoped_lock lock(state->mutex);

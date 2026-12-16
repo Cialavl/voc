@@ -163,7 +163,7 @@ void App::poll_rvc() {
         rvc.batch_skipped = outcome.batch_skipped;
         rvc.batch_failed = outcome.batch_failed;
         // R17：成功产物先登记（绝对路径 + 模块 + 任务来源），再触发目录扫描；
-        // 自定义输出目录/递归子目录的产物靠登记表保留，重扫只合并不覆盖。
+        // 后台重扫同步自定义目录和递归子目录中的产物。
         if (!outcome.out_paths.empty())
             register_results(outcome.out_paths, "rvc", outcome.batch ? "RVC 批量转换" : "RVC 转换");
         else if (!outcome.out_path.empty())
@@ -173,7 +173,6 @@ void App::poll_rvc() {
         rvc.out_path = outcome.out_path;
         rvc.audio_seconds = outcome.audio_seconds;
         if (!rvc.out_path.empty()) {
-            rescan_results();
             select_result(rvc.out_path);
         }
         if (outcome.cancelled) {

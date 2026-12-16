@@ -1241,6 +1241,10 @@ static int run_rank(const S1FinetuneOptions& options, const TrainingControl& con
     if (!options.pretrained.empty()) gsv::model::GptCheckpoint(options.pretrained).apply_training_weights(module);
     module.module().to(device);
     std::optional<PreferenceForward> preference;
+    for (const auto& parameter : module.module().parameters()) {
+        control.notify({.stage = TrainingStage::Loading, .device = parameter.device().str()});
+        break;
+    }
     int train_batch = options.batch;
     if (options.dpo) {
         preference.emplace(module.module());
@@ -1918,7 +1922,7 @@ static int run_rank(const S1FinetuneOptions& options, const TrainingControl& con
     control.notify(final_progress);
     switch_mode(module.module(), false, "保存最终 TorchScript 模块前切 eval()");
     const FinalArtifactPlan final_plan = plan_final_artifacts(TrainingKind::S1, options.out_dir, rank.index == 0,
-                                                               control.stop.stop_requested());
+                                                               control.stop.stop_requested(), update_outcome.effective_updates);
     if (final_plan.finetuned) publish_training_file(*final_plan.finetuned, [&](std::ostream& stream) { module.module().save(stream); });
     report << "final: saved s1_finetuned.pt\n";
     gsv::log::plain("== 完成：{} 个 batch / {} 次 optimizer step（本次有效更新 {}，跳过 {}，待累积 {}），耗时 {:.1f}s，输出 {} ==",

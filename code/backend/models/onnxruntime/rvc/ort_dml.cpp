@@ -296,6 +296,7 @@ std::expected<std::shared_ptr<DmlBackend>, std::string> DmlBackend::load(
         resolve_options.onnx_dir = options.onnx_dir;
         resolve_options.rvc_root = options.rvc_root;
         resolve_options.model_path = options.model_path;
+        resolve_options.require_rmvpe = options.require_rmvpe;
         auto paths = resolve_assets(resolve_options);
         if (!paths) {
             return std::unexpected(paths.error());
@@ -436,7 +437,15 @@ Network DmlBackend::open_network(const std::string& graph, const std::string& la
 
 torch::Tensor DmlBackend::rmvpe_salience(const torch::Tensor& mel) {
     auto& impl = *impl_;
-    if (!impl.rmvpe_.session) throw std::runtime_error("DirectML RMVPE 未加载");
+    // 实时会话可从 PM/FCPE 切换音高算法。沿用已选的运行时和适配器，在推理线程按需加载。
+    if (!impl.rmvpe_.session) {
+        const auto provider = impl.info_.execution_provider == "dml" ? Provider::DirectMl : Provider::Cpu;
+        CreatedSessions created;
+        created.set.rmvpe.session = std::make_unique<Session>(
+            impl.runtime_, impl.info_.onnx_root / kRmvpeOnnxFile, Options{provider, impl.adapter_index});
+        validate_sessions(created, impl.if_f0());
+        impl.rmvpe_ = std::move(created.set.rmvpe);
+    }
     return voc::models::onnx_features::rmvpe(*impl.rmvpe_.session, mel);
 }
 

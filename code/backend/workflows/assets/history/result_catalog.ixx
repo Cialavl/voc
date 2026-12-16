@@ -45,9 +45,13 @@ std::vector<ResultItem> scan_results(const std::string& directory, std::stop_tok
                                      const AudioProbe& probe = {});
 
 // —— R17：产物登记表纯规则（不依赖推理栈，可离线测试）——
-// 规范化路径身份：绝对化 + weakly_canonical + Windows 小写折叠（UTF-8 往返，中文路径安全）。
+// 规范化路径身份：绝对化 + weakly_canonical + Windows Unicode 大小写折叠（UTF-8 往返，中文路径安全）。
 // 仅用于「同一文件」判定，不读取文件内容。
 std::string result_identity(std::string_view path);
+
+// 用当前文件快照更新登记项，保留任务来源，剔除已删除或不可读的文件。
+void refresh_registered_results(std::vector<ResultItem>& items, std::stop_token stop = {},
+                                const AudioProbe& probe = {});
 
 // 把 extra 合并进 target：按 result_identity 去重（target 优先），并按 write_time 降序稳定排序。
 // 用于「登记批次产物 ∪ 目录扫描」的合并，避免每次重扫丢掉自定义目录/递归子目录的产物。

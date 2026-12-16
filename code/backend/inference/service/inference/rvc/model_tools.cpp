@@ -65,7 +65,7 @@ struct RvcModelToolEventSink {
 
 // 把服务层模型工具选项映射为后端纯请求（可选覆盖只在显式指定时写入）。
 rvc_model_tools::ToolRequest make_backend_request(const RvcModelToolOptions& options,
-													  rvc_model_tools::ToolKind kind, bool force) {
+													  rvc_model_tools::ToolKind kind, std::stop_token stop) {
 	rvc_model_tools::ToolRequest request;
 	request.kind = kind;
 	request.model_a = options.model_a;
@@ -77,26 +77,34 @@ rvc_model_tools::ToolRequest make_backend_request(const RvcModelToolOptions& opt
 	request.sample_rate = parse_rvc_sample_rate_option(options.sr);
 	request.f0 = rvc_f0_override_option(options.f0);
 	request.half = options.half;
-	request.force = force;
+	request.force = options.force;
+	request.stop = stop;
 	return request;
 }
 
-// 一次模型工具工作项。成功返回 true；取消/失败抛出异常，由 Job 记为 Cancelled/Failed；
+// 写盘前可取消。成功提交后以磁盘结果为准，迟到的取消不隐藏产物。
 // 领域结果先写入 EventSink，再由 Job 发布终态。
 bool run_model_tool_job(RvcModelToolOptions options, const tasks::JobContext& job_context,
                         RvcModelToolEventSink& events) {
 	const auto started = Clock::now();
 	RvcModelToolOutcome outcome;
-	auto cancelled = [&] { return job_context.stop.stop_requested(); };
+	auto stop_before_commit = [&] {
+		if (!job_context.stop.stop_requested()) return false;
+		outcome.cancelled = true;
+		outcome.elapsed_seconds = seconds_since(started);
+		events.publish_outcome(outcome);
+		return true;
+	};
 	auto fail = [&](std::string message) {
 		outcome.ok = false;
-		outcome.error = std::move(message);
+		outcome.error = outcome.out_path.empty() ? std::move(message) : "文件已写入 " + outcome.out_path + "，" + message;
 		outcome.elapsed_seconds = seconds_since(started);
 		events.push_line(std::string("模型工具失败：") + outcome.error, 4);
 		events.publish_outcome(outcome);
 	};
 
 	try {
+		if (stop_before_commit()) return false;
 		const std::string tool = model_tool_name(options.kind);
 		// —— 参数校验（默认拒绝覆盖已存在输出，与 CLI 一致）——
 		if (options.model_a.empty() || !path_exists(options.model_a)) {
@@ -122,35 +130,42 @@ bool run_model_tool_job(RvcModelToolOptions options, const tasks::JobContext& jo
 			if (!out_parent.empty()) ensure_directory(out_parent);
 		}
 
-		if (cancelled()) throw std::runtime_error("已取消");
+		if (stop_before_commit()) return false;
 
 		if (options.kind == RvcModelToolKind::Merge) {
 			events.push_line(tool + "：A=" + options.model_a, 1);
 			events.push_line(tool + "：B=" + options.model_b, 1);
 			events.push_progress(0.15F, "读取模型 A", job_context);
-			if (cancelled()) throw std::runtime_error("已取消");
+			if (stop_before_commit()) return false;
 			events.push_progress(0.40F, "读取模型 B", job_context);
 			events.push_progress(0.65F, "融合权重并写盘", job_context);
-			// 覆盖保护已在上方完成；与旧行为一致强制允许后端写盘。
+			if (stop_before_commit()) return false;
 			auto merged = rvc_model_tools::execute_model_tool(
-				make_backend_request(options, rvc_model_tools::ToolKind::Merge, true));
+				make_backend_request(options, rvc_model_tools::ToolKind::Merge, job_context.stop));
+			if (!merged && stop_before_commit()) return false;
 			if (!merged) throw std::runtime_error("模型融合失败：" + merged.error());
 		} else if (options.kind == RvcModelToolKind::ExtractSmall) {
 			events.push_line(tool + "：源模型=" + options.model_a, 1);
 			events.push_progress(0.25F, "读取训练检查点", job_context);
-			if (cancelled()) throw std::runtime_error("已取消");
+			if (stop_before_commit()) return false;
 			events.push_progress(0.60F, "提取小模型并写盘", job_context);
+			if (stop_before_commit()) return false;
 			auto extracted = rvc_model_tools::execute_model_tool(
-				make_backend_request(options, rvc_model_tools::ToolKind::ExtractSmall, true));
+				make_backend_request(options, rvc_model_tools::ToolKind::ExtractSmall, job_context.stop));
+			if (!extracted && stop_before_commit()) return false;
 			if (!extracted) throw std::runtime_error("提取小模型失败：" + extracted.error());
 		} else if (options.kind == RvcModelToolKind::ChangeInfo) {
 			events.push_progress(0.25F, "修改说明并写入检查点", job_context);
+			if (stop_before_commit()) return false;
 			auto changed = rvc_model_tools::execute_model_tool(
-				make_backend_request(options, rvc_model_tools::ToolKind::ChangeInfo, options.force));
+				make_backend_request(options, rvc_model_tools::ToolKind::ChangeInfo, job_context.stop));
+			if (!changed && stop_before_commit()) return false;
 			if (!changed) throw std::runtime_error(changed.error());
 		}
 
-		if (cancelled()) throw std::runtime_error("已取消");
+		const bool wrote = options.kind != RvcModelToolKind::ShowInfo;
+		if (wrote) outcome.out_path = options.output;
+		else if (stop_before_commit()) return false;
 		std::string summary;
 		if (options.kind == RvcModelToolKind::ShowInfo || options.kind == RvcModelToolKind::ChangeInfo) {
 			events.push_progress(0.92F, "读取模型信息", job_context);
@@ -168,6 +183,9 @@ bool run_model_tool_job(RvcModelToolOptions options, const tasks::JobContext& jo
 			if (meta->f0) summary += "，f0=" + std::to_string(*meta->f0);
 			summary += "）";
 		}
+		if (!wrote && stop_before_commit()) return false;
+		if (wrote && job_context.stop.stop_requested())
+			summary += "\n写盘已完成，取消请求到达时产物已提交。";
 		std::istringstream details(summary);
 		for (std::string line; std::getline(details, line);) events.push_line(line, 5);
 		const std::string result_path = options.output.empty() ? options.model_a : options.output;
@@ -240,7 +258,7 @@ RvcModelToolRunner::~RvcModelToolRunner() = default;
 
 bool RvcModelToolRunner::start(RvcModelToolOptions options) {
 	std::lock_guard start_lock(impl_->start_mutex);
-	if (impl_->job.running()) return false;
+	if (impl_->busy()) return false;
 	const auto events = impl_->events;
 	events->reset();
 	return impl_->job.start([events, opts = std::move(options)](tasks::JobContext context) mutable {

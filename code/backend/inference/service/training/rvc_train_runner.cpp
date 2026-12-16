@@ -24,6 +24,7 @@ std::string utf8_generic(const std::filesystem::path& path) {
 struct RvcTrainingBinding {
     voc::gpu::RuntimeLibrary library;
     VocRvcTrainGpuRunV2Fn run_v2 = nullptr;
+    VocRvcTrainGpuRunWithManifestFn run_with_manifest = nullptr;
     VocRvcTrainGpuDevicesFn devices = nullptr;
     int api_version = 0;
     bool bound = false;
@@ -99,6 +100,7 @@ RvcTrainingBinding bind_rvc_training(BindingProbeFacts& facts) {
         return binding;
     }
     facts.exports_ok = true;
+    binding.run_with_manifest = library.symbol<VocRvcTrainGpuRunWithManifestFn>("voc_rvc_train_gpu_run_with_manifest");
     binding.library = std::move(library);
     binding.run_v2 = run_v2;
     binding.devices = devices;
@@ -328,11 +330,16 @@ bool run_rvc_train_job(RvcTrainOptions options, const tasks::JobContext& job_con
                 gpu_result.struct_size = static_cast<int>(sizeof(VocRvcTrainGpuResult));
                 gpu_result.api_version = VOC_RVC_TRAIN_GPU_API_VERSION;
                 gpu_result.device_index = -1;
-                const int ok = binding.run_v2(&gpu_options, &context, log_callback, progress_callback, loss_callback,
-                    cancel_callback, &gpu_result, gpu_error, static_cast<int>(sizeof(gpu_error)),
-                    gpu_model, static_cast<int>(sizeof(gpu_model)), gpu_index, static_cast<int>(sizeof(gpu_index)),
-                    gpu_manifest, static_cast<int>(sizeof(gpu_manifest)), gpu_checkpoint,
-                    static_cast<int>(sizeof(gpu_checkpoint)), &gpu_segments, &gpu_speakers, &gpu_seconds);
+                long long modified = 0;
+                const auto run = [&](auto entry, auto... extra) {
+                    return entry(&gpu_options, &context, log_callback, progress_callback, loss_callback,
+                                 cancel_callback, &gpu_result, gpu_error, static_cast<int>(sizeof(gpu_error)),
+                                 gpu_model, static_cast<int>(sizeof(gpu_model)), gpu_index, static_cast<int>(sizeof(gpu_index)),
+                                 gpu_manifest, static_cast<int>(sizeof(gpu_manifest)), gpu_checkpoint,
+                                 static_cast<int>(sizeof(gpu_checkpoint)), &gpu_segments, &gpu_speakers, &gpu_seconds, extra...);
+                };
+                const int ok = binding.run_with_manifest ? run(binding.run_with_manifest, &modified)
+                                                         : run(binding.run_v2);
                 // 结构化结果 → RvcTrainOutcome（纯映射）：设备/回退原因/更新计数/交付性全部来自插件，
                 // 不根据日志文本猜测实际设备。
                 RvcTrainGpuOutcome mapped;
@@ -378,18 +385,9 @@ bool run_rvc_train_job(RvcTrainOptions options, const tasks::JobContext& job_con
                     outcome.segments = gpu_outcome.segments;
                     outcome.speaker_count = gpu_outcome.speaker_count;
                     outcome.seconds = gpu_seconds;
-                    // R11：GPU 路径同样记录稳定清单身份——在可信提交（插件返回成功）时由宿主重新读取
-                    // 真实 last_write_time；清单不可读时不伪造时间（后续建索引不会复用本次模型）。
-                    if (!outcome.dataset_manifest.empty()) {
-                        const RvcManifestIdentity identity = rvc_capture_manifest_identity(outcome.dataset_manifest);
-                        if (identity.valid()) {
-                            outcome.dataset_modified = identity.modified;
-                        } else {
-                            events.push_line("[audit] GPU 训练回传的数据集清单不可读，未能记录清单修改时间（后续建索引将不复用本次模型）：" +
-                                                 outcome.dataset_manifest,
-                                             3);
-                        }
-                    }
+                    // 旧插件没有加载时身份时保持空值，后续建索引不能冒认当前文件。
+                    using FileTime = std::filesystem::file_time_type;
+                    outcome.dataset_modified = FileTime(FileTime::duration(modified));
                     if (!outcome.device_fallback_reason.empty()) {
                         events.push_line("[audit] " + outcome.device_fallback_reason, 0);
                     }
@@ -421,11 +419,6 @@ bool run_rvc_train_job(RvcTrainOptions options, const tasks::JobContext& job_con
         });
         outcome.device = "cpu";
         outcome.device_index = -1;
-        // R11：内建（CPU）路径在成功提交时同样核对并记录清单真实修改时间（与 GPU 路径口径一致）。
-        if (outcome.ok && !outcome.dataset_manifest.empty()) {
-            const RvcManifestIdentity identity = rvc_capture_manifest_identity(outcome.dataset_manifest);
-            if (identity.valid()) outcome.dataset_modified = identity.modified;
-        }
         const bool ok = outcome.ok;
         publish();
         if (ok) return true;

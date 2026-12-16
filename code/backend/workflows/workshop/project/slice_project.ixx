@@ -50,7 +50,7 @@ struct SliceExportFailure {
 };
 
 // 一次快照导出的结果。语义：所有工作项先写入临时文件并通过打开/写入/关闭检查，
-// 最后整批替换正式文件；任何一项失败都放弃整批（上一个完整版本保持原样，committed=false）。
+// 最后整批替换正式文件；失败时尝试恢复整批，无法恢复的文件及备份路径写入错误信息。
 struct SliceExportReport {
     int total = 0;                  // 计划导出的工作项数（切片包/切片）
     int staged = 0;                 // 已完成暂存并通过检查的工作项数
@@ -58,6 +58,7 @@ struct SliceExportReport {
     bool committed = false;         // 是否已把新快照整批替换到位
     bool manifest_written = false;  // 清单/工程快照是否随同写出
     std::vector<SliceExportFailure> failures;
+    std::vector<std::string> warnings;
 
     bool ok() const { return failed == 0 && committed; }
 };
@@ -81,8 +82,11 @@ public:
     bool stage_bytes(const std::string& final_path, std::span<const std::byte> bytes, std::string& error);
     // 检查外部写出的临时文件存在且非空。
     bool verify_staged(const std::string& final_path, std::string& error);
-    // 整批替换；任何一步失败都会回滚到替换前版本并返回 false。
-    bool commit(std::string& error);
+    // 撤下的文件只做备份，参与同一轮回滚。
+    void retire(const std::string& path) {
+        if (!find(path)) items_.push_back(Item{.final_path = path, .retire = true});
+    }
+    bool commit(std::string& error, std::vector<std::string>* warnings = nullptr);
     // 放弃本批次：删除全部临时文件（析构也会调用）。
     void abandon() noexcept;
     bool empty() const noexcept { return items_.empty(); }
@@ -94,6 +98,7 @@ private:
         std::string backup_path;
         bool had_original = false;
         bool replaced = false;
+        bool retire = false;
     };
 
     static std::filesystem::path path_of(const std::string& utf8);
@@ -101,7 +106,7 @@ private:
     Item* find(std::string_view final_path);
     const Item* find(std::string_view final_path) const;
     void remove_staged(std::string_view staged);
-    void restore_all() noexcept;
+    void restore_all(std::string& error);
 
     std::vector<Item> items_;
     std::string token_;   // 本次暂存的唯一后缀（临时/备份文件名）
@@ -221,19 +226,20 @@ inline void StagedOutput::remove_staged(std::string_view staged) {
     }
 }
 
-inline void StagedOutput::restore_all() noexcept {
-    for (auto& item : items_) {
-        std::error_code ignored;
-        if (item.had_original) {
-            if (item.replaced) std::filesystem::remove(path_of(item.final_path), ignored);
-            std::filesystem::rename(path_of(item.backup_path), path_of(item.final_path), ignored);
-        } else if (item.replaced) {
-            std::filesystem::remove(path_of(item.final_path), ignored);
+inline void StagedOutput::restore_all(std::string& error) {
+    for (const auto& item : items_ | std::views::reverse) {
+        std::error_code ec;
+        if (item.replaced) std::filesystem::remove(path_of(item.final_path), ec);
+        if (!ec && item.had_original)
+            std::filesystem::rename(path_of(item.backup_path), path_of(item.final_path), ec);
+        if (ec) {
+            error += "\n回滚失败：" + item.final_path + "（" + read_error(ec) + "）";
+            if (item.had_original) error += "，原文件备份：" + item.backup_path;
         }
     }
 }
 
-inline bool StagedOutput::commit(std::string& error) {
+inline bool StagedOutput::commit(std::string& error, std::vector<std::string>* warnings) {
     if (items_.empty()) {
         error = "没有待提交的输出";
         return false;
@@ -247,6 +253,11 @@ inline bool StagedOutput::commit(std::string& error) {
                 return false;
             }
         }
+        if (ec) {
+            error = "无法检查目标文件：" + item.final_path + "（" + read_error(ec) + "）";
+            return false;
+        }
+        if (item.retire) continue;
         const auto size = std::filesystem::file_size(path_of(item.staged_path), ec);
         if (ec || size == 0) {
             error = "暂存文件缺失或为空：" + item.staged_path;
@@ -257,12 +268,18 @@ inline bool StagedOutput::commit(std::string& error) {
     for (std::size_t i = 0; i < items_.size(); ++i) {
         auto& item = items_[i];
         std::error_code ec;
-        if (!std::filesystem::exists(path_of(item.final_path), ec)) continue;
+        const bool exists = std::filesystem::exists(path_of(item.final_path), ec);
+        if (ec) {
+            error = "备份前无法检查旧文件：" + item.final_path + "（" + read_error(ec) + "）";
+            restore_all(error);
+            return false;
+        }
+        if (!exists) continue;
         item.backup_path = std::format("{}.{}-{}.bak", item.final_path, token_, i);
         std::filesystem::rename(path_of(item.final_path), path_of(item.backup_path), ec);
         if (ec) {
             error = "无法备份旧文件：" + item.final_path + "（" + read_error(ec) + "）";
-            restore_all();
+            restore_all(error);
             return false;
         }
         item.had_original = true;
@@ -270,10 +287,11 @@ inline bool StagedOutput::commit(std::string& error) {
     // 3) 暂存文件替换正式文件；任何一步失败都按备份恢复。
     for (auto& item : items_) {
         std::error_code ec;
+        if (item.retire) continue;
         std::filesystem::rename(path_of(item.staged_path), path_of(item.final_path), ec);
         if (ec) {
             error = std::format("替换正式文件失败：{}（{}）", item.final_path, read_error(ec));
-            restore_all();
+            restore_all(error);
             return false;
         }
         item.replaced = true;
@@ -283,6 +301,7 @@ inline bool StagedOutput::commit(std::string& error) {
         if (item.backup_path.empty()) continue;
         std::error_code ignored;
         std::filesystem::remove(path_of(item.backup_path), ignored);
+        if (ignored && warnings) warnings->push_back("备份清理失败：" + item.backup_path + "（" + read_error(ignored) + "）");
     }
     items_.clear();
     return true;
@@ -291,7 +310,7 @@ inline bool StagedOutput::commit(std::string& error) {
 inline void StagedOutput::abandon() noexcept {
     for (auto& item : items_) {
         std::error_code ignored;
-        std::filesystem::remove(path_of(item.staged_path), ignored);
+        if (!item.retire) std::filesystem::remove(path_of(item.staged_path), ignored);
     }
     items_.clear();
 }

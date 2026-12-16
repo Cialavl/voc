@@ -44,8 +44,8 @@
                    （inference/ 下 compute 实现、models/ 下非契约实现，或直接链接 voc_torch 等）。
                    允许 training 内部业务 target、compute/foundation/tasks/audio 以及显式登记的模型纯契约。
   ARCH-TORCH-GENERIC 通用 Torch 后端不得包含模型专用实现或依赖。
-  ARCH-MODEL-IMPORT models 下源码不得 import/export import voc.inference.service.* 或 voc.workflows*。
-  ARCH-MODEL-LINK  models 下 CMake 不得直接或间接链接 voc_gpu_runtime 或任一 inference/service 实现
+  ARCH-MODEL-IMPORT models 下源码不得导入推理服务、工作流或训练业务实现。
+  ARCH-MODEL-LINK  models 下 CMake 不得直接链接训练业务实现、voc_gpu_runtime 或任一 inference/service 实现
                    target（覆盖原审计的 voc_gpu_runtime 反向链接，并含 ONNX Runtime service 等）。
   ARCH-PUB-TYPE    code/backend 下公共模块接口单元（.ixx 中 export module）的代码区不得出现
                    torch::、c10::、at::/ATen::、ggml_*、gguf_*、Ort*/ORT_*、onnx::、protobuf/native_onnx::、
@@ -136,12 +136,12 @@ RULES = {
         "fields": ("file", "token"),
     },
     "ARCH-MODEL-IMPORT": {
-        "title": "模型目录源码不得 import voc.inference.service 或 voc.workflows",
+        "title": "模型目录源码不得导入服务、工作流或训练业务实现",
         "why": "模型层是内层实现，不得反向依赖推理服务外壳或业务编排；设备选择/回退/任务协议应上移到服务。",
         "fields": ("file", "mode", "module"),
     },
     "ARCH-MODEL-LINK": {
-        "title": "模型目录 CMake 不得反向链接推理服务/GPU 运行时实现",
+        "title": "模型目录 CMake 不得反向链接训练业务、推理服务或 GPU 运行时实现",
         "why": "原审计明确模型不得反向链接 voc_gpu_runtime；同一方向上也禁止链接 ONNX Runtime service 等 service 实现 target。",
         "fields": ("file", "target", "scope", "dependency"),
     },
@@ -808,13 +808,24 @@ def scan_torch_generic(root: Path):
                 yield Violation("ARCH-TORCH-GENERIC", rel, max(1, line), fields, value.strip())
 
 
+# 现有的训练执行端口和纯策略。新增训练业务模块/目标默认不对模型层开放。
+MODEL_TRAIN_MODULES = {
+    "gsv.training.api", "gsv.training.backend", "gsv.training.gpt", "gsv.training.sovits",
+    "gsv.training.prefetch", "voc.training.conversion.rvc.backend", "voc.training.rvc.checkpoint_plan",
+}
+MODEL_TRAIN_TARGETS = {"voc_gsv_training_api", "voc_rvc_training_api", "voc_training_policy"}
+
+
 def scan_model_reverse(root: Path, ctx: Context):
     imports = []
     links = []
     for p in iter_files(root, "code/backend/models", SOURCE_SUFFIXES):
         rel = rel_posix(root, p)
         for line, mode, name in parse_imports(read_text(p)):
-            if name == "voc.inference.service" or name.startswith("voc.inference.service.") or name == "voc.workflows" or name.startswith("voc.workflows."):
+            _, layer = ctx.layer_of_module(name)
+            training_impl = layer and layer.startswith("training/") and name not in MODEL_TRAIN_MODULES
+            if (training_impl or name in ("voc.inference.service", "voc.workflows")
+                    or name.startswith(("voc.inference.service.", "voc.workflows."))):
                 fields = {"file": rel, "mode": mode, "module": name}
                 prefix = "export import " if mode == "export" else "import "
                 imports.append(Violation("ARCH-MODEL-IMPORT", rel, line, fields, prefix + name))
@@ -828,6 +839,9 @@ def scan_model_reverse(root: Path, ctx: Context):
         elif layer is not None and layer.startswith("inference/service/"):
             hit = True
             why = "推理服务实现 target（定义于 code/backend/" + layer + "）"
+        elif layer and layer.startswith("training/") and resolved not in MODEL_TRAIN_TARGETS:
+            hit = True
+            why = "训练业务实现 target（定义于 code/backend/" + layer + "）"
         if not hit:
             continue
         fields = {"file": rel, "target": target, "scope": scope, "dependency": dep}
@@ -1252,12 +1266,17 @@ def self_test():
         with train_cmake.open("a", encoding="utf-8", newline="\n") as f:
             f.write("\ntarget_link_libraries(gsv_training PRIVATE rvc_train)\n")
         model_bad = tmp / "code/backend/models/torch/selftest_reverse.cpp"
-        model_bad.write_text("import voc.workflows;\nimport voc.inference.service.runtime;\n", encoding="utf-8", newline="\n")
+        model_bad.write_text("import voc.workflows;\nimport voc.inference.service.runtime;\nimport gsv.training;\n", encoding="utf-8", newline="\n")
         torch_bad = tmp / "code/backend/inference/backends/torch/selftest.cpp"
         torch_bad.write_text("namespace rvc::train {}\nimport voc.models.torch.gsv;\n", encoding="utf-8")
         rvc_cmake = tmp / "code/backend/models/torch/rvc/common/CMakeLists.txt"
         with rvc_cmake.open("a", encoding="utf-8", newline="\n") as f:
-            f.write("\ntarget_link_libraries(rvc PRIVATE voc_gpu_runtime)\n")
+            f.write("\ntarget_link_libraries(rvc PRIVATE voc_gpu_runtime gsv_training)\n")
+        imports, links = scan_model_reverse(tmp, build_context(tmp))
+        check_step("models cannot import training orchestration",
+                   any(v.fields["module"] == "gsv.training" for v in imports))
+        check_step("models cannot link training orchestration",
+                   any(v.fields["dependency"] == "gsv_training" for v in links))
         pub_bad = tmp / "code/backend/models/torch/rvc/selftest_public.ixx"
         pub_bad.write_text("export module voc.models.selftest_public;\nimport std;\n\nexport extern \"C++\" {\ntorch::Tensor selftest_api();\n}\n", encoding="utf-8", newline="\n")
         # ARCH-TRAIN-BOOST：在临时 training 源码里直接 include Boost。

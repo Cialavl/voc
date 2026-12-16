@@ -419,6 +419,52 @@ void check_synthesis_device_policy_mapping() {
 }
 
 // R22：独立取消监视线程把宿主取消转发到内部停止源，析构/stop_now 汇合后不再回调。
+void check_s2_training_stages() {
+    TempDirectory tmp("s2-stages");
+    TrainingJobOptions options;
+    options.dataset = tmp.path / u8"实验";
+    fs::create_directory(options.dataset);
+    options.output = tmp.path;
+    options.amp = AmpMode::On;
+    options.sovits_base = "base";
+    const TrainingStages stages{
+        [](const TrainingControl&) { return 0; }, nullptr,
+        [](const S2FinetuneOptions& train, const TrainingControl& control, const PublicationHooks&) {
+            require(train.amp == AmpMode::On && train.experiment_name == "实验", "S2 job mapping");
+            require((train.lora_rank ? train.lora_base : train.full_base) == "base", "S2 base mapping");
+            control.notify({.stage = TrainingStage::Loading, .device = "cuda:1"});
+            control.notify({.stage = TrainingStage::Saving, .global_step = 123,
+                            .skipped_updates = train.resume_from.empty() ? 3 : 0});
+            return kTrainingNoEffectiveUpdate;
+        }};
+    for (const auto kind : {TrainingKind::S2Full, TrainingKind::S2Lora}) {
+        options.kind = kind;
+        for (const bool resumed : {false, true}) {
+            options.resume_from = resumed ? "finished.ckpt" : "";
+            const auto result = run_training_stages(options, tmp.path, {}, {}, {}, stages);
+            require(!result.cancelled && !result.training_effective && !result.deliverable &&
+                    result.weights.empty() && result.checkpoint.empty() && result.device == "cuda:1" &&
+                    result.effective_updates == 0 && result.skipped_updates == (resumed ? 0 : 3),
+                    "all skipped or resumed completed S2 must not publish historical steps");
+        }
+    }
+}
+
+void check_training_results() {
+    TrainingJobResult result;
+    result.observe({.stage = TrainingStage::Loading, .device = "cuda:2"});
+    result.observe({.stage = TrainingStage::Saving, .global_step = 800, .skipped_updates = 2});
+    result.observe({.stage = TrainingStage::Published, .checkpoint = "diagnostic.pt"});
+    result.finish(false);
+    require(!result.training_effective && !result.deliverable && result.skipped_updates == 2 &&
+            result.device == "cuda:2" && result.weights.empty(), "zero updates after resume");
+    result.observe({.stage = TrainingStage::Batch, .effective_updates = 1, .skipped_updates = 2});
+    result.observe({.stage = TrainingStage::Published, .weights = "trained.pth"});
+    result.finish(false);
+    require(result.training_effective && result.deliverable && result.effective_updates == 1 &&
+            result.skipped_updates == 2, "publishing must not erase counters");
+}
+
 void check_training_cancel_watcher() {
     std::stop_source source;
     std::atomic<int> polls{0};
@@ -475,6 +521,8 @@ int main() {
         check_training_abi_utf8_paths();
         check_training_device_diagnostics();
         check_synthesis_device_policy_mapping();
+        check_s2_training_stages();
+        check_training_results();
         check_training_cancel_watcher();
         std::println("gsv training contract checks: pass");
         return 0;

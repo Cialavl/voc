@@ -83,13 +83,6 @@
       "inherits": "build-base",
       "configurePreset": "backend",
       "targets": ["voc_checks"]
-    },
-    {
-      "name": "sdk",
-      "displayName": "安装 SDK",
-      "inherits": "build-base",
-      "configurePreset": "backend",
-      "targets": ["tvlib_install"]
     }
   ],
   "testPresets": [

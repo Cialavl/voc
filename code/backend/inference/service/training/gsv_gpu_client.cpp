@@ -282,9 +282,7 @@ GsvTrainingOutcome run_gpu_training(const GsvTrainRequest& request, GsvTrainLogF
     outcome.cancel_requested = outcome.rc == 1;
     outcome.stopped = outcome.rc == 1;
     outcome.completed = outcome.rc == 0;
-    const auto label = gsv::train::training_device_label(request.devices ? request.devices : "");
-    outcome.device_index = label.device_index;
-    outcome.device = label.label;
+    // 旧接口没有回传实际设备，保持未知。
     if (outcome.rc < 0) outcome.error = error[0] ? error : "GPU 训练失败";
     return outcome;
 }

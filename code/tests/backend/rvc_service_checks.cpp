@@ -4,6 +4,7 @@
 import std;
 import voc.inference.service.rvc;
 import voc.inference.service.rvc.rules;
+import voc.foundation.paths;
 
 namespace {
 
@@ -218,6 +219,23 @@ void check_batch_plan_rules() {
         return plan_rvc_batch_outputs(std::span<const RvcBatchSource>(sources), output_dir, ".wav", overwrite);
     };
 
+    for (bool overwrite : {false, true}) {
+        const auto target = root / (overwrite ? "replace" : "keep");
+        fs::create_directories(target);
+        const auto a = root / "a" / L"ÄЖΣ.wav", b = root / "b" / L"äжσ.wav";
+        touch(a);
+        touch(b);
+        const auto plan = plan_for({source(a), source(b)}, utf8_of(target), overwrite);
+        require(plan && plan->items.size() == 2 && plan->items.back().renamed, "Unicode case collision");
+        for (int i = 0; i < 2; ++i) {
+            require(!plan->items[i].skip_existing, "unexpected skip");
+            std::ofstream(to_path(plan->items[i].output)) << i;
+        }
+        require(std::ifstream(to_path(plan->items[0].output)).get() == '0' &&
+                std::ifstream(to_path(plan->items[1].output)).get() == '1' &&
+                fs::file_size(a) == 5 && fs::file_size(b) == 5, "Unicode outputs must remain distinct");
+    }
+
     // 不同目录同名：后出现者追加 _2，重新指向最终唯一路径；记录重命名日志。
     {
         const auto plan = plan_for({source(root / "a" / "same.wav"), source(root / "b" / "same.wav")}, out_dir, true);
@@ -321,7 +339,7 @@ void check_rvc_asset_rules() {
     require(kRvcHubertWeightsPath == "assets/hubert_base/pytorch_model.bin" &&
                 kRvcHubertConfigPath == "assets/hubert_base/config.json" &&
                 kRvcRmvpePath == "assets/rmvpe/rmvpe.pt" && kRvcFcpePath == "assets/fcpe/fcpe.pt" &&
-                kRvcFcpeDmlGraphPath == "assets/fcpe/fcpe.onnx",
+                kRvcFcpeDmlGraphPath == "assets/onnx/fcpe.onnx",
             "RVC asset path constants changed");
 
     // 不带 f0 的模型：特征阶段仍需 HuBERT 权重 + 配置，且不要求任何音高模型。
@@ -361,7 +379,7 @@ void check_rvc_asset_rules() {
         require(assets.size() == 4, "fcpe DirectML selection must list fcpe.pt + optional fcpe.onnx");
         require(assets[2].relative_path == "assets/fcpe/fcpe.pt" && assets[2].required,
                 "fcpe.pt must stay required under DirectML");
-        require(assets[3].relative_path == "assets/fcpe/fcpe.onnx" && !assets[3].required,
+        require(assets[3].relative_path == "assets/onnx/fcpe.onnx" && !assets[3].required,
                 "fcpe.onnx must be optional and only listed for DirectML");
     }
     // 未知/空算法：不追加音高资源（管线会按不支持报错，不会误报缺少某个音高模型）。

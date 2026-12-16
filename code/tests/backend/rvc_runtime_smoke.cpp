@@ -31,6 +31,7 @@ void usage() {
     std::println("      [--device cpu|auto|cuda|dml] [--fp16 auto|on|off] [--pitch N]");
     std::println("      [--index-rate F] [--index PATH] [--f0 rmvpe|pm|fcpe] [--seed N]");
     std::println("      [--cancel-after-ms N] [--reuse-after-cancel] [--protect F] [--rms-mix F] [--runner]");
+    std::println("      [--batch-check] Run isolated mixed-result and cancellation checks under the output directory.");
     std::println("      --runner: go through voc::RvcRunner (GPU plugin voc_torch_gpu.dll for cuda/auto; auto falls back)");
     std::println("  rvc_runtime_smoke realtime --root DIR --model PTH --workspace DIR");
     std::println("      [--device cpu|auto|cuda] [--fp16 auto|on|off] [--f0 rmvpe|pm|fcpe]");
@@ -40,7 +41,7 @@ void usage() {
     std::println("      pure header-policy checks: Whisper -5 token growth + auxiliary CUDA/auto session state");
     std::println("  rvc_runtime_smoke modeltools inspect <model.pth>");
     std::println("  rvc_runtime_smoke modeltools show-info <model.pth>");
-    std::println("  rvc_runtime_smoke modeltools merge <a.pth> <b.pth> <out.pth> [--alpha F] [--force]");
+    std::println("  rvc_runtime_smoke modeltools merge <a.pth> <b.pth> <out.pth> [--alpha F] [--force] [--cancel|--cancel-during-write|--cancel-after-write]");
     std::println("  rvc_runtime_smoke modeltools extract-small <source.pth> <out.pth> [--force] [--no-half] [--version v1|v2] [--sr 32k|40k|48k] [--f0 0|1]");
     std::println("  rvc_runtime_smoke modeltools change-info <source.pth> <out.pth> <info> [--force]");
 }
@@ -240,8 +241,73 @@ RunReport run_runner_once(const ConvertArgs& args, const std::string& output, co
     return report;
 }
 
+int check_runner_batch(const ConvertArgs& args) {
+    namespace fs = std::filesystem;
+    const auto utf8 = [](const fs::path& path) {
+        const auto text = path.generic_u8string();
+        return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+    };
+    const auto root = fs::path(args.output) /
+        std::format("batch-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    if (!fs::create_directories(root)) throw std::runtime_error("batch fixture already exists");
+    const auto source = root / "input";
+    const auto destination = root / "output";
+    fs::create_directories(source / "a");
+    fs::create_directories(source / "b");
+    fs::create_directories(destination);
+    const auto first = source / "a" / L"ÄЖΣ.wav";
+    const auto second = source / "b" / L"äжσ.wav";
+    fs::copy_file(args.input, first);
+    fs::copy_file(args.input, second);
+    fs::copy_file(args.input, source / "keep.wav");
+    std::ofstream(source / "invalid.wav") << "invalid";
+    std::ofstream(destination / "keep.wav") << "keep";
+
+    auto options = make_options(args, {});
+    options.batch = true;
+    options.input_wav = utf8(source);
+    options.output_dir = utf8(destination);
+    options.input_files = {utf8(first), utf8(second), utf8(source / "invalid.wav"), utf8(source / "keep.wav")};
+    options.overwrite = false;
+    const auto run = [&](bool cancel) {
+        voc::RvcRunner runner;
+        if (!runner.start(options)) throw std::runtime_error("batch runner did not start");
+        bool requested = false;
+        while (runner.running()) {
+            for (const auto& line : runner.drain_lines()) {
+                if (line.level == 4) std::println("[batch] {}", line.text);
+                if (cancel && !requested && line.text.starts_with("(1/") && line.text.contains("完成")) {
+                    runner.cancel();
+                    requested = true;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        voc::RvcOutcome result;
+        if (!runner.take_outcome(result)) throw std::runtime_error("batch outcome missing");
+        std::println("[batch] total={} ok={} skipped={} failed={} cancelled={} device={} paths={} failures={} error={}",
+                     result.batch_total, result.batch_ok, result.batch_skipped, result.batch_failed, result.cancelled,
+                     result.device, result.out_paths.size(), result.failures.size(), result.error);
+        const bool device = args.device == "cuda" ? result.device.starts_with("cuda:") :
+                            args.device == "cpu" ? result.device == "cpu" : !result.device.empty();
+        if (!device || result.ok || !result.batch || result.cancelled != cancel ||
+            result.out_paths.size() != static_cast<std::size_t>(result.batch_ok) ||
+            result.failures.size() != static_cast<std::size_t>(result.batch_failed)) return false;
+        if (cancel) return requested && result.batch_total == 2 && result.batch_ok == 1 &&
+                           !result.batch_failed && !result.batch_skipped;
+        return result.batch_total == 4 && result.batch_ok == 2 && result.batch_skipped == 1 &&
+               result.batch_failed == 1 && fs::file_size(destination / L"ÄЖΣ.wav") > 44 &&
+               fs::file_size(destination / L"äжσ_2.wav") > 44 && fs::file_size(destination / "keep.wav") == 4;
+    };
+    if (!run(false)) return 1;
+    options.input_files.resize(2);
+    options.overwrite = true;
+    return run(true) ? 0 : 1;
+}
+
 int run_convert(int argc, char** argv) {
     ConvertArgs args;
+    bool batch_check = false;
     for (int i = 0; i < argc; ++i) {
         const std::string_view key(argv[i]);
         const auto value = [&]() -> std::string {
@@ -280,6 +346,7 @@ int run_convert(int argc, char** argv) {
         else if (key == "--cancel-after-ms") args.cancel_after_ms = number();
         else if (key == "--reuse-after-cancel") args.reuse_after_cancel = true;
         else if (key == "--runner") args.runner = true;
+        else if (key == "--batch-check") batch_check = true;
         else { std::println(stderr, "unknown convert option: {}", key); usage(); return 2; }
     }
     if (args.root.empty() || args.model.empty() || args.input.empty() || args.output.empty()) {
@@ -295,6 +362,7 @@ int run_convert(int argc, char** argv) {
         std::println(stderr, "unsupported --fp16: {}", args.fp16);
         return 2;
     }
+    if (batch_check) return check_runner_batch(args);
     std::println("[smoke] rvc offline conversion: root={} model={} input={} device={} fp16={} f0={} pitch={} index_rate={}",
                  args.root, args.model, args.input, args.device, args.fp16, args.f0, args.pitch,
                  static_cast<double>(args.index_rate));
@@ -419,6 +487,7 @@ int run_model_tools(int argc, char** argv) {
     std::vector<std::string> positional;
     double alpha = 0.5;
     bool force = false;
+    bool cancel = false, cancel_during_write = false, cancel_after_write = false;
     bool half = true;
     std::string version;
     std::string sr;
@@ -426,6 +495,9 @@ int run_model_tools(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string_view key(argv[i]);
         if (key == "--force") { force = true; continue; }
+        if (key == "--cancel") { cancel = true; continue; }
+        if (key == "--cancel-during-write") { cancel_during_write = true; continue; }
+        if (key == "--cancel-after-write") { cancel_after_write = true; continue; }
         if (key == "--no-half") { half = false; continue; }
         if (key == "--alpha") {
             if (i + 1 >= argc) { std::println(stderr, "missing value for --alpha"); return 2; }
@@ -514,6 +586,24 @@ int run_model_tools(int argc, char** argv) {
         std::println(stderr, "[mt] RvcModelToolRunner::start returned false");
         return 1;
     }
+    if (cancel) tool_runner.cancel();
+    bool cancel_sent = false;
+    if (cancel_during_write || cancel_after_write) {
+        const auto output = std::filesystem::path(options.output);
+        const auto parent = output.has_parent_path() ? output.parent_path() : std::filesystem::path(".");
+        while (tool_runner.running()) {
+            if (cancel_during_write) {
+                for (const auto& entry : std::filesystem::directory_iterator(parent)) {
+                    if (entry.path().filename().native().starts_with(L".rvc-model-")) cancel_sent = true;
+                }
+            } else cancel_sent = std::filesystem::is_regular_file(output);
+            if (cancel_sent) {
+                tool_runner.cancel();
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
     while (tool_runner.running()) {
         for (const auto& line : tool_runner.drain_lines()) {
             std::println("[mt][L{}] {}", line.level, line.text);
@@ -544,6 +634,12 @@ int run_model_tools(int argc, char** argv) {
     std::println("[mt] outcome action={} ok={} cancelled={} error=\"{}\" out_path=\"{}\" out_bytes={} elapsed_seconds={:.3f} summary=\"{}\"", action,
                  outcome.ok, outcome.cancelled, outcome.error, outcome.out_path, bytes, outcome.elapsed_seconds, summary);
     std::fflush(stdout);
+    if ((cancel_during_write || cancel_after_write) && !cancel_sent) return 1;
+    if (cancel || cancel_during_write) {
+        const bool cancelled = outcome.cancelled && !outcome.ok && outcome.out_path.empty();
+        std::println("[mt] RESULT={}", cancelled ? "PASS" : "FAIL");
+        return cancelled ? 0 : 1;
+    }
     bool passed = outcome.ok && !outcome.cancelled;
     if (passed && options.kind != voc::RvcModelToolKind::ShowInfo) {
         passed = passed && !outcome.out_path.empty() && bytes > 0;

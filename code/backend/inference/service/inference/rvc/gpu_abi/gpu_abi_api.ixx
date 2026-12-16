@@ -72,7 +72,8 @@ typedef void (*VocRvcGpuLogFn)(void* user, const char* text, int level);
 typedef void (*VocRvcGpuProgressFn)(void* user, float fraction, const char* stage);
 typedef int (*VocRvcGpuCancelFn)(void* user);
 
-// 逐项结果回调（R04）：单文件回调 1 项；批量按处理顺序每项回调一次（含跳过项）。
+// 逐项结果按完成顺序各回调一次（含跳过和失败）。取消时不回调中断项和未开始项。
+// 批量未完成数 = total - ok - skipped - failed。
 //   status：0 = 成功，1 = 跳过（输出已存在且未覆盖），2 = 失败；
 //   output：最终输出路径（失败项为尝试写入的计划输出）；
 //   error ：失败原因（status=2 时非空），其余为空串。
@@ -93,7 +94,7 @@ struct VocRvcGpuBatchSummary {
 // 同步转换 v2（R01/R04）：完整请求（单文件或批量）交给同一个 RvcConversionSession::run 执行，
 // 逐项结果经 item_fn 回放、汇总经 summary 回传。
 // 返回 1 = 整体成功（单文件成功，或批量无失败且未取消）；0 = 失败/部分失败/取消。
-// error/out_path/audio_seconds/elapsed_seconds/device 语义保持：失败/部分失败/取消时 device 必为空串；
+// 至少一项转换成功时返回实际执行设备，含取消或部分失败的批次。
 // （批量全部跳过属于整体成功，但无实际执行，device 同样为空串）
 // 批量部分失败时 out_path 为首个成功产物、audio_seconds 为成功项时长之和。
 typedef int (*VocRvcGpuConvertV2Fn)(const VocRvcGpuOptionsV2* options, void* user,

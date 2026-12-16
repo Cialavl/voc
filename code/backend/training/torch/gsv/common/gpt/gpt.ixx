@@ -228,10 +228,6 @@ std::optional<S1UpdateOutcome> account_s1_update_skips(S1UpdateOutcome planned, 
 /// R07：只有本次至少发生一次有效参数更新，才允许把训练结果当“可交付推理权重/最终模型”发布。
 bool s1_deliverable_weights_allowed(const S1UpdateOutcome& outcome) noexcept;
 
-/// R07：S1 训练入口在“本次零有效更新”时的返回码（非 0、非 kTrainingCancelled；外层按失败处理，
-/// 详细原因在日志与 train_report.txt 的 effective_updates= 行）。
-inline constexpr int kTrainingNoEffectiveUpdate = 4;
-
 // hooks 为空时后端保持旧的直接副作用实现（发布共享权重/清理旧断点/切换别名），
 // 既有两参调用兼容；业务入口（run_training_job）注入 PublicationHooks 接管副作用。
 int run_s1_finetune(const S1FinetuneOptions& options, const TrainingControl& control = {},

@@ -118,4 +118,11 @@ typedef int (*VocRvcTrainGpuRunV2Fn)(const VocRvcTrainGpuOptions* options, void*
     char* model_path, int model_size, char* index_path, int index_size, char* manifest, int manifest_size,
     char* checkpoint_dir, int checkpoint_size, int* segments, int* speaker_count, double* seconds);
 
+// 可选 v2 扩展。时间戳是加载清单时 file_time_type 的原生 tick，0 表示不可关联。
+typedef int (*VocRvcTrainGpuRunWithManifestFn)(const VocRvcTrainGpuOptions* options, void* user,
+    VocRvcTrainGpuLogFn log_fn, VocRvcTrainGpuProgressFn progress_fn, VocRvcTrainGpuLossFn loss_fn,
+    VocRvcTrainGpuCancelFn cancel_fn, VocRvcTrainGpuResult* result, char* error, int error_size,
+    char* model_path, int model_size, char* index_path, int index_size, char* manifest, int manifest_size,
+    char* checkpoint_dir, int checkpoint_size, int* segments, int* speaker_count, double* seconds, long long* modified);
+
 }

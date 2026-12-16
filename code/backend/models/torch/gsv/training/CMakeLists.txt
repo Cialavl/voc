@@ -21,10 +21,3 @@ target_sources(voc_compute_gsv PUBLIC FILE_SET training_backend TYPE CXX_MODULES
 target_link_libraries(voc_compute_gsv PUBLIC voc_gsv_training_api voc_gsv_training_contracts
     PRIVATE voc_compute_runtime voc_torch voc_training_policy gsv_model_features voc_gsv_modules
             rvc_checkpoint_io voc_audio rvc_modules)
-
-# 组合根唯一的训练后端链接入口：带入 Torch 实现及其注册对象。
-# /INCLUDE 防止只含静态初始化器的注册对象被静态库按需链接丢弃。
-add_library(voc_gsv_training_backend INTERFACE)
-target_link_libraries(voc_gsv_training_backend INTERFACE voc_compute_gsv voc_training_policy)
-target_link_options(voc_gsv_training_backend INTERFACE
-    "$<$<CXX_COMPILER_ID:MSVC>:/INCLUDE:gsv_torch_training_backend_register>")

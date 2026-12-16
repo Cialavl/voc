@@ -366,7 +366,7 @@ struct DuplexAudioStream::Impl {
     std::atomic<bool> running{false};
     std::atomic<std::uint64_t> captured{0};
     std::atomic<std::uint64_t> rendered{0};
-    std::atomic<std::uint64_t> dropped{0};
+    std::atomic<std::uint64_t> input_dropped{0}, output_dropped{0};
     std::atomic<std::uint64_t> underruns{0};
     // R18：回调执行时间统计（内部观察用；回调内只做两次 steady_clock 读取 + 原子累加）。
     std::atomic<std::uint64_t> callback_last_ns{0};
@@ -416,8 +416,9 @@ struct DuplexAudioStream::Impl {
     BlockRing input_ring;
     BlockRing output_ring;
 
-    mutable std::mutex mutex;          // 只保护 thread_error 与等待通知，不参与音频数据路径
-    std::condition_variable queue_cv;
+    mutable std::mutex mutex;          // 只保护 thread_error，不参与音频数据路径
+    // 一个已入队的输入块对应一个许可。停止也发出一个许可，防止通知落在检查与挂起之间。
+    std::counting_semaphore<> input_ready{0};
     std::string thread_error;
 
     std::thread capture_thread;
@@ -439,8 +440,7 @@ struct DuplexAudioStream::Impl {
             const std::scoped_lock lock(mutex);
             if (thread_error.empty()) thread_error = std::move(text);
         }
-        running.store(false);
-        queue_cv.notify_all();
+        if (running.exchange(false)) input_ready.release();
     }
 
     std::string initialize(const AudioDevice& input, const AudioDevice& output,
@@ -457,8 +457,8 @@ struct DuplexAudioStream::Impl {
 
     // R18：预分配槽位 + 无锁入队；满时丢弃新块并计数，绝不阻塞音频线程。
     void push_input(const float* data, std::size_t count) {
-        if (!input_ring.push(data, count)) dropped.fetch_add(1, std::memory_order_relaxed);
-        queue_cv.notify_all();
+        if (input_ring.push(data, count)) input_ready.release();
+        else input_dropped.fetch_add(1, std::memory_order_relaxed);
     }
 
     bool pop_output(float* data) {
@@ -763,6 +763,7 @@ void DuplexAudioStream::Impl::start() {
     if (running.load()) return;
     thread_error.clear();
     // R18：环形缓冲与回调缓冲按当前块长一次性预分配；只在启动前、无线程访问时重建。
+    while (input_ready.try_acquire()) {}
     input_ring.reset(kQueueBlocks, static_cast<std::size_t>(block_frames));
     output_ring.reset(kQueueBlocks, static_cast<std::size_t>(block_frames));
     callback_input.assign(static_cast<std::size_t>(block_frames), 0.0F);
@@ -793,7 +794,7 @@ void DuplexAudioStream::Impl::start() {
 
 void DuplexAudioStream::Impl::stop() {
     const bool was_running = running.exchange(false, std::memory_order_acq_rel);
-    queue_cv.notify_all();
+    if (was_running) input_ready.release();
     if (portaudio_stream) portaudio_stream->stop();
     if (capture_client != nullptr) capture_client->Stop();
     if (render_client != nullptr) render_client->Stop();
@@ -806,7 +807,6 @@ void DuplexAudioStream::Impl::stop() {
     // 线程已停止，此时清空环形缓冲不会与生产者/消费者竞争。
     input_ring.clear();
     output_ring.clear();
-    (void)was_running;
 }
 
 void DuplexAudioStream::Impl::portaudio_callback(const float* input, float* output, unsigned long frames) {
@@ -852,12 +852,9 @@ void DuplexAudioStream::Impl::portaudio_callback(const float* input, float* outp
 }
 
 bool DuplexAudioStream::Impl::read_block(float* out, int timeout_ms) {
-    std::unique_lock lock(mutex);
-    queue_cv.wait_for(lock, std::chrono::milliseconds(std::max(1, timeout_ms)), [this] {
-        return !input_ring.empty() || !running.load();
-    });
-    lock.unlock();
-    // 数据路径无锁：等待用条件变量只做通知，块拷贝直接从环形槽位 memcpy 到调用方缓冲。
+    if (!running.load() || !input_ready.try_acquire_for(std::chrono::milliseconds(std::max(1, timeout_ms))))
+        return false;
+    if (!running.load()) return false;
     return input_ring.pop(out, static_cast<std::size_t>(block_frames));
 }
 
@@ -865,7 +862,7 @@ void DuplexAudioStream::Impl::write_block(const float* data) {
     if (!running.load() || data == nullptr) return;
     // 输出队列满：丢弃新块并计数（不阻塞推理线程，也不覆盖尚未播放的音频）。
     if (!output_ring.push(data, static_cast<std::size_t>(block_frames)))
-        dropped.fetch_add(1, std::memory_order_relaxed);
+        output_dropped.fetch_add(1, std::memory_order_relaxed);
 }
 
 // ============================================================================
@@ -902,7 +899,11 @@ DuplexStreamStats DuplexAudioStream::stats() const {
     DuplexStreamStats result;
     result.captured_blocks = impl_->captured.load();
     result.rendered_blocks = impl_->rendered.load();
-    result.dropped_blocks = impl_->dropped.load();
+    result.input_dropped = impl_->input_dropped.load();
+    result.output_dropped = impl_->output_dropped.load();
+    result.dropped_blocks = result.input_dropped + result.output_dropped;
+    result.callback_last_ns = impl_->callback_last_ns.load();
+    result.callback_max_ns = impl_->callback_max_ns.load();
     result.underrun_blocks = impl_->underruns.load();
     result.sample_rate = impl_->sample_rate;
     result.block_frames = impl_->block_frames;

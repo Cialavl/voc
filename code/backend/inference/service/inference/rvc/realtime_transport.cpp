@@ -219,6 +219,10 @@ RealtimeTransportStats RealtimeTransport::stats() const {
 	result.captured_blocks = stream_stats.captured_blocks;
 	result.rendered_blocks = stream_stats.rendered_blocks;
 	result.dropped_blocks = stream_stats.dropped_blocks;
+	result.input_dropped = stream_stats.input_dropped;
+	result.output_dropped = stream_stats.output_dropped;
+	result.callback_last_ns = stream_stats.callback_last_ns;
+	result.callback_max_ns = stream_stats.callback_max_ns;
 	result.underrun_blocks = stream_stats.underrun_blocks;
 	result.capture_bytes = stream_stats.capture_bytes;
 	result.render_bytes = stream_stats.render_bytes;

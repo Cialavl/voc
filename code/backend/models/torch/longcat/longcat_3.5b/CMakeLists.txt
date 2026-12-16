@@ -1,6 +1,6 @@
 # ============================================================================
 # tvlib —— 文本生成音频（TTS / 声音克隆）静态库
-# 原 cmake/modules.cmake、cmake/tvlibConfig.cmake.in、dit/dit.cmake 已合并到此；
+# 原 cmake/modules.cmake、dit/dit.cmake 已合并到此；
 # 仍支持作为 voc 子工程或单独 cmake -S 本目录构建（独立模式内联编译设置与本地桩）。
 # ============================================================================
 cmake_minimum_required(VERSION 4.5)
@@ -40,11 +40,6 @@ endif ()
 # ---- 依赖位置：宿主（voc）已定义就沿用，单独构建时给默认值 ----
 if (NOT DEFINED CPP_LIBS_ROOT)
     set(CPP_LIBS_ROOT "C:/Cpp_Libs/mt/lib/Release" CACHE PATH "Cpp_Libs 预编译库根目录")
-endif ()
-# 独立构建沿用 SDK 的安装路径，嵌入主工程时保持宿主的应用安装前缀。
-if (TVLIB_STANDALONE AND (CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT
-        OR CMAKE_INSTALL_PREFIX STREQUAL "C:/Program Files (x86)/tvlib"))
-    set(CMAKE_INSTALL_PREFIX "${CPP_LIBS_ROOT}/tvlib" CACHE PATH "tvlib SDK 安装前缀" FORCE)
 endif ()
 if (NOT DEFINED LIBTORCH_ROOT)
     set(LIBTORCH_ROOT "${CPP_LIBS_ROOT}/libtorch" CACHE PATH "LibTorch（/MT 静态）")
@@ -141,7 +136,6 @@ voc_configure_msvc(tvlib_modules)
 target_sources(tvlib_modules PUBLIC FILE_SET CXX_MODULES BASE_DIRS "${CMAKE_CURRENT_LIST_DIR}" FILES
     "${CMAKE_CURRENT_LIST_DIR}/tvlib.ixx")
 target_compile_features(tvlib_modules PUBLIC cxx_std_23)
-target_compile_options(tvlib_modules INTERFACE "$<INSTALL_INTERFACE:/utf-8>")
 
 add_library(tvlib_detail_modules OBJECT)
 voc_configure_msvc(tvlib_detail_modules)
@@ -203,7 +197,6 @@ if (TVLIB_STANDALONE)
     target_sources(tvlib_torch_script PUBLIC FILE_SET CXX_MODULES BASE_DIRS "${tvlib_torch_source_dir}" FILES
         "${tvlib_torch_source_dir}/runtime.ixx")
     target_link_libraries(tvlib_torch_script PRIVATE tvlib_deps)
-    set_target_properties(tvlib_torch_script PROPERTIES EXPORT_NAME voc_torch_script)
 
     add_library(tvlib_torch_stubs OBJECT "${tvlib_torch_source_dir}/link_stubs.cpp")
     voc_configure_msvc(tvlib_torch_stubs)
@@ -223,8 +216,8 @@ endif ()
 target_link_libraries(tvlib PRIVATE
     voc_wav
     ${TVLIB_TORCH_SCRIPT_TARGET}
-    $<BUILD_INTERFACE:${TVLIB_TORCH_LINK_SUPPORT}>)
-target_link_libraries(tvlib PUBLIC $<BUILD_INTERFACE:tvlib_modules> PRIVATE $<BUILD_LOCAL_INTERFACE:tvlib_detail_modules>)
+    ${TVLIB_TORCH_LINK_SUPPORT})
+target_link_libraries(tvlib PUBLIC tvlib_modules PRIVATE tvlib_detail_modules)
 target_sources(tvlib PRIVATE FILE_SET CXX_MODULES BASE_DIRS src FILES
     src/detail/synthesis.ixx src/model/model.ixx)
 foreach (component IN ITEMS text_encoder vae)
@@ -267,54 +260,5 @@ if (TVLIB_BUILD_TOOLS)
     set_target_properties(tv_demo PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${TVLIB_OUT_BIN}>")
 endif ()
-
-# ---- 安装 / 导出：include + lib + cmake 包（供 find_package(tvlib)）----
-include(GNUInstallDirs)
-include(CMakePackageConfigHelpers)
-
-set(tvlib_component COMPONENT TvlibSDK)
-if (NOT TVLIB_STANDALONE)
-    list(APPEND tvlib_component EXCLUDE_FROM_ALL)
-    set(TVLIB_INSTALL_PREFIX "${CPP_LIBS_ROOT}/tvlib" CACHE PATH "tvlib SDK 安装目录")
-    add_custom_target(tvlib_install
-        COMMAND "${CMAKE_COMMAND}" --install "${PROJECT_BINARY_DIR}" --config "$<CONFIG>"
-            --component TvlibSDK --prefix "${TVLIB_INSTALL_PREFIX}"
-        DEPENDS tvlib
-        COMMENT "Installing tvlib SDK in ${TVLIB_INSTALL_PREFIX}"
-        VERBATIM)
-    set_property(TARGET tvlib tvlib_install PROPERTY FOLDER "SDK")
-endif ()
-
-# The package entry point provides the public module directly to importers.
-set_target_properties(tvlib_modules PROPERTIES EXPORT_NAME tvlib)
-set_target_properties(tvlib PROPERTIES EXPORT_NAME engine)
-target_link_libraries(tvlib_modules INTERFACE $<INSTALL_INTERFACE:tvlib::engine>)
-install(TARGETS tvlib tvlib_deps
-        EXPORT tvlibTargets ${tvlib_component}
-        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
-install(TARGETS tvlib_modules voc_wav ${TVLIB_TORCH_SCRIPT_TARGET} EXPORT tvlibTargets ${tvlib_component}
-        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-        FILE_SET CXX_MODULES DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/tvlib/modules")
-install(EXPORT tvlibTargets
-        NAMESPACE tvlib::
-        CXX_MODULES_DIRECTORY cxx-modules
-        FILE tvlibTargets.cmake
-        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/tvlib" ${tvlib_component})
-
-# 原 cmake/tvlibConfig.cmake.in 模板改为配置期写入构建目录，仓库不再保留模板文件。
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/tvlibConfig.cmake.in"
-    "@PACKAGE_INIT@\n\ninclude(\"\${CMAKE_CURRENT_LIST_DIR}/tvlibTargets.cmake\")\n\ncheck_required_components(tvlib)\n")
-configure_package_config_file(
-    "${CMAKE_CURRENT_BINARY_DIR}/tvlibConfig.cmake.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/tvlibConfig.cmake"
-    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/tvlib")
-write_basic_package_version_file(
-    "${CMAKE_CURRENT_BINARY_DIR}/tvlibConfigVersion.cmake"
-    VERSION "${TVLIB_VERSION}"
-    COMPATIBILITY SameMajorVersion)
-install(FILES
-        "${CMAKE_CURRENT_BINARY_DIR}/tvlibConfig.cmake"
-        "${CMAKE_CURRENT_BINARY_DIR}/tvlibConfigVersion.cmake"
-        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/tvlib" ${tvlib_component})
 
 message(STATUS "tvlib ${TVLIB_VERSION} | /MT 静态库 → ${TVLIB_OUT_LIB}/tvlib.lib | standalone=${TVLIB_STANDALONE}")

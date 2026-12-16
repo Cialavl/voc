@@ -98,6 +98,8 @@ S1EpochPlan plan_s1_epoch(const S1PublicationPolicy& policy, const S1EpochFacts&
 
 S2EpochPlan plan_s2_epoch(const S2PublicationPolicy& policy, const S2EpochFacts& facts) {
     S2EpochPlan plan;
+    // 零更新只在报告里留下诊断，保留上次可恢复的断点和所有已发布产物。
+    if (facts.effective_updates <= 0) return plan;
     const bool save_ckpt = facts.leader && policy.save_full_ckpt &&
                            voc::compute::save_epoch(facts.epoch_done, policy.full_ckpt_every_epochs);
     if (save_ckpt) {
@@ -136,9 +138,9 @@ S2EpochPlan plan_s2_epoch(const S2PublicationPolicy& policy, const S2EpochFacts&
     return plan;
 }
 
-FinalArtifactPlan plan_final_artifacts(TrainingKind kind, const fs::path& out_dir, bool leader, bool cancelled) {
+FinalArtifactPlan plan_final_artifacts(TrainingKind kind, const fs::path& out_dir, bool leader, bool cancelled, std::int64_t effective_updates) {
     FinalArtifactPlan plan;
-    if (cancelled || !leader) {
+    if (cancelled || !leader || effective_updates <= 0) {
         return plan;
     }
     switch (kind) {

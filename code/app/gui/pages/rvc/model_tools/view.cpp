@@ -362,10 +362,8 @@ void RvcPage::setup_model_tools() {
 		options.kind = RvcModelToolKind::ChangeInfo;
 		options.model_a = tool_model_a_;
 		options.output = tool_info_out_;
-		if (options.output.empty())
-			options.output = path_join(path_join(a.cfg.rvc_root, "assets/weights"), path_filename(tool_model_a_));
 		options.info = tool_info_;
-		options.force = tool_force_ || tool_info_out_.empty();
+		options.force = tool_force_;
 		a.start_rvc_model_tool(std::move(options));
 	});
 }

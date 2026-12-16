@@ -3,5 +3,5 @@ target_sources(voc_training PUBLIC FILE_SET CXX_MODULES FILES service_api.ixx)
 target_sources(voc_training PRIVATE FILE_SET internal TYPE CXX_MODULES FILES gsv_gpu_client.ixx)
 target_link_libraries(voc_training
     PUBLIC voc_tasks voc_gsv_training_api voc_gsv_training_contracts voc_rvc_training_session
-    PRIVATE gsv_training voc_gpu_runtime voc_training_gpu_abi voc_gsv_contracts voc_foundation
+    PRIVATE voc_gpu_runtime voc_training_gpu_abi voc_gsv_contracts voc_foundation
             voc_gsv_training_backend voc_rvc_training_backend gsv_model_runtime)
