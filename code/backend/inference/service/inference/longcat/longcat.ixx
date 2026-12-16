@@ -150,6 +150,7 @@ class LongCatSession {
 public:
     LongCatSession();
     ~LongCatSession();
+    void set_completion_signal(std::move_only_function<void() noexcept> signal);
     LongCatSession(const LongCatSession&) = delete;
     LongCatSession& operator=(const LongCatSession&) = delete;
 

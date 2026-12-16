@@ -37,10 +37,14 @@ auto& bind_slice_slider(Row& row, const char* title, T& value, T minimum, T maxi
 
 } // namespace
 
-void GsvSlicePanel::configure(DialogService& dialogs) {
-    auto& app = app_;
+void GsvSlicePanel::load_defaults() {
+    auto& app = prefs_;
 	output_ = path_join(path_join(app.cfg.output_dir, "gsv"), "slice");
-	auto& form = ui["sliceScroll"_id]["sliceForm"_id];
+}
+
+void GsvSlicePanel::connect(DialogService& dialogs) {
+    ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { load_defaults(); });
+    auto& form = ui["sliceScroll"_id]["sliceForm"_id];
 	auto& title = form["sliceTitle"_id];
 	title.title = gsv_caption("音频切片", "语音切分");
 	title.subtitle = gsv_caption("按静音切分素材，输出 32 kHz 单声道 WAV。");
@@ -57,7 +61,7 @@ void GsvSlicePanel::configure(DialogService& dialogs) {
 	auto& output = form["sliceOutput"_id];
 	output.label = gsv_caption("输出目录", "切分后的子音频的输出根目录");
 	output.valueFn = [this] { return output_; };
-	output.onOpen = [this] { open_path(app_, output_); };
+	output.onOpen = [this] { open_path(prefs_.log, prefs_.feedback, output_); };
 	output.onBrowse = [this, &dialogs] {
 		dialogs.pick_folder([this](const std::string& path) { if (!path.empty()) output_ = path; }, gsv_caption("选择切片输出目录"));
 	};
@@ -88,7 +92,7 @@ void GsvSlicePanel::start() {
 
 void GsvSlicePanel::cancel() { job_->cancel(); }
 
-void GsvSlicePanel::draw(const Rect& rect) {
+void GsvSlicePanel::refresh(const Rect& rect) {
 	const float fs = metrics::fontSize();
 	style_card(ui.root(), fs);
 	auto& scroll = ui["sliceScroll"_id];
@@ -107,14 +111,13 @@ void GsvSlicePanel::draw(const Rect& rect) {
 	setEnabled(actions["sliceCancel"_id], state.running && !state.cancelling);
 	auto& progress = form["sliceProgress"_id];
 	const float fraction = state.total ? static_cast<float>(state.finished) / static_cast<float>(state.total) : 0.0f;
-	progress.fractionFn = [fraction] { return fraction; };
+	progress.value = fraction;
 	progress.overlay = state.total ? std::format("{} / {}", state.finished, state.total) : "";
 	setVisible(progress, state.total != 0);
 	auto& status = form["sliceStatus"_id];
 	std::string message = state.running ? (state.cancelling ? gsv_caption("正在取消") : state.total ? gsv_caption("正在切片") : state.message) : state.message;
 	if (!state.last_error.empty()) message += "\n" + state.last_error;
 	status.text = std::move(message);
-	Mk::wg2::layout(ui.root(), rect);
 }
 
 } // namespace voc::ui

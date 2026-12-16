@@ -33,9 +33,17 @@ template <class Value> struct Latest {
                 outcome.second = std::current_exception();
             }
             std::lock_guard publish(mutex_);
-            if (generation == generation_)
+            if (generation == generation_) {
                 result_.emplace(std::move(outcome));
+                if (signal_) signal_();
+            }
         });
+    }
+
+    // 通知只投递唤醒消息，结果仍由拥有者在自己的线程取走。
+    void set_completion_signal(std::move_only_function<void() noexcept> signal) {
+        std::lock_guard lock(mutex_);
+        signal_ = std::move(signal);
     }
 
     void cancel() {
@@ -54,6 +62,7 @@ template <class Value> struct Latest {
     std::mutex mutex_;
     unsigned long long generation_ = 0;
     std::optional<Outcome> result_;
+    std::move_only_function<void() noexcept> signal_;
     Lane lane_; // join before destroying the mailbox
 };
 

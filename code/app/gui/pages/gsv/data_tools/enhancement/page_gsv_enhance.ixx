@@ -1,5 +1,6 @@
 export module voc.gui.pages.gsv.data_tools.enhancement.page_gsv_enhance;
 import std;
+export import voc.workflows.workspace;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
 import voc.tasks.tasks;
@@ -79,19 +80,17 @@ inline auto layout() {
 
 struct GsvEnhancePanel {
 	using PresetScan = tasks::Latest<std::vector<gsv::train::UvrPreset>>;
-    explicit GsvEnhancePanel(voc::App& app) : app_(app) {}
+    explicit GsvEnhancePanel(voc::WorkspaceSettings& app) : prefs_(app) {}
     Mk::View<GsvEnhancePanel> ui;
     auto layout() { return gsv_enhance_ui::layout(); }
-    void connect(DialogService& dialogs) {
-        ready_ = ui.events().on<WorkspaceReady>([this, &dialogs](const auto&) { configure(dialogs); });
-    }
-	void draw(const Rect& rect, bool uvr);
+    void connect(DialogService& dialogs);
+	void refresh(const Rect& rect, bool uvr);
 	void leave_presets();
 
 private:
-	void configure(DialogService& dialogs);
+	void load_defaults();
     Mk::EventSubscription ready_;
-	voc::App& app_;
+	voc::WorkspaceSettings& prefs_;
 	bool uvr_ = true;
 	std::vector<std::string> uvr_inputs_, denoise_inputs_;
 	std::string models_dir_, project_root_, project_uvr_, uvr_weight_, config_, denoise_weight_;

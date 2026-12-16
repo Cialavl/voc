@@ -104,6 +104,7 @@ struct TrainingJob {
     };
     TrainingJob();
     ~TrainingJob();
+    void set_completion_signal(std::move_only_function<void() noexcept> signal);
     TrainingJob(const TrainingJob&) = delete;
     TrainingJob& operator=(const TrainingJob&) = delete;
 

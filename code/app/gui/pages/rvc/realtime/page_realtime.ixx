@@ -1,5 +1,6 @@
 export module voc.gui.pages.rvc.realtime.page_realtime;
 import std;
+export import voc.workflows.conversion;
 import mkui;
 export import voc.gui.components;
 export import voc.inference.service.rvc;
@@ -155,10 +156,6 @@ struct RealtimePage {
 
     using Devices = std::pair<std::vector<std::string>, audio::RealtimeDeviceList>;
     using DeviceScan = tasks::Latest<Devices>;
-    voc::App& workflows;
-    DialogService& dialogs;
-
-    explicit RealtimePage(voc::App& app, DialogService& files) : workflows(app), dialogs(files) {}
 
 	// —— 设备列表缓存（重载按钮/启动时刷新；下拉显示友好名）——
 	audio::RealtimeDeviceList devices_;
@@ -193,15 +190,15 @@ struct RealtimePage {
 
     Mk::View<RealtimePage> ui;
     auto layout() { return realtime_ui::layout(); }
-    void init() {
-        ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { configure(); });
-    }
-    void refresh(float height);
+    void connect(RealtimeConversion& service, DialogService& files);
+    void refresh();
 
 private:
-    Mk::EventSubscription ready_;
+    RealtimeConversion* service_{};
+    DialogService* files_{};
+    Mk::EventSubscription ready_, active_;
     std::unique_ptr<DeviceScan> device_job_ = std::make_unique<DeviceScan>();
-    void configure();
+    void load_defaults();
 
 	void reload_devices(bool refresh = false);
 	void apply_device_choices();

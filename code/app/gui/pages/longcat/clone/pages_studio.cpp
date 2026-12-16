@@ -4,8 +4,8 @@
 //   - 布局/控件全部走 mkui（HBox/VBox/Card/Spacer/Label/Button/SliderInt/SliderF/Combo/
 //     ProgressBar/InputTextMultiline/InputTextString/TextLink/TextWrapped/ChildRegion），
 //     不直接调用底层图形 API；
-//   - 输入控件事件驱动：onChange 直接写 voc::App（台词 / 输出名）或标记 dirty，不再每帧快照比较；
-//     外部对 voc::App 的改动（打开 / 示例 / 清空 / 粘贴 / 拖入 / 换音色）在 draw 开头同步进控件；
+//   - 输入控件事件驱动：onChange 直接写 voc::LongCat（台词 / 输出名）或标记 dirty，不再每帧快照比较；
+//     外部对 voc::LongCat 的改动（打开 / 示例 / 清空 / 粘贴 / 拖入 / 换音色）在 draw 开头同步进控件；
 //   - 自绘（头像 / chips / 徽章 / 最近生成行 / 阶段条 / 模型状态行）只出现在 ChildRegion.body
 //     渲染回调里，回调内复用 components/widgets.cpp 的绘制函数；
 //   - 控件对象长期存活在 root 里，状态由 wg2 按控件 ID 登记，不每帧临时构造。
@@ -45,65 +45,43 @@ std::string clipboard_text() {
 
 // ============================ 回调（自绘） ============================
 
-void preview_voice(voc::App& app) {
-	const VoiceProfile* v = app.voice();
-	const std::string src = v ? path_join(v->dir, "source.wav") : std::string();
-	const bool playing = app.clip_playing && !src.empty() && app.clip_path == src;
-	if (!v) {
-		app.toast("请先选择音色");
-		return;
-	}
-	if (playing) {
-		stop_playback();
-		app.clip_playing = false;
-		return;
-	}
-	if (start_playback(src, v->seconds)) {
-		app.clip_playing = true;
-		app.clip_path = src;
-		app.toast("试听 · " + v->name);
-	} else {
-		app.toast("无法播放参考音频");
-	}
+void preview_voice(voc::LongCat& app) {
+    const auto* v = app.voices.voice();
+    if (!v) return app.settings.feedback.toast("请先选择音色");
+    auto& player = app.history.player;
+    const auto src = path_join(v->dir, "source.wav");
+    if (player.playing(src)) player.stop();
+    else if (player.play(src, v->seconds)) app.settings.feedback.toast("试听 · " + v->name);
+    else app.settings.feedback.toast("无法播放参考音频");
 }
 
-void click_recent(voc::App& app, const ResultItem& r) {
-	if (app.clip_playing && app.clip_path == r.path) {
-		stop_playback();
-		app.clip_playing = false;
-	} else if (start_playback(r.path, r.seconds)) {
-		app.clip_playing = true;
-		app.clip_path = r.path;
-	}
-	app.select_result(r.path);
+void click_recent(voc::LongCat& app, const ResultItem& item) {
+    auto& output = app.history;
+    output.select_result(item.path);
+    if (output.player.playing(item.path)) return output.player.stop();
+    std::string error;
+    if (!output.start_result_playback(error)) app.settings.feedback.toast(std::move(error));
 }
 
-void play_last(voc::App& app) {
-	const ResultItem* r = app.result();
-	if (app.clip_playing) {
-		stop_playback();
-		app.clip_playing = false;
-		return;
-	}
-	if (!app.run.out_path.empty() && start_playback(app.run.out_path, r ? r->seconds : 0.0f)) {
-		app.clip_playing = true;
-		app.clip_path = app.run.out_path;
-	}
+void play_last(voc::LongCat& app) {
+    auto& player = app.history.player;
+    if (player.playing(app.run.out_path)) return player.stop();
+    if (!app.run.out_path.empty()) player.play(app.run.out_path);
 }
 
-void open_output_dir(voc::App& app) {
-	open_path(app, path_join(app.cfg.output_dir, "longcat"));
+void open_output_dir(voc::LongCat& app) {
+	open_path(app.settings.log, app.settings.feedback, path_join(app.settings.cfg.output_dir, "longcat"));
 }
 
 // 当前音色信息区：头像 + 名称 + chips + 参考台词/音频（自绘，ChildRegion.body 内调用）
-void draw_voice_body(voc::App& app) {
+void draw_voice_body(voc::LongCat& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
 	const Vec2 cp = metrics::cursorScreenPos();
 	const Vec2 avail = metrics::availRegion();
 
-	const VoiceProfile* v = app.voice();
+	const VoiceProfile* v = app.voices.voice();
 	const float avatar_size = fs * 2.7f;
 	avatar(dl, Rect{cp.x, cp.y, avatar_size, avatar_size}, v ? v->character : "?");
 
@@ -149,8 +127,8 @@ void draw_voice_body(voc::App& app) {
 }
 
 // 最近生成列表：前 3 条自绘行，点击播放并选中（自绘，ChildRegion.body 内调用）
-void draw_recent_body(voc::App& app) {
-	if (app.results.empty()) return;
+void draw_recent_body(voc::LongCat& app) {
+	if (app.history.results.empty()) return;
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -161,7 +139,7 @@ void draw_recent_body(voc::App& app) {
     const int capacity = std::clamp(static_cast<int>((avail.y + gap) / (fs * 1.9f + gap)), 1, 3);
     std::array<const ResultItem*, 3> recent{};
     int rows = 0;
-    for (const auto& item : app.results) {
+    for (const auto& item : app.history.results) {
         if (item.module != "longcat") continue;
         recent[rows++] = &item;
         if (rows == capacity) break;
@@ -202,7 +180,7 @@ void draw_recent_body(voc::App& app) {
 }
 
 // 运行状态徽标：右上角 chip（自绘，ChildRegion.body 内调用）
-void draw_state_chip(voc::App& app) {
+void draw_state_chip(voc::LongCat& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -244,7 +222,7 @@ void draw_state_chip(voc::App& app) {
 }
 
 // 模型状态行：状态点 + 标题（第一行）+ 模型包摘要（第二行）（自绘，ChildRegion.body 内调用）
-void draw_model_info(voc::App& app, const ModelStatus& scan) {
+void draw_model_info(voc::LongCat& app, const ModelStatus& scan) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -289,7 +267,7 @@ void draw_model_info(voc::App& app, const ModelStatus& scan) {
 		title_color = rgba(p.warning);
 	}
 
-	// 摘要：优先用扫描到的 dit 包名（尺寸不符时才补 LT/TL）；扫描不到时退回 voc::App::model_summary()
+	// 摘要：优先用扫描到的 dit 包名（尺寸不符时才补 LT/TL）；扫描不到时退回 voc::LongCat::model_summary()
 	std::string summary;
 	if (!scan.package.empty()) {
 		summary = scan.package;
@@ -352,7 +330,7 @@ void draw_stage_stepper(Canvas& dl, const Rect& r, int stage, bool running, floa
 	}
 }
 
-void draw_stage_body(voc::App& app) {
+void draw_stage_body(voc::LongCat& app) {
 	const float fs = metrics::fontSize();
 	const Vec2 cp = metrics::cursorScreenPos();
 	const Vec2 avail = metrics::availRegion();
@@ -366,8 +344,6 @@ void draw_stage_body(voc::App& app) {
 }
 
 // 台词编辑器占位提示：编辑器为空且未聚焦时，在编辑器矩形内画一行灰字。
-// 放在匿名命名空间（而不是 ScriptEditor 成员函数里）调用 widgets.h 的 text()：
-// 成员函数作用域内的同名成员 ScriptEditor::text 会遮蔽自由函数，这里避开这条查找路径。
 void draw_script_placeholder(const Vec2& origin) {
 	const Palette& p = pal();
 	const float fs = metrics::fontSize();
@@ -381,40 +357,8 @@ void draw_script_placeholder(const Vec2& origin) {
 
 } // namespace
 
-// ============================ 台词编辑器 ============================
-
-ScriptEditor::ScriptEditor() {
-	root.marginX = 0.0f;
-	root.marginY = 0.0f;
-	root.spacing = 0.0f;
-
-	auto& field = root["scriptEditInput"_id];
-	field.allowTab = true;
-	field.onChange = [this](const std::string& text) {
-		if (onChange) onChange(text);
-	};
-	setStretch(field, 1.0f);   // VBox 只有一个子项：吃满编辑器高度
-}
-
-void ScriptEditor::draw(const Rect& r) {
-	// 占位提示用屏幕坐标绘制：进入时 drawWidget 已把光标定位到 r 原点，先记下再布局
-	const Vec2 origin = metrics::cursorScreenPos();
-	layout(root, r);
-
-	auto& field = root["scriptEditInput"_id];
-	if (field.c_str()[0] != '\0') return;   // 有文本时不画占位
-	// 聚焦（编辑中）时不画占位，避免和输入光标 / 选中文本叠在一起
-	if (hasFocus(field) || itemStateOf(field).active) return;
-
-	// 占位提示交给匿名命名空间的 helper 画：成员函数作用域里的 ScriptEditor::text 会遮蔽自由函数 text()
-	draw_script_placeholder(origin);
-}
-
-// ============================ 构造 ============================
-
-
-void StudioPage::configure() {
-	auto& a = workflows;
+void StudioPage::init() {
+	auto& a = synthesis;
 
 	auto flat = [](auto& box) {
 		box.marginX = 0.0f;
@@ -449,31 +393,34 @@ void StudioPage::configure() {
 	openTxt.onClick([this, &a] {
 		dialogs.pick_text_file([&a](const std::string& path) { a.import_script(path); });
 	});
-	scriptHead["sampleText"_id].onClick([&a] { a.script = kSampleScript; });
+	scriptHead["sampleText"_id].onClick([&a] { a.settings.cfg.script = kSampleScript; });
 
-	// 多行编辑区：ScriptEditor = InputTextMultiline + 空文本占位提示；
-	// onChange 直接回写 app.script（不再手工同步缓冲区），
-	// 打开 / 示例 / 清空 / 粘贴 / 拖入等外部改动由 draw 开头的 setText 同步。
-	auto& editor = scriptCol["scriptEdit"_id];
-	editor.onChange = [&a](const std::string& text) { a.script = text; };
-	setStretch(editor, 1.0f);
+	auto& editor = scriptCol["scriptEditInput"_id];
+	editor.allowTab = true;
+	editor.onChange = [&a](const std::string& text) { a.settings.cfg.script = text; };
+	setStretch(editor, 1.f);
+	setStretch(scriptCol["fullScript"_id], 1.f);
 
 	auto& scriptFoot = scriptCol["scriptFoot"_id];
 	flat(scriptFoot);
 
 	setStretch(scriptFoot["scriptFootGrow"_id], 1.0f);
 
+	scriptFoot["copyScript"_id].onClick([&a] {
+		setClipboard(a.settings.cfg.script);
+		a.settings.feedback.toast("已复制全部台词");
+	});
 	auto& clear = scriptFoot["clearText"_id];
-	clear.onClick([&a] { a.script.clear(); });
+	clear.onClick([&a] { a.settings.cfg.script.clear(); });
 
 	scriptFoot["pasteText"_id].onClick([&a] {
 		const std::string clip = clipboard_text();
 		if (clip.empty()) {
-			a.toast("剪贴板为空");
+			a.settings.feedback.toast("剪贴板为空");
 			return;
 		}
-		a.script = clip;
-		a.toast("已粘贴剪贴板文本");
+		a.settings.cfg.script = clip;
+		a.settings.feedback.toast("已粘贴剪贴板文本");
 	});
 
 	// —— 当前音色卡 ——
@@ -489,7 +436,7 @@ void StudioPage::configure() {
 	picker.selected = &voice_index;
 	picker.placeholder = "搜索音色或角色";
 	setStretch(picker, 1.0f);
-	voiceHead["refreshVoices"_id].onClick([&a] { a.rescan_library(); a.toast("正在刷新音色库"); });
+	voiceHead["refreshVoices"_id].onClick([&a] { a.voices.rescan_library(); a.settings.feedback.toast("正在刷新音色库"); });
 
 	voiceHead["previewVoice"_id].onClick([&a] { preview_voice(a); });
 
@@ -552,58 +499,58 @@ void StudioPage::configure() {
 	// 标签行：左标签（灰）+ 右数值（随 cfg 变化）
 	auto& stepsHead = paramsCol["stepsHead"_id];
 	stepsHead["stepsLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-	stepsHead["stepsValue"_id].textFn = [&a] { return std::to_string(a.cfg.steps); };
+	stepsHead["stepsValue"_id].textFn = [&a] { return std::to_string(a.settings.cfg.steps); };
 
 	auto& steps = paramsCol["steps"_id];
 	steps.name = "";
 	steps.hideValue = true;
-	steps.value = &a.cfg.steps;
+	steps.value = &a.settings.cfg.steps;
 	steps.mn = 16;
 	steps.mx = 48;
 	steps.format = "%d";
-	steps.onChange = [&a](const std::int32_t&) { a.dirty_settings = true; };
+	steps.onChange = [&a](const std::int32_t&) { a.settings.dirty_settings = true; };
 
 	auto& guideHead = paramsCol["guideHead"_id];
 	guideHead["guideLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 	guideHead["guideValue"_id].textFn = [&a] {
 		char buf[16];
-		std::snprintf(buf, sizeof(buf), "%.1f", static_cast<double>(a.cfg.guidance));
+		std::snprintf(buf, sizeof(buf), "%.1f", static_cast<double>(a.settings.cfg.guidance));
 		return std::string(buf);
 	};
 
 	auto& guidance = paramsCol["guidance"_id];
 	guidance.name = "";
 	guidance.hideValue = true;
-	guidance.value = &a.cfg.guidance;
+	guidance.value = &a.settings.cfg.guidance;
 	guidance.mn = 1.0f;
 	guidance.mx = 8.0f;
 	guidance.format = "%.1f";
-	guidance.onChange = [&a](const float&) { a.dirty_settings = true; };
+	guidance.onChange = [&a](const float&) { a.settings.dirty_settings = true; };
 
 	auto& methodHead = paramsCol["methodHead"_id];
 	methodHead["methodLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-	methodHead["methodValue"_id].textFn = [&a] { return a.cfg.method == 0 ? std::string("APG") : std::string("CFG"); };
+	methodHead["methodValue"_id].textFn = [&a] { return a.settings.cfg.method == 0 ? std::string("APG") : std::string("CFG"); };
 
 	auto& methodRow = paramsCol["methodRow"_id];
 	flat(methodRow);
 
 	auto& methodApg = methodRow["methodApg"_id];
 	methodApg.onClick([&a] {
-		a.cfg.method = 0;
-		a.dirty_settings = true;
+		a.settings.cfg.method = 0;
+		a.settings.dirty_settings = true;
 	});
 	setStretch(methodApg, 1.0f);
 
 	auto& methodCfg = methodRow["methodCfg"_id];
 	methodCfg.onClick([&a] {
-		a.cfg.method = 1;
-		a.dirty_settings = true;
+		a.settings.cfg.method = 1;
+		a.settings.dirty_settings = true;
 	});
 	setStretch(methodCfg, 1.0f);
 
 	auto& encoderHead = paramsCol["encoderHead"_id];
 	encoderHead["encoderLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-	encoderHead["encoderValue"_id].textFn = [&a] { return std::string(AppConfig::encoder_label(a.cfg.encoder)); };
+	encoderHead["encoderValue"_id].textFn = [&a] { return std::string(AppConfig::encoder_label(a.settings.cfg.encoder)); };
 
 	auto& encoder = paramsCol["encoder"_id];
 	encoder.name = "";
@@ -619,7 +566,7 @@ void StudioPage::configure() {
 	flat(outputCol);
 	outputCol["outputTitle"_id].title = "输出文件";
 
-	// 输出文件名：InputTextString 走原生 CallbackResize，长度不再受限；onChange 直接写回 voc::App。
+	// 输出文件名：InputTextString 走原生 CallbackResize，长度不再受限；onChange 直接写回 voc::LongCat。
 	// name 留空 = 无可见标签；frameWidthFor 对空标签不扣宽，输入框铺满卡片。
 	auto& outName = outputCol["outName"_id];
 	outName.name = "";
@@ -627,7 +574,7 @@ void StudioPage::configure() {
 
 	auto& outPath = outputCol["outPath"_id];
 	// 生成结果按模块写入 longcat 子目录（与输出页扫描路径一致）
-	outPath.valueFn = [&a] { return path_join(a.cfg.output_dir, "longcat"); };
+	outPath.valueFn = [&a] { return path_join(a.settings.cfg.output_dir, "longcat"); };
 	setStretch(outputCol["outputFill"_id], 1.0f);
 
 	// —— 运行卡 ——
@@ -659,7 +606,7 @@ void StudioPage::configure() {
 	modelInfo.padding = Vec2(0.0f, 0.0f);
 	modelInfo.flags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 	setStretch(modelInfo, 1.0f);
-	modelInfo.body = [this](const Vec2&) { draw_model_info(workflows, workflows.models.longcat); };
+	modelInfo.body = [this](const Vec2&) { draw_model_info(synthesis, synthesis.settings.models.longcat); };
 
 	auto& modelLoad = modelRow["modelLoad"_id];
 	setSizeOverrides(modelLoad, {.fixedWEm = 5.8f, .fixedHEm = 1.32f});   // 在 2em 高的模型行里垂直居中（按钮自然高 = 1.32em）
@@ -668,7 +615,7 @@ void StudioPage::configure() {
 			a.cancel_run();
 		} else if (a.engine.ready()) {
 			a.reload_engine();
-		} else if (!a.engine.failed() && !a.models.longcat.issues.empty() && onModelSettings) {
+		} else if (!a.engine.failed() && !a.settings.models.longcat.issues.empty() && onModelSettings) {
 			onModelSettings();
 		} else {
 			a.load_engine();
@@ -739,12 +686,12 @@ void StudioPage::configure() {
 // ============================ 绘制（逐帧同步 + 布局） ============================
 
 void StudioPage::draw(const Rect& r) {
-	voc::App& a = workflows;
+	voc::LongCat& a = synthesis;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
 	// —— 模型目录扫描缓存：磁盘 stat 较重，这里只在必要时刷新（不是每帧）——
-	const ModelStatus& scan = a.models.longcat;
+	const ModelStatus& scan = a.settings.models.longcat;
 
 	auto flat = [](auto& box) {
 		box.marginX = 0.0f;
@@ -816,7 +763,7 @@ void StudioPage::draw(const Rect& r) {
     const float view_bar = compact ? fs * 2.7f : 0.f;
     const float body_em = (r.h - view_bar) / fs;
     // 头像、场景标签和参考台词共需 4.82em。卡片还要计入标题、间距和两侧内边距。
-    setSizeOverrides(voiceCol["voiceBody"_id], {.fixedHEm = a.voice() ? 4.85f : 2.7f});
+    setSizeOverrides(voiceCol["voiceBody"_id], {.fixedHEm = a.voices.voice() ? 4.85f : 2.7f});
     setSizeOverrides(voiceHead, {.fixedHEm = 1.9f});
     setSizeOverrides(scriptFoot, {.fixedHEm = 1.5f});
     setWarnOnCompression(scriptFoot["pasteText"_id]);
@@ -842,37 +789,49 @@ void StudioPage::draw(const Rect& r) {
 	auto& modelInfo = modelRow["modelInfo"_id];
 	modelInfo.height = fs * 2.0f;
 
-	// —— 台词：voc::App 是唯一来源；打开 / 示例 / 清空 / 粘贴 / 拖入等外部改动在这里同步 ——
-	// （用户输入由 editor.onChange 直接写回 app.script，不需要逐帧双向同步）
-	auto& editor = scriptCol["scriptEdit"_id];
-	if (a.script != editor.text()) editor.setText(a.script);
+	// 多行输入框容量固定。超出的台词由滚动区显示全文，保留原文供复制、合成和保存。
+	auto& editor = scriptCol["scriptEditInput"_id];
+	auto& script_preview = scriptCol["fullScript"_id];
+	const auto& script = a.settings.cfg.script;
+	const bool long_script = script.size() >= studio_ui::script_capacity;
+	setVisible(editor, !long_script);
+	setVisible(script_preview, long_script);
+	script_preview.height = 4.f * fs;
+	setVisible(scriptFoot["copyScript"_id], long_script);
+	if (long_script) {
+		auto& content = script_preview["scriptContent"_id].text;
+		if (content.get() != script) content = script;
+	} else if (script != editor.c_str()) {
+		editor.setText(script);
+	}
 
 	const std::string body = a.text_trimmed();
 	char meta[192];
 	std::snprintf(meta, sizeof(meta), "%d 字 · 预计 %.1f 秒 · 约 %d 段",
 		static_cast<int>(utf8_count(body)), a.estimate_seconds(body), a.estimate_chunks(body));
 	auto& scriptMeta = scriptFoot["scriptMeta"_id];
-	scriptMeta.text = meta;
+	scriptMeta.text = long_script ? "全文预览 · 只读" : meta;
 	set_text_color(scriptMeta, p.text_dim);
 
 	setStyle(scriptHead["openTxt"_id], style_ghost(p, fs));
 	setStyle(scriptHead["sampleText"_id], style_ghost(p, fs));
+	setStyle(scriptFoot["copyScript"_id], style_ghost(p, fs));
 	setStyle(scriptFoot["clearText"_id], style_ghost(p, fs));
 	setStyle(scriptFoot["pasteText"_id], style_ghost(p, fs));
 
 	// —— 当前音色 ——
 	set_text_color(voiceHead["voiceHeadLabel"_id], p.text_muted);
-	const VoiceProfile* v = a.voice();
+	const VoiceProfile* v = a.voices.voice();
 	const std::string voice_src = v ? path_join(v->dir, "source.wav") : std::string();
-	const bool voice_playing = a.clip_playing && !voice_src.empty() && a.clip_path == voice_src;
+	const bool voice_playing = a.history.player.playing(voice_src);
 	auto& preview = voiceHead["previewVoice"_id];
 	preview.label = voice_playing ? "停止" : "试听";
 	apply_button_style(preview, voice_playing ? style_toggle(p, fs, true) : style_ghost(p, fs), fs);
 	auto& picker = voiceHead["voicePicker"_id];
 	const bool can_switch = a.can_select_voice();
-	if (voice_revision != a.library_revision || last_voice != a.selected_voice) {
-		voice_revision = a.library_revision;
-		last_voice = a.selected_voice;
+	if (voice_revision != a.voices.library_revision || last_voice != a.settings.cfg.selected_voice) {
+		voice_revision = a.voices.library_revision;
+		last_voice = a.settings.cfg.selected_voice;
 		if (v && v->usable()) {
 			std::erase(recent_voices, v->dir);
 			recent_voices.insert(recent_voices.begin(), v->dir);
@@ -882,14 +841,14 @@ void StudioPage::draw(const Rect& r) {
 		voice_dirs.clear();
 		voice_index = -1;
 		const auto add = [&](const VoiceProfile& entry, bool recent) {
-			const bool current = entry.dir == a.selected_voice;
+			const bool current = entry.dir == a.settings.cfg.selected_voice;
 			if (current) voice_index = static_cast<int>(voice_dirs.size());
 			voice_dirs.push_back(entry.dir);
 			names.push_back((recent && !current ? "最近 · " : "") + entry.name);
 		};
 		for (const auto& path : recent_voices)
-			if (const auto* entry = a.library.find(path); entry && entry->usable()) add(*entry, true);
-		for (const auto& entry : a.library.voices)
+			if (const auto* entry = a.voices.library.find(path); entry && entry->usable()) add(*entry, true);
+		for (const auto& entry : a.voices.library.voices)
 			if (entry.usable() && std::ranges::find(recent_voices, entry.dir) == recent_voices.end()) add(entry, false);
 		picker.items = std::move(names);
 		picker.query = std::array<char, 128>{};
@@ -907,7 +866,7 @@ void StudioPage::draw(const Rect& r) {
 	// —— 最近生成 ——
 	auto& recentBody = recentCol["recentBody"_id];
 	auto& recentEmpty = recentCol["recentEmpty"_id];
-	const bool has_results = std::ranges::any_of(a.results, [](const auto& r) { return r.module == "longcat"; });
+	const bool has_results = std::ranges::any_of(a.history.results, [](const auto& r) { return r.module == "longcat"; });
 	setVisible(recentBody, has_results);
 	setVisible(recentEmpty, !has_results);
 	set_text_color(recentEmpty, p.text_dim);
@@ -915,10 +874,10 @@ void StudioPage::draw(const Rect& r) {
 	// —— 生成参数 ——
 	auto& methodApg = methodRow["methodApg"_id];
 	auto& methodCfg = methodRow["methodCfg"_id];
-	apply_button_style(methodApg, style_toggle(p, fs, a.cfg.method == 0), fs);
-	apply_button_style(methodCfg, style_toggle(p, fs, a.cfg.method == 1), fs);
+	apply_button_style(methodApg, style_toggle(p, fs, a.settings.cfg.method == 0), fs);
+	apply_button_style(methodCfg, style_toggle(p, fs, a.settings.cfg.method == 1), fs);
 	// 编码器：先同步 shadow，布局后再判断用户是否真的改了下拉
-	encoder_index = a.cfg.encoder;
+	encoder_index = a.settings.cfg.encoder;
 	const int encoder_before = encoder_index;
 	setEnabled(paramsCol["encoder"_id], can_switch);
 
@@ -1017,7 +976,7 @@ void StudioPage::draw(const Rect& r) {
 	setVisible(doneRow, done);
 	if (done) {
 		auto& playLastBtn = doneRow["playLast"_id];
-		playLastBtn.label = a.clip_playing ? "停止" : "播放";
+		playLastBtn.label = a.history.player.playing(a.run.out_path) ? "停止" : "播放";
 		apply_button_style(playLastBtn, style_secondary(p, fs), fs);
 		setStyle(doneRow["openFolder"_id], style_ghost(p, fs));
 	}
@@ -1025,7 +984,7 @@ void StudioPage::draw(const Rect& r) {
 	auto& doneLine = runCol["doneLine"_id];
 	setVisible(doneLine, done);
 	if (done) {
-		const ResultItem* result = a.result();
+		const ResultItem* result = a.history.result();
 		char line[192];
 		std::snprintf(line, sizeof(line), "完成 · %.1f 秒音频 · 用时 %s",
 			result ? result->seconds : 0.0f, format_clock(a.run.elapsed()).c_str());
@@ -1137,19 +1096,24 @@ void StudioPage::draw(const Rect& r) {
         else layout(right, content);
     } else layout(root, r);
 
+	if ((!compact || compact_view == 0) && script.empty() && !hasFocus(editor)) {
+		const auto& item = itemStateOf(editor);
+		if (item.visible && !item.active) draw_script_placeholder({item.rect.x, item.rect.y});
+	}
+
 	// 布局完成后再切换，避免正在绘制的下拉列表失效。
 	if (voice_index != voice_before && voice_index >= 0 && voice_index < static_cast<int>(voice_dirs.size())) {
 		const auto& dir = voice_dirs[static_cast<std::size_t>(voice_index)];
-		if (can_switch && dir != a.selected_voice) {
-			a.select_voice(dir, true);
-			a.dirty_settings = true;
+		if (can_switch && dir != a.settings.cfg.selected_voice) {
+			a.voices.select_voice(dir, true);
+			a.settings.dirty_settings = true;
 		}
 		voice_index = voice_before;
 	}
 	// 编码器使用布局前的快照判断是否真正改动。
 	// 台词 / 输出名已由各自 onChange 写回，不需要布局后再比较缓冲区。
 	if (encoder_index != encoder_before) {
-		a.cfg.encoder = encoder_index;
+		a.settings.cfg.encoder = encoder_index;
 		a.invalidate_engine("VAE 编码器已修改");
 	}
 }

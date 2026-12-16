@@ -28,7 +28,7 @@ struct AudioProbeInfo {
 };
 
 // 可选 WAV 头探测：仅对 .wav 调用；返回 true 才填充采样率/声道/时长。
-// 生产方由 App 注入 wav_info；CLI 规则测试可注入假探测或留空，不依赖音频/推理栈。
+// OutputHistory 注入 wav_info，CLI 规则测试可注入假探测或留空，不依赖音频/推理栈。
 using AudioProbe = std::function<bool(const std::string& path, AudioProbeInfo& out)>;
 
 bool is_audio_output_extension(std::string_view ext);

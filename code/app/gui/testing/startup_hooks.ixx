@@ -1,18 +1,30 @@
 export module voc.gui.startup_hooks;
 import std;
-import voc.workflows;
+import voc.training.service;
 
-export namespace voc::ui {
+export extern "C++" {
+namespace voc::ui {
+class Workbench;
+struct SliceWorkbenchPage;
 
 int run_realtime_check();
 
 // 仅在启动选项中安排自动操作。无窗口自检也能复用这些参数。
 class StartupHooks {
 public:
-    void apply(voc::App& app);
-    void poll(voc::App& app, std::string_view results_filter);
+    bool autorun_started = false;
+    bool export_test_done = false;
+    void apply(Workbench& app);
+    void poll_editor(SliceWorkbenchPage& editor);
+    void select_start_page(Workbench& app);
+    void poll(Workbench& app, std::string_view results_filter);
 
 private:
+    bool startup_pending = true;
+    bool export_requested = false;
+    bool checking_export = false;
+    bool analysis_requested = false;
+    std::optional<tasks::Latest<bool>> check_export;
     bool pending_gsv_autorun = false;   // 冒烟钩子：VOC_GSV_AUTORUN=N 自动连续生成 N 次
     int gsv_autorun_remaining = 0;
     bool pending_autorun = false;    // 冒烟钩子：模型加载完成后自动生成一次
@@ -24,3 +36,4 @@ private:
 };
 
 } // namespace voc::ui
+}

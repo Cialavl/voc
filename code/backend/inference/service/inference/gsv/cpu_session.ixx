@@ -15,6 +15,9 @@ public:
     [[nodiscard]] std::optional<GsvCpuUpdate> poll();
     [[nodiscard]] bool busy() const { return phase_.has_value(); }
     void cancel();
+    void set_completion_signal(std::move_only_function<void() noexcept> signal) {
+        runner_.set_completion_signal(std::move(signal));
+    }
 
 private:
     bool launch(GsvCpuPhase);

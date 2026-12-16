@@ -1,5 +1,6 @@
 export module voc.gui.pages.rvc.page_rvc;
 import std;
+export import voc.workflows.conversion;
 import mkui;
 import voc.inference.service.rvc.model_tools;
 export import voc.gui.components;
@@ -418,10 +419,6 @@ struct RvcPage {
     static constexpr int destination = screen::Conversion;
 
     using CatalogScan = tasks::Latest<std::vector<std::string>>;
-    voc::App& workflows;
-    DialogService& dialogs;
-
-    explicit RvcPage(voc::App& app, DialogService& files) : workflows(app), dialogs(files) {}
 
 	int tab_index = 0;
 
@@ -472,19 +469,20 @@ struct RvcPage {
 
     Mk::View<RvcPage> ui;
     auto layout() { return rvc_ui::layout(); }
-    void init() {
-        ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { configure(); });
-    }
-    void refresh(float height);
+    void connect(RvcConversion& service, DialogService& files);
+    void refresh();
 
 private:
-    Mk::EventSubscription ready_;
+    RvcConversion* service_{};
+    DialogService* files_{};
+    Mk::EventSubscription ready_, active_;
     std::unique_ptr<CatalogScan> catalog_scan_ = std::make_unique<CatalogScan>();
-    void configure();
+    void load_defaults();
 
     void setup_conversion();
     void setup_model_tools();
-    std::string faq_text() const;
+    static std::string faq_text(const std::string& root);
+    std::unique_ptr<tasks::Latest<std::string>> faq_ = std::make_unique<tasks::Latest<std::string>>();
 	void switch_conversion_mode(bool batch);
 	void refresh_inference_models();
     void poll_inference_models();

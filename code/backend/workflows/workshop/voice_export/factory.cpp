@@ -83,6 +83,11 @@ struct FactoryRunner::Impl {
 FactoryRunner::FactoryRunner() : impl_(std::make_unique<Impl>()) {}
 FactoryRunner::~FactoryRunner() = default;
 
+void FactoryRunner::set_completion_signal(std::move_only_function<void() noexcept> signal) {
+    impl_->job.set_completion_signal(std::move(signal));
+}
+
+
 bool FactoryRunner::start(const vocsp::Options& options) {
     auto& impl = *impl_;
     std::lock_guard start_lock(impl.start_mutex);

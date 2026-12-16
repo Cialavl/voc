@@ -11,7 +11,7 @@ struct LogLine {
 };
 
 // 主运行日志组件：拥有最近 600 行环形日志、审计去重键与 VOC_LOG_FILE 落盘。
-// 不依赖 App；时间基准可注入（App 注入 now_since_start 保持既有时间戳口径，
+// 时间基准可注入（工作区使用 now_since_start，
 // CLI 检查可注入确定性时钟）。线程约定与旧实现一致：由宿主线程调用，不做跨线程加锁。
 class AppLog {
 public:
@@ -21,7 +21,7 @@ public:
 	AppLog() = default;
 	explicit AppLog(Clock clock) noexcept : clock_(clock) {}
 
-	// 当前时间基点（秒）；App 下与 now_since_start() 一致，供控制器给页面日志打时间戳。
+	// 当前时间基点（秒）；工作区的时钟与 now_since_start() 一致，供控制器给页面日志打时间戳。
 	double now() const;
 
 	// 追加一行运行日志：VOC_LOG_FILE 非空时同步落盘，并保留最近 capacity 行。

@@ -47,6 +47,7 @@ class GsvSynthesisSession {
 public:
     GsvSynthesisSession();
     ~GsvSynthesisSession();
+    void set_completion_signal(std::move_only_function<void() noexcept> signal);
     static bool probe(const std::string& hint, std::string& error);
     GsvStart submit(voc::compute::gsv::Request request, voc::compute::gsv::WeightSources weights,
                     GsvCpuMode mode, const std::string& hint);

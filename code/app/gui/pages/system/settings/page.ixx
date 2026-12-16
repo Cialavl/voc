@@ -1,5 +1,7 @@
 export module voc.gui.pages.system.settings.page;
 import std;
+export import voc.workflows.longcat;
+export import voc.workflows.gsv;
 import mkui;
 export import voc.gui.components;
 
@@ -254,10 +256,11 @@ inline auto layout() {
 struct SettingsPage {
     static constexpr int destination = screen::Settings;
 
-    voc::App& workflows;
+    voc::LongCat& synthesis;
+    const GsvState& gsv_state;
     DialogService& dialogs;
 
-    explicit SettingsPage(voc::App& app, DialogService& files) : workflows(app), dialogs(files) {}
+    explicit SettingsPage(voc::LongCat& app, const GsvState& gsv, DialogService& files) : synthesis(app), gsv_state(gsv), dialogs(files) {}
     decltype(auto) operator[](auto key) & { return root[key]; }
 
     std::function<void()> onQuit;
@@ -279,7 +282,7 @@ struct SettingsPage {
 	float vad_pad = 0.02f;
 	float vad_gap = 0.15f;
 	float vad_min = 0.25f;
-	void configure();
+	void init();
 	void draw(const Rect& r);
 };
 

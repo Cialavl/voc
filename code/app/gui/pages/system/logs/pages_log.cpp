@@ -1,7 +1,8 @@
 // ChildRegion 管理滚动，ListClipper 只提交可见日志和需要定位的末行。
 import std;
 import mkui;
-import voc.workflows;
+import voc.workflows.app_log;
+import voc.workflows.app_feedback;
 import voc.gui.components;
 import voc.gui.pages.system.logs.page;
 import voc.gui.theme;
@@ -135,6 +136,9 @@ void draw_log_body(const AppLog& log, int level, bool auto_scroll, LogViewport& 
 } // namespace
 
 void LogPage::connect(AppLog& log, AppFeedback& feedback) {
+    active_ = ui.events().on<ActivePage>([this](const auto& page) {
+        if (page.destination == destination) refresh();
+    });
 	log_ = &log;
 	auto& col = ui["logCol"_id];
 

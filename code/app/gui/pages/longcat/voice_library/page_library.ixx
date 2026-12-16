@@ -1,5 +1,6 @@
 export module voc.gui.pages.longcat.voice_library.page_library;
 import std;
+export import voc.workflows.catalog;
 import mkui;
 export import voc.gui.components;
 
@@ -76,9 +77,9 @@ inline auto layout() {
 struct LibraryPage {
     static constexpr int destination = screen::Library;
 
-    voc::App& workflows;
+    voc::VoiceCatalog& catalog;
 
-    explicit LibraryPage(voc::App& app) : workflows(app) {}
+    explicit LibraryPage(voc::VoiceCatalog& app) : catalog(app) {}
 
     std::string character;
     std::optional<std::size_t> revision;
@@ -90,7 +91,7 @@ struct LibraryPage {
 	decltype(Mk::ui::part(library_ui::layout())) root{library_ui::layout()};
 	Mk::wg2::ChromeSlot chromeSlot{};
 
-	void configure();
+	void init();
 	void draw(const Rect& r);
 };
 

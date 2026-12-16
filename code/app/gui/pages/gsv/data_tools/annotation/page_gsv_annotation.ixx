@@ -1,5 +1,6 @@
 export module voc.gui.pages.gsv.data_tools.annotation.page_gsv_annotation;
 import std;
+export import voc.workflows.workspace;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
 export import voc.gui.annotation_window;
@@ -35,24 +36,22 @@ inline auto layout() {
 
 class GsvAnnotationPanel {
 public:
-    GsvAnnotationPanel(voc::App& app, AnnotationEditor& editor, AnnotationDialog& prompt) : app_(app), editor_(editor), write_back_(prompt) {}
+    GsvAnnotationPanel(voc::WorkspaceSettings& app, AnnotationEditor& editor, AnnotationDialog& prompt) : prefs_(app), editor_(editor), write_back_(prompt) {}
     Mk::View<GsvAnnotationPanel> ui;
     auto layout() { return gsv_annotation_ui::layout(); }
-    void connect(DialogService& dialogs) {
-        ready_ = ui.events().on<WorkspaceReady>([this, &dialogs](const auto&) { configure(dialogs); });
-    }
+    void connect(DialogService& dialogs);
     void open_review(const std::string& manifest);
     void poll(const std::string& asr_manifest);
     void poll_editor();
     AnnotationEditor& editor() { return editor_; }
-    void draw(const Rect& rect, const std::string& asr_manifest);
+    void refresh(const Rect& rect, const std::string& asr_manifest);
     const std::string& saved_manifest() const { return saved_; }
     const std::string& input_manifest() const { return input_; }
 
 private:
-    void configure(DialogService& dialogs);
+    void load_defaults();
     Mk::EventSubscription ready_;
-    voc::App& app_;
+    voc::WorkspaceSettings& prefs_;
     std::string input_, output_, saved_, status_;
     bool manual_input_ = false;
     std::string editor_project_, editor_input_, editor_output_;

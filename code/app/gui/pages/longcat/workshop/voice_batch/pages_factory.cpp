@@ -33,7 +33,10 @@ WidgetStyle soft_button_style(float fs, Vec4 fill, Color32 text) {
 } // namespace
 
 
-void FactoryPage::connect(voc::App& a, DialogService& dialogs) {
+void FactoryPage::connect(voc::VoiceWorkshop& a, DialogService& dialogs) {
+    active_ = ui.events().on<ActivePage>([this, &a](const auto& page) {
+        if (page.destination == destination) refresh(a.factory, a.settings.cfg);
+    });
 	auto& root = ui.root();
 
 	// —— 制包表单——
@@ -54,15 +57,15 @@ void FactoryPage::connect(voc::App& a, DialogService& dialogs) {
 		auto& raw = col["factoryRaw"_id];
 		raw.label = "素材目录（每个角色一个子文件夹）";
 		raw.valueFn = [&a] {
-			const std::string& dir = a.cfg.raw_dir;
+			const std::string& dir = a.settings.cfg.raw_dir;
 			return dir.empty() ? std::string("（未设置）") : dir;
 		};
 		raw.onBrowse = [&dialogs, &a] {
 			dialogs.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
-				a.cfg.raw_dir = path;
-				a.dirty_settings = true;
-				a.toast("素材目录已更新");
+				a.settings.cfg.raw_dir = path;
+				a.settings.dirty_settings = true;
+				a.settings.feedback.toast("素材目录已更新");
 			}, "选择素材目录");
 		};
 		raw.showOpen = false;
@@ -70,15 +73,15 @@ void FactoryPage::connect(voc::App& a, DialogService& dialogs) {
 		auto& voices = col["factoryVoices"_id];
 		voices.label = "输出音色库";
 		voices.valueFn = [&a] {
-			const std::string& dir = a.cfg.voices_dir;
+			const std::string& dir = a.settings.cfg.voices_dir;
 			return dir.empty() ? std::string("（未设置）") : dir;
 		};
 		voices.onBrowse = [&dialogs, &a] {
 			dialogs.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
-				a.cfg.voices_dir = path;
-				a.dirty_settings = true;
-				a.toast("输出音色库已更新");
+				a.settings.cfg.voices_dir = path;
+				a.settings.dirty_settings = true;
+				a.settings.feedback.toast("输出音色库已更新");
 			}, "选择输出目录");
 		};
 		voices.showOpen = false;
@@ -88,9 +91,9 @@ void FactoryPage::connect(voc::App& a, DialogService& dialogs) {
 		presetRow["factoryPresetLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		setStretch(presetRow["factoryPresetGrow"_id], 1.0f);
 		auto apply = [&a](const char* preset) {
-			AppConfig::apply_slice_preset(a.cfg, preset);
-			a.dirty_settings = true;
-			a.toast(std::string("切片预设：") + AppConfig::slice_preset_label(a.cfg.slice_preset));
+			AppConfig::apply_slice_preset(a.settings.cfg, preset);
+			a.settings.dirty_settings = true;
+			a.settings.feedback.toast(std::string("切片预设：") + AppConfig::slice_preset_label(a.settings.cfg.slice_preset));
 		};
 		presetRow["factorySliceQuick"_id].onClick([apply] { apply("quick"); });
 		presetRow["factorySliceStd"_id].onClick([apply] { apply("standard"); });
@@ -107,7 +110,7 @@ void FactoryPage::connect(voc::App& a, DialogService& dialogs) {
 		auto& actions = col["factoryActions"_id];
 		actions["factoryRun"_id].onClick([&a] { a.start_factory(); });
 		actions["factoryCancel"_id].onClick([&a] { a.cancel_factory(); });
-		actions["factoryOpen"_id].onClick([&a] { open_path(a, a.cfg.voices_dir); });
+		actions["factoryOpen"_id].onClick([&a] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.voices_dir); });
 	}
 }
 

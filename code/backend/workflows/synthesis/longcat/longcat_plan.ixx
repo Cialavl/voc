@@ -4,7 +4,7 @@ import std;
 export namespace voc::workflows::longcat {
 
 // LongCat 生成的纯进度/ETA 规则。只依赖标准库与 foundation 文本计数，
-// 不依赖推理服务、tvlib 或 GUI；App 与 CLI 测试共用同一份实现。
+// 不依赖推理服务、tvlib 或 GUI；LongCat 与 CLI 测试共用同一份实现。
 
 inline constexpr float kProgressPlan = 0.06f;       // 分段计划就绪（6%）
 inline constexpr float kProgressSamplingEnd = 0.96f; // 采样结束（96%）

@@ -1,5 +1,6 @@
 export module voc.gui.pages.gsv.synthesis;
 import std;
+export import voc.workflows.gsv;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
 export import voc.gui.components;
@@ -252,13 +253,13 @@ inline auto dataViewsUI() {
         button("gsvPrepareView"_id, gsv_caption("数据集准备", "训练集格式化工具")));
 }
 
-inline auto tools(voc::App& app, DialogService& dialogs, AnnotationEditor& annotation, AnnotationDialog& write_back) {
-    return overlay("gsvTools"_id).children(
-        component("annotation"_id, GsvAnnotationPanel{app, annotation, write_back}).connect(dialogs),
-        component("prepare"_id, GsvPreparePanel{app}).connect(dialogs),
-        component("enhance"_id, GsvEnhancePanel{app}).connect(dialogs),
-        component("slice"_id, GsvSlicePanel{app}).connect(dialogs),
-        component("asr"_id, GsvAsrPanel{app}).connect(dialogs),
+inline auto tools(voc::GsvSynthesis& app, DialogService& dialogs, AnnotationEditor& annotation, AnnotationDialog& write_back) {
+    return overlay("gsvTools"_id).margin(0).children(
+        component("annotation"_id, GsvAnnotationPanel{app.settings, annotation, write_back}).connect(dialogs),
+        component("prepare"_id, GsvPreparePanel{app.settings}).connect(dialogs),
+        component("enhance"_id, GsvEnhancePanel{app.settings}).connect(dialogs),
+        component("slice"_id, GsvSlicePanel{app.settings}).connect(dialogs),
+        component("asr"_id, GsvAsrPanel{app.settings}).connect(dialogs),
         component("training"_id, GsvTrainingPanel{app}).connect(dialogs));
 }
 } // namespace gsv_ui
@@ -266,11 +267,11 @@ inline auto tools(voc::App& app, DialogService& dialogs, AnnotationEditor& annot
 struct GsvPage {
     static constexpr int destination = screen::Gsv;
 
-    voc::App& workflows;
+    voc::GsvSynthesis& synthesis;
     DialogService& dialogs;
     AnnotationEditor& annotation;
 
-    explicit GsvPage(voc::App& app, DialogService& files, AnnotationEditor& editor) : workflows(app), dialogs(files), annotation(editor) {}
+    explicit GsvPage(voc::GsvSynthesis& app, DialogService& files, AnnotationEditor& editor) : synthesis(app), dialogs(files), annotation(editor) {}
 
 
 	// Combo 的绑定值（shadow）：0 = v5turbo，1 = v5dev；split 0..5 = cut0..cut5
@@ -311,8 +312,8 @@ struct GsvPage {
 	int synth_tab_ = 0;   // 0 = 合成参数，1 = 待合成文本
 	decltype(Mk::ui::part(gsv_ui::dataViewsUI())) data_views{gsv_ui::dataViewsUI()};
     AnnotationDialog write_back{annotationDialogUI()};
-    decltype(Mk::ui::part(gsv_ui::tools(workflows, dialogs, annotation, write_back))) panels{
-        gsv_ui::tools(workflows, dialogs, annotation, write_back)};
+    decltype(Mk::ui::part(gsv_ui::tools(synthesis, dialogs, annotation, write_back))) panels{
+        gsv_ui::tools(synthesis, dialogs, annotation, write_back)};
     GsvAnnotationPanel& annotation_panel = panels["annotation"_id];
     GsvPreparePanel& prepare_panel = panels["prepare"_id];
     GsvEnhancePanel& enhance_panel = panels["enhance"_id];
@@ -338,11 +339,12 @@ struct GsvPage {
         view = index == 1 ? View::Data : index == 2 ? View::Training : View::Synthesis;
         synth_tab_ = 0;
     }
-    void configure();
+    void init();
+    void load_defaults();
 	void draw(const Rect& r);
 	void leave();
-	void rescan_weights(voc::App& a);
-    void poll_weights(voc::App& a);
+	void rescan_weights(voc::GsvSynthesis& a);
+    void poll_weights(voc::GsvSynthesis& a);
     std::string weight_preset_models_, weight_preset_training_base_;
     bool scanning_weights_ = false;
     tasks::Latest<std::vector<assets::WeightCandidate>> weight_scan_;
@@ -355,8 +357,8 @@ struct GsvPage {
     std::uint64_t reference_request_ = 0;
     bool checking_reference_ = false;
     void cancel_reference_check();
-    void poll_reference_check(voc::App& a);
-	void select_weight(voc::App& a, int type, const std::string& picked);
+    void poll_reference_check(voc::GsvSynthesis& a);
+	void select_weight(voc::GsvSynthesis& a, int type, const std::string& picked);
 };
 
 } // namespace voc::ui

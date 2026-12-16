@@ -4,13 +4,20 @@ module;
 module voc.gui.testing;
 import std;
 import mkui;
-import voc.workflows;
 import voc.gui.main_window;
 import voc.gui.destinations;
 import voc.gui.annotation_window;
 import voc.gui.theme;
 import voc.gui.window_capture;
 import voc.foundation.paths;
+
+extern "C++" {
+namespace voc {
+struct PlaybackFixture {
+    static void show(PreviewPlayer& player) { player.source_ = player.wave_path(); }
+};
+}
+}
 
 namespace voc::ui {
 using Mk::ui::operator""_id;
@@ -79,7 +86,7 @@ public:
         auto* w = main_.getWindow();
         if (!w) return false;
         w->setContinuousRendering(true);
-        w->setFrameLimit(std::getenv("VOC_GUI_RESIZE_CHECK") ? 60.0f : 30.0f);
+        w->setFrameLimit(!env_utf8("VOC_GUI_RESIZE_CHECK").empty() ? 60.0f : 30.0f);
         w->onFrame([this] {
             if (!main_) return;
             if (steps_.empty()) {
@@ -126,7 +133,7 @@ bool client_is(HWND hwnd, int width, int height) {
 // 在同一进程内逐帧拖动窗口边框，验证实时重排、紧凑断点、字体稳定和渲染尺寸恢复，
 // 不再只验证三个独立启动的静态窗口。由 VOC_GUI_RESIZE_CHECK 单独启用，
 // 不改变常规截图用例的帧数与预期数量。
-bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, voc::App& app,
+bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, Workbench& app,
     const std::string& directory, bool passed) {
     using Clock = std::chrono::steady_clock;
     struct Sweep {
@@ -419,13 +426,13 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, voc::Ap
         main.get()->open(output_tools[0]);
     });
     checks.until("resize output preview", 15, [&] {
-        return app.result() && app.clip_path == app.selected_result && app.clip.valid();
+        return app.history.result() && app.player.wave_path() == app.history.selected_result && app.player.clip().valid();
     });
 
     // 依据实际布局结果二分定位切换点，避免在自检里再实现一遍分栏和高度公式。
     // 每次调整后等两帧，读取已完成布局的记录。单像素往返与平滑动画分开计数。
     const auto search_field = [&]() -> auto& {
-        auto& library = main.get()->pages().library;
+        auto& library = main.get()->panel<LibraryPage>();
         return library.root["libListCard"_id]["libCol"_id]["libSearchRow"_id]["libSearch"_id];
     };
     enum class Boundary { outputWidth, outputHeight, libraryWidth, libraryHeight };
@@ -436,7 +443,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, voc::Ap
             if (library) {
                 search_field().setText("布局");
                 Mk::wg2::requestFocus(search_field());
-            } else if (auto* current = main.get()->pages().results.current) {
+            } else if (auto* current = main.get()->panel<ResultsPage>().current) {
                 current->scroll = 64.f;
                 current->restore_scroll = true;
             }
@@ -444,7 +451,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, voc::Ap
         checks.each(name, 120, [&, library, height, name, lo = 0, hi = 0, next = 0,
             wait = 0, step = -1, selection = std::string{}]() mutable {
             static constexpr int offsets[] = {-1, 0, 1, 0, -1, 0};
-            const auto& selected = library ? app.selected_voice : app.selected_result;
+            const auto& selected = library ? app.prefs.cfg.selected_voice : app.history.selected_result;
             if (!hi) {
                 selection = selected;
                 const auto limits = main.getWindow()->clientSizeLimits();
@@ -474,7 +481,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, voc::Ap
                 if (!Mk::wg2::hasFocus(search_field()) || std::string_view(search_field().c_str()) != "布局")
                     fail(std::format("{} 搜索框焦点或文本丢失", name));
             } else {
-                const auto* current = main.get()->pages().results.current;
+                const auto* current = main.get()->panel<ResultsPage>().current;
                 if (!current || current->scroll != 64.f) fail(std::format("{} 列表滚动位置丢失", name));
             }
             if (selected.empty() || selection != selected) fail(std::format("{} 选中项丢失", name));
@@ -514,7 +521,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, voc::Ap
     // 2) 800×720 的切片工作台编辑态下逐帧放大，再切到 GSV 训练逐帧缩回窄窗。
     checks.action([&] { main.get()->select_page(screen::Slices); });
     checks.until("resize slice editor", 15, [&] {
-        auto& editor = main.get()->pages().editor;
+        auto& editor = main.get()->panel<SliceWorkbenchPage>();
         return editor.can_edit && editor.project.valid() && !editor.project.cuts.empty();
     });
     shot_and_verify("resize-800x720-slice", 800, 720);
@@ -536,7 +543,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, voc::Ap
     shot_and_verify("resize-1600x960-gsv-training", 1600, 960);
     checks.action([&] { main.get()->open(output_tools[0]); });
     checks.until("resize restored output preview", 15, [&] {
-        return app.result() && app.clip_path == app.selected_result && app.clip.valid();
+        return app.history.result() && app.player.wave_path() == app.history.selected_result && app.player.clip().valid();
     });
     shot_and_verify("resize-1600x960-restored", 1600, 960);
 
@@ -545,7 +552,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, voc::Ap
 
     // 单轴变化及选中音色。仅注入播放中的界面状态，不依赖系统音频设备。
     main.getWindow()->onFrame([&] {
-        if (show_progress) app.clip_playing = true;
+        if (show_progress) PlaybackFixture::show(app.player);
     });
     checks.action([&] { show_progress = true; });
     animate(1600, 720, "short output");
@@ -555,14 +562,14 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, voc::Ap
     animate(1600, 960, "restore output");
     checks.action([&] {
         show_progress = false;
-        app.clip_playing = false;
-        if (app.library.voices.empty()) { fail("缺少音色夹具"); return; }
-        if (!app.library.voices.front().usable()) fail("测试音色不可用，无法检查设为当前音色按钮");
-        app.select_voice(app.library.voices.front().dir);
+        app.player.stop();
+        if (app.voices.library.voices.empty()) { fail("缺少音色夹具"); return; }
+        if (!app.voices.library.voices.front().usable()) fail("测试音色不可用，无法检查设为当前音色按钮");
+        app.voices.select_voice(app.voices.library.voices.front().dir);
         main.get()->select_page(screen::Library);
     });
     checks.until("selected voice", 10, [&] {
-        return app.voice() && app.clip_path == path_join(app.voice()->dir, "source.wav") && app.clip.valid();
+        return app.voices.voice() && app.player.wave_path() == path_join(app.voices.voice()->dir, "source.wav") && app.player.clip().valid();
     });
     checks.action([&] { show_progress = true; });
     probe(Boundary::libraryWidth, "library width");
@@ -581,7 +588,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, voc::Ap
     // 只替换隔离夹具中的内存记录，保留同一选中目录，检查禁用与恢复后的真实命中状态。
     VoiceProfile available;
     checks.action([&] {
-        auto& voice = app.library.voices.front();
+        auto& voice = app.voices.library.voices.front();
         available = std::exchange(voice, VoiceProfile{});
         voice.dir = available.dir;
         voice.name = available.name;
@@ -589,12 +596,12 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, voc::Ap
     });
     checks.action([&] {
         verify_disabled("/libUse", "音色缺少模型");
-        app.library.voices.front() = std::move(available);
+        app.voices.library.voices.front() = std::move(available);
     });
     checks.action([&] {
         verify_actions({"/libUse"}, "音色恢复可用", 1.6f);
         show_progress = false;
-        app.clip_playing = false;
+        app.player.stop();
         main.get()->open(output_tools[0]);
     });
     animate(1600, 960, "restore after library");
@@ -656,7 +663,8 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, voc::Ap
 
 } // namespace
 
-bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::string& directory) {
+bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory) {
+    auto& app = *main.get();
     if (directory.empty() || !voc::ensure_directory(directory)) {
         std::cerr << "[voc] cannot create GUI screenshot directory\n";
         main.close();
@@ -670,9 +678,9 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::str
         auto* window = main.get();
         return app.catalog_ready() && window && window->ready();
     });
-    if (std::getenv("VOC_GUI_RESIZE_CHECK"))
+    if (!env_utf8("VOC_GUI_RESIZE_CHECK").empty())
         return run_resize_checks(checks, main, app, directory, passed);
-    const float original_scale = app.cfg.font_scale;
+    const float original_scale = app.prefs.cfg.font_scale;
     const float base_font = kDesignFontSize * original_scale * Mk::wg2::dpiScale();
     const float probe_scale = original_scale <= 1.2f ? original_scale * 1.25f : original_scale * 0.8f;
     checks.action([&, base_font] {
@@ -686,7 +694,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::str
     });
     // 关闭窗口尺寸自适应后，设置页的“界面缩放”仍须显式触发整体缩放并在重置后恢复。
     Mk::WindowLayout before_zoom{};
-    checks.action([&] { before_zoom = main.getWindow()->layoutState(); app.cfg.font_scale = probe_scale; });
+    checks.action([&] { before_zoom = main.getWindow()->layoutState(); app.prefs.cfg.font_scale = probe_scale; });
     checks.until("manual UI scale", 5, [&, probe_font = base_font * probe_scale / original_scale] {
         const float actual = main.getWindow()->fontSize();
         const auto bounds = main.getWindow()->clientSizeLimits();
@@ -697,7 +705,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::str
             size.width >= std::min(bounds.requested.width, bounds.available.width) &&
             size.height >= std::min(bounds.requested.height, bounds.available.height);
     });
-    checks.action([&] { app.cfg.font_scale = original_scale; });
+    checks.action([&] { app.prefs.cfg.font_scale = original_scale; });
     checks.until("manual UI scale reset", 5, [&, base_font] {
         return std::abs(main.getWindow()->fontSize() - base_font) <= 0.05f;
     });
@@ -707,74 +715,74 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::str
         const auto size = main.getWindow()->layoutState();
         return size.width == before_zoom.width && size.height == before_zoom.height;
     });
-    if (const char* manifest = std::getenv("VOC_GUI_ANNOTATION_LIST")) {
+    if (auto manifest = env_utf8("VOC_GUI_ANNOTATION_LIST"); !manifest.empty()) {
         // 在非默认缩放下开窗；同一标注会话还应跟随主窗恢复用户比例。
-        checks.action([&] { app.cfg.font_scale = probe_scale; });
+        checks.action([&] { app.prefs.cfg.font_scale = probe_scale; });
         checks.until("zoom before annotation", 5, [&] {
             return std::abs(main.getWindow()->fontSize() - base_font * probe_scale / original_scale) <= .05f;
         });
-        checks.action([&, list = std::string(manifest)] {
-            main.get()->pages().gsv.annotation_panel.open_review(list);
+        checks.action([&, list = std::move(manifest)] {
+            main.get()->panel<GsvPage>().annotation_panel.open_review(list);
             main.get()->select_page(screen::Gsv);
         });
         checks.action([&] { main.get()->select_page(screen::Studio); });
-        auto target = [&] { return main.get()->pages().gsv.annotation_panel.editor().preview_handle(); };
+        auto target = [&] { return main.get()->panel<GsvPage>().annotation_panel.editor().preview_handle(); };
         checks.until("annotation preview", 15, [target] { return target() != 0; });
         const auto annotation_scaled = [&] {
-            const auto size = main.get()->pages().gsv.annotation_panel.editor().preview_font_size();
+            const auto size = main.get()->panel<GsvPage>().annotation_panel.editor().preview_font_size();
             return std::abs(size - main.getWindow()->fontSize()) <= .05f;
         };
         checks.until("annotation initial zoom", 5, annotation_scaled);
-        checks.action([&] { app.cfg.font_scale = original_scale; });
+        checks.action([&] { app.prefs.cfg.font_scale = original_scale; });
         checks.until("annotation follow zoom", 5, [&, annotation_scaled] {
             return std::abs(main.getWindow()->fontSize() - base_font) <= .05f && annotation_scaled();
         });
         checks.action([&] { main.getWindow()->restoreLayout(before_zoom); });
         checks.shot("annotation", target);
-        if (std::getenv("VOC_GUI_ANNOTATION_EDITS")) {
+        if (!env_utf8("VOC_GUI_ANNOTATION_EDITS").empty()) {
             checks.until("annotation edits and close guard", 30, [&] {
-                return main.get()->pages().gsv.annotation_panel.editor().exercise();
+                return main.get()->panel<GsvPage>().annotation_panel.editor().exercise();
             });
             checks.shot("annotation-confirm", target);
         }
-        checks.action([&] { main.get()->pages().gsv.annotation_panel.editor().save_for_check(); });
+        checks.action([&] { main.get()->panel<GsvPage>().annotation_panel.editor().save_for_check(); });
         checks.until("annotation save", 10, [&] {
             auto* screen = main.get();
             if (!screen || !main.getWindow()) return false;
-            auto& panel = screen->pages().gsv.annotation_panel;
+            auto& panel = screen->panel<GsvPage>().annotation_panel;
             panel.poll({});
             return voc::path_exists(panel.saved_manifest()) && !panel.editor().busy();
         });
     }
-    if (std::getenv("VOC_GSV_AUTORUN")) {
-        checks.until("GSV", 150, [&] { return app.gsv.done || app.gsv.failed; });
-        checks.action([&] { passed = passed && app.gsv.done; });
+    if (!env_utf8("VOC_GSV_AUTORUN").empty()) {
+        checks.until("GSV", 150, [&] { return app.synthesis.gsv.done || app.synthesis.gsv.failed; });
+        checks.action([&] { passed = passed && app.synthesis.gsv.done; });
     }
-    if (std::getenv("VOC_RVC_AUTORUN")) {
-        checks.until("RVC", 120, [&] { return app.rvc.done || app.rvc.failed; });
-        checks.action([&] { passed = passed && app.rvc.done; });
+    if (!env_utf8("VOC_RVC_AUTORUN").empty()) {
+        checks.until("RVC", 120, [&] { return app.conversion.rvc.done || app.conversion.rvc.failed; });
+        checks.action([&] { passed = passed && app.conversion.rvc.done; });
     }
-    if (std::getenv("VOC_REALTIME_AUTORUN")) {
-        checks.until("realtime", 60, [&] { return app.realtime.ready || app.realtime.failed; });
-        checks.action([&] { passed = passed && app.realtime.ready; });
+    if (!env_utf8("VOC_REALTIME_AUTORUN").empty()) {
+        checks.until("realtime", 60, [&] { return app.live.realtime.ready || app.live.realtime.failed; });
+        checks.action([&] { passed = passed && app.live.realtime.ready; });
     }
     const auto open_editor = [&] { main.get()->select_page(screen::Slices); };
-    if (std::getenv("VOC_SLICE_WORKBENCH_CHECK")) {
+    if (!env_utf8("VOC_SLICE_WORKBENCH_CHECK").empty()) {
         checks.action(open_editor);
-        const bool analyze = std::getenv("VOC_SLICE_WORKBENCH_AUTORUN") != nullptr;
+        const bool analyze = !env_utf8("VOC_SLICE_WORKBENCH_AUTORUN").empty();
         const auto ready = [&, analyze] {
-            const auto& editor = main.get()->pages().editor;
+            const auto& editor = main.get()->panel<SliceWorkbenchPage>();
             return editor.can_edit && editor.project.valid() && !editor.project.cuts.empty() &&
-                (!analyze || (editor.autorun_started && !editor.was_analyzing));
+                (!analyze || (app.startup.autorun_started && !editor.was_analyzing));
         };
         checks.until("slice editor", analyze ? 600 : 30, [&, analyze, ready] {
-            const auto& editor = main.get()->pages().editor;
+            const auto& editor = main.get()->panel<SliceWorkbenchPage>();
             return ready() || !editor.last_error.empty() ||
-                (analyze && editor.autorun_started && editor.can_edit && !editor.was_analyzing &&
+                (analyze && app.startup.autorun_started && editor.can_edit && !editor.was_analyzing &&
                  !editor.audio_loading && !editor.preprocess_running && !editor.asr_running);
         });
         checks.action([&, ready] {
-            auto& editor = main.get()->pages().editor;
+            auto& editor = main.get()->panel<SliceWorkbenchPage>();
             if (!ready() || !editor.check_timeline(directory)) {
                 std::cerr << "[voc] slice timeline checks failed: " << editor.last_error << '\n';
                 main.close();
@@ -783,19 +791,19 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::str
             editor["swSheet"_id]["swControls"_id]["swReview"_id]["adjust"_id].onClick();
         });
         checks.shot("slice-adjust");
-        checks.action([&] { main.get()->pages().editor["swSheet"_id]["swControls"_id]["swEdit"_id]["discard"_id].onClick(); });
+        checks.action([&] { main.get()->panel<SliceWorkbenchPage>()["swSheet"_id]["swControls"_id]["swEdit"_id]["discard"_id].onClick(); });
     }
-    if (std::getenv("VOC_SLICE_WORKBENCH_EXPORT_DIR")) {
+    if (!env_utf8("VOC_SLICE_WORKBENCH_EXPORT_DIR").empty()) {
         checks.action(open_editor);
-        checks.until("slice export", 20, [&] { return main.get()->pages().editor.export_test_done; });
+        checks.until("slice export", 20, [&] { return app.startup.export_test_done; });
     }
     int workspace_output = -1;
     const auto content = [&]() -> auto& { return main.get()->window["body"_id]["content"_id]; };
     for (int page = 0; page < screen::Count; ++page) {
         checks.action([&, page] { main.get()->select_page(page); });
-        if (page == screen::Results && std::getenv("VOC_GUI_SELECT_RESULT")) {
+        if (page == screen::Results && !env_utf8("VOC_GUI_SELECT_RESULT").empty()) {
             checks.until("output preview", 10, [&] {
-                return app.result() && app.clip_path == app.selected_result && app.clip.valid();
+                return app.history.result() && app.player.wave_path() == app.history.selected_result && app.player.clip().valid();
             });
         }
         checks.shot("page" + std::to_string(page));
@@ -804,10 +812,10 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::str
     }
     // 在真实页面上编辑控件并切页，检查页簿保留的实例及局部交互状态。
     const auto search = [&]() -> auto& {
-        return main.get()->pages().library.root["libListCard"_id]["libCol"_id]["libSearchRow"_id]["libSearch"_id];
+        return main.get()->panel<LibraryPage>().root["libListCard"_id]["libCol"_id]["libSearchRow"_id]["libSearch"_id];
     };
     const auto log_auto = [&]() -> auto& {
-        return main.get()->pages().log.ui["logCol"_id]["logHead"_id]["logAuto"_id];
+        return main.get()->panel<LogPage>().ui["logCol"_id]["logHead"_id]["logAuto"_id];
     };
     checks.action([&] { main.get()->select_page(screen::Library); });
     checks.action([&] {
@@ -845,11 +853,11 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::str
     for (int tab = 1; tab <= 4; ++tab) {
         checks.action([&, tab] {
             main.get()->open(system_tools[1]);
-            main.get()->pages().settings["setTabs"_id].select(tab);
+            main.get()->panel<SettingsPage>()["setTabs"_id].select(tab);
         });
         checks.shot("settings-" + std::to_string(tab));
     }
-    checks.action([&] { main.get()->pages().settings["setTabs"_id].select(0); });
+    checks.action([&] { main.get()->panel<SettingsPage>()["setTabs"_id].select(0); });
     // 使用工作台的真实导航目标，覆盖共享同一个页面编号的工具。
     for (int index : {2, 3, 5}) {
         checks.action([&, index] { main.get()->open(rvc_tools[index]); });
@@ -877,8 +885,8 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::str
                 book.pageCount() != screen::Count || book.currentTitle() != leaf ||
                 book.nav().selected.get() != book.current.get() || !tools.current.get() || *tools.current.get() != tool ||
                 tools.count.get() != tool + 1 || !output.current;
-            const bool bad_list = std::getenv("VOC_GUI_OUTPUT_FIXTURE") &&
-                (!app.result() || app.result()->module != route.filter ||
+            const bool bad_list = !env_utf8("VOC_GUI_OUTPUT_FIXTURE").empty() &&
+                (!app.history.result() || app.history.result()->module != route.filter ||
                  !title.subtitle.starts_with(std::to_string(count) + " 个文件") ||
                  !main.get()->window["status"_id]["totals"_id].text.get().ends_with("输出 " + std::to_string(count)));
             if (bad_route || bad_list) {
@@ -897,23 +905,56 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::str
                std::string_view(content()["book"_id].currentTitle()) == "实时变声";
     });
     checks.action([&] { main.get()->open(longcat_tools[0]); });
+    // 只使用内存夹具。超出多行输入框容量的中文台词必须保留全文，短文本恢复编辑。
+    std::string saved_script, large_script;
+    const auto script_column = [&]() -> auto& {
+        return app.panel<StudioPage>()["studioLeft"_id]["scriptCard"_id]["scriptCol"_id];
+    };
     checks.action([&] {
-        main.get()->pages().studio["studioLeft"_id]["recentCard"_id]["recentCol"_id]
+        saved_script = app.prefs.cfg.script;
+        while (large_script.size() < studio_ui::script_capacity) large_script += "中文台词。";
+        app.prefs.cfg.script = large_script;
+    });
+    checks.until("full script preview", 5, [&] {
+        auto& col = script_column();
+        return app.prefs.cfg.script == large_script &&
+            Mk::wg2::widgetChrome(col["fullScript"_id]).shown() &&
+            !Mk::wg2::widgetChrome(col["scriptEditInput"_id]).shown() &&
+            col["fullScript"_id]["scriptContent"_id].text.get() == large_script;
+    });
+    checks.action([&] { app.prefs.cfg.script = "恢复编辑"; });
+    checks.until("script editing restored", 5, [&] {
+        auto& col = script_column();
+        return !Mk::wg2::widgetChrome(col["fullScript"_id]).shown() &&
+            Mk::wg2::widgetChrome(col["scriptEditInput"_id]).shown() &&
+            std::string_view(col["scriptEditInput"_id].c_str()) == "恢复编辑";
+    });
+    checks.action([&] { app.prefs.cfg.script = std::move(saved_script); });
+    checks.action([&] {
+        main.get()->panel<StudioPage>()["studioLeft"_id]["recentCard"_id]["recentCol"_id]
             ["recentHead"_id]["allResults"_id].onClick();
     });
     checks.shot("module-longcat");
     check_output(longcat_output, screen::Studio, "声音克隆", 4, 21);
     std::string remembered;
-    if (std::getenv("VOC_GUI_OUTPUT_FIXTURE")) {
+    if (!env_utf8("VOC_GUI_OUTPUT_FIXTURE").empty()) {
         checks.action([&] {
             auto& output = main.get()->module_output();
-            const auto clip = std::ranges::find(app.results, "clip-7.wav", &ResultItem::name);
-            if (!output.current || clip == app.results.end()) {
+            const auto clip = std::ranges::find(app.history.results, "clip-7.wav", &ResultItem::name);
+            if (!output.current || clip == app.history.results.end()) {
                 passed = false;
                 return;
             }
             remembered = clip->path;
-            app.select_result(remembered);
+            const auto previous = app.player.wave_path();
+            PlaybackFixture::show(app.player);
+            app.history.select_result(remembered);
+            if (previous.empty() || app.player.source() != previous || app.player.wave_path() != remembered ||
+                (previous != remembered && app.player.playing(remembered))) {
+                std::cerr << "[voc] changing selection changed the playing file\n";
+                passed = false;
+            }
+            app.player.stop();
             output.current->scroll = 64.f;
             output.current->restore_scroll = true;
         });
@@ -930,7 +971,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::str
         if (remembered.empty()) return true;
         // 等列表提交恢复请求，再等一帧读回 MKUI 已应用的位置。
         if (!state || state->restore_scroll || !std::exchange(submitted, true)) return false;
-        return state->scroll == 64.f && app.selected_result == remembered;
+        return state->scroll == 64.f && app.history.selected_result == remembered;
     });
     checks.action([&] { content()["book"_id].select(workspace_output); });
     checks.until("workspace output from sidebar", 5, [&] {
@@ -939,18 +980,18 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::str
     for (int tool = 0; tool <= static_cast<int>(GsvPage::DataTool::Prepare); ++tool) {
         checks.action([&, tool] {
             main.get()->open(gsv_tools[1]);
-            main.get()->pages().gsv.data_tool = static_cast<GsvPage::DataTool>(tool);
+            main.get()->panel<GsvPage>().data_tool = static_cast<GsvPage::DataTool>(tool);
         });
         checks.shot("gsv-data-" + std::to_string(tool));
     }
     checks.action([&] { main.get()->open(gsv_tools[2]); });
     checks.shot("gsv-training");
-    checks.action([&] { main.get()->select_page(screen::Studio); main.get()->pages().studio.compact_view = 1; });
+    checks.action([&] { main.get()->select_page(screen::Studio); main.get()->panel<StudioPage>().compact_view = 1; });
     checks.shot("page0-controls");
     // 部署样例故意只建空的龙猫模型目录。缺文件时应能直接进入对应的设置页。
-    if (std::getenv("VOC_GUI_SELECT_RESULT")) {
+    if (!env_utf8("VOC_GUI_SELECT_RESULT").empty()) {
         checks.action([&] {
-            auto& studio = main.get()->pages().studio;
+            auto& studio = main.get()->panel<StudioPage>();
             auto& load = studio["studioRight"_id]["runCard"_id]["runCol"_id]["modelRow"_id]["modelLoad"_id];
             if (load.label.get() != "模型设置") {
                 std::cerr << "[voc] missing model action unavailable\n";
@@ -960,7 +1001,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::str
             load.onClick();
         });
         checks.action([&] {
-            auto& tabs = main.get()->pages().settings["setTabs"_id];
+            auto& tabs = main.get()->panel<SettingsPage>()["setTabs"_id];
             if (main.get()->current_page() != screen::Settings || tabs.active.get() != 1) {
                 std::cerr << "[voc] model settings route failed\n";
                 passed = false;
@@ -970,19 +1011,19 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, voc::App& app, const std::str
         });
     }
     checks.action([&] {
-        main.get()->pages().studio["studioRight"_id]["studioControls"_id].select(1);
+        main.get()->panel<StudioPage>()["studioRight"_id]["studioControls"_id].select(1);
     });
     checks.shot("studio-output");
     checks.action([&] {
-        main.get()->pages().studio["studioRight"_id]["studioControls"_id].select(0);
-        main.get()->pages().studio.compact_view = 0;
-        app.cfg.light_theme = true;
+        main.get()->panel<StudioPage>()["studioRight"_id]["studioControls"_id].select(0);
+        main.get()->panel<StudioPage>().compact_view = 0;
+        app.prefs.cfg.light_theme = true;
     });
     checks.shot("page0-light");
     checks.action([&] { main.get()->select_page(screen::Settings); });
     checks.shot("page4-light");
     checks.action([&] {
-        app.cfg.light_theme = false;
+        app.prefs.cfg.light_theme = false;
         main.get()->select_page(screen::Studio);
         main.get()->show_help();
     });

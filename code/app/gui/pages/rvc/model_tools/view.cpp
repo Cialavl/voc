@@ -1,5 +1,5 @@
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 voc::App::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 voc::RvcConversion::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
@@ -81,7 +81,7 @@ std::string default_tool_output(const std::string& output_dir, const std::string
 
 void RvcPage::setup_model_tools() {
 	auto& tools = ui["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcParamsCol"_id]["rvcTabTools"_id]["rvcToolTabWrap"_id]["rvcToolScroll"_id]["rvcToolCol"_id];
-	auto& a = workflows;
+	auto& a = *service_;
 	auto& merge_group = tools["rvcMergeGroup"_id];
 	auto& merge_body = merge_group["rvcMergeToolBody"_id];
 	auto& extract_group = tools["rvcExtractGroup"_id];
@@ -116,13 +116,13 @@ void RvcPage::setup_model_tools() {
 	const auto select_extract_source = [this, &a](const std::string& path) {
 		tool_extract_model_ = path;
 		if (tool_extract_out_.empty())
-			tool_extract_out_ = default_tool_output(a.cfg.rvc_model_output_dir(), path, "_small");
+			tool_extract_out_ = default_tool_output(a.settings.cfg.rvc_model_output_dir(), path, "_small");
 		const auto hints = extract_options_from_log(path);
 		if (hints) {
 			tool_sr_index_ = hints->sample_rate_index;
 			tool_f0_index_ = hints->f0_index;
 			tool_version_index_ = hints->version_index;
-			a.toast("已从 train.log 填入提取参数");
+			a.settings.feedback.toast("已从 train.log 填入提取参数");
 		}
 		return hints.has_value();
 	};
@@ -134,22 +134,22 @@ void RvcPage::setup_model_tools() {
 	};
 	tool_a.showOpen = false;
 	tool_a.onBrowse = [this, &a, select_extract_source] {
-		dialogs.pick_file(
+		files_->pick_file(
 			[this, &a, select_extract_source](const std::string& path) {
 				if (path.empty()) return;
 				if (path_extension(path) != ".pth") {
-					a.toast("请选择 .pth 模型");
+					a.settings.feedback.toast("请选择 .pth 模型");
 					return;
 				}
 				tool_model_a_ = path;
 				const bool filled = tool_extract_model_.empty() && select_extract_source(path);
 				if (tool_merge_out_.empty())
-					tool_merge_out_ = default_tool_output(a.cfg.rvc_model_output_dir(), path, "_merged");
+					tool_merge_out_ = default_tool_output(a.settings.cfg.rvc_model_output_dir(), path, "_merged");
 				if (tool_extract_out_.empty())
-					tool_extract_out_ = default_tool_output(a.cfg.rvc_model_output_dir(), path, "_small");
+					tool_extract_out_ = default_tool_output(a.settings.cfg.rvc_model_output_dir(), path, "_small");
 				if (tool_info_out_.empty())
-					tool_info_out_ = default_tool_output(a.cfg.rvc_model_output_dir(), path, "_info");
-				if (!filled) a.toast("模型 A 已选择");
+					tool_info_out_ = default_tool_output(a.settings.cfg.rvc_model_output_dir(), path, "_info");
+				if (!filled) a.settings.feedback.toast("模型 A 已选择");
 			},
 			"选择模型 A（.pth）", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
 	};
@@ -161,17 +161,17 @@ void RvcPage::setup_model_tools() {
 	};
 	tool_b.showOpen = false;
 	tool_b.onBrowse = [this, &a] {
-		dialogs.pick_file(
+		files_->pick_file(
 			[this, &a](const std::string& path) {
 				if (path.empty()) return;
 				if (path_extension(path) != ".pth") {
-					a.toast("请选择 .pth 模型");
+					a.settings.feedback.toast("请选择 .pth 模型");
 					return;
 				}
 				tool_model_b_ = path;
 				if (tool_merge_out_.empty())
-					tool_merge_out_ = default_tool_output(a.cfg.rvc_model_output_dir(), path, "_merged");
-				a.toast("模型 B 已选择");
+					tool_merge_out_ = default_tool_output(a.settings.cfg.rvc_model_output_dir(), path, "_merged");
+				a.settings.feedback.toast("模型 B 已选择");
 			},
 			"选择模型 B（.pth）", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
 	};
@@ -248,14 +248,14 @@ void RvcPage::setup_model_tools() {
 	};
 	extract_model.showOpen = false;
 	extract_model.onBrowse = [this, &a, select_extract_source] {
-		dialogs.pick_file(
+		files_->pick_file(
 			[&a, select_extract_source](const std::string& path) {
 				if (path.empty()) return;
 				if (path_extension(path) != ".pth") {
-					a.toast("请选择 .pth 模型");
+					a.settings.feedback.toast("请选择 .pth 模型");
 					return;
 				}
-				if (!select_extract_source(path)) a.toast("提取源模型已选择");
+				if (!select_extract_source(path)) a.settings.feedback.toast("提取源模型已选择");
 			},
 			"选择提取源模型（.pth）", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
 	};
@@ -325,7 +325,7 @@ void RvcPage::setup_model_tools() {
 		options.version = tool_version_option(tool_merge_version_index_);
 		options.info = tool_merge_info_;
 		options.force = tool_force_;
-		a.start_rvc_model_tool(std::move(options));
+		a.tools.start_rvc_model_tool(std::move(options));
 	});
 	tool_actions["rvcToolExtractRun"_id].onClick([this, &a] {
 		RvcModelToolOptions options;
@@ -339,9 +339,9 @@ void RvcPage::setup_model_tools() {
 		options.info = tool_extract_info_;   // 空 = 官方默认「从训练检查点提取的模型」
 		options.half = !tool_extract_no_half_;   // 官方固定 half；no-half 仅调试
 		options.force = tool_force_;
-		a.start_rvc_model_tool(std::move(options));
+		a.tools.start_rvc_model_tool(std::move(options));
 	});
-	tool_actions["rvcToolCancel"_id].onClick([&a] { a.cancel_rvc_model_tool(); });
+	tool_actions["rvcToolCancel"_id].onClick([&a] { a.tools.cancel_rvc_model_tool(); });
 
 	auto& description = info_body["rvcToolInfo"_id];
 	description.placeholder = "新的模型说明";
@@ -354,7 +354,7 @@ void RvcPage::setup_model_tools() {
 		RvcModelToolOptions options;
 		options.kind = RvcModelToolKind::ShowInfo;
 		options.model_a = tool_model_a_;
-		a.start_rvc_model_tool(std::move(options));
+		a.tools.start_rvc_model_tool(std::move(options));
 	});
 	info_actions["rvcToolChangeInfo"_id].onClick([this, &a] {
 		RvcModelToolOptions options;
@@ -363,7 +363,7 @@ void RvcPage::setup_model_tools() {
 		options.output = tool_info_out_;
 		options.info = tool_info_;
 		options.force = tool_force_;
-		a.start_rvc_model_tool(std::move(options));
+		a.tools.start_rvc_model_tool(std::move(options));
 	});
 }
 

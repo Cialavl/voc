@@ -1,5 +1,6 @@
 export module voc.gui.pages.gsv.training.page_gsv_training;
 import std;
+export import voc.workflows.gsv;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
 export import gsv;
@@ -92,18 +93,16 @@ inline auto layout() {
 } // namespace gsv_training_ui
 
 struct GsvTrainingPanel {
-    GsvTrainingPanel(voc::App& app) : app_(app) {}
+    GsvTrainingPanel(voc::GsvSynthesis& app) : synthesis_(app) {}
     Mk::View<GsvTrainingPanel> ui;
     auto layout() { return gsv_training_ui::layout(); }
-    void connect(DialogService& dialogs) {
-        ready_ = ui.events().on<WorkspaceReady>([this, &dialogs](const auto&) { configure(dialogs); });
-    }
-    void draw(const Rect& rect, const std::string& suggested_dataset);
+    void connect(DialogService& dialogs);
+    void refresh(const Rect& rect, const std::string& suggested_dataset);
 
 private:
-    void configure(DialogService& dialogs);
+    void load_defaults();
     Mk::EventSubscription ready_;
-    voc::App& app_;
+    voc::GsvSynthesis& synthesis_;
     std::string checkpoint_name_, weights_name_;
 
     struct Parameters {

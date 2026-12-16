@@ -1,5 +1,5 @@
 // RVC 实时变声页：参数/设备编辑（左卡）+ 运行状态统计（右卡）。
-// 引擎与线程在 src/audio/realtime_host（voc::App::start_realtime / poll_realtime 驱动）。
+// 引擎与线程在 src/audio/realtime_host（voc::RealtimeConversion::start_realtime / poll_realtime 驱动）。
 //
 // 布局约定（与其它页一致）：控件是持久化静态树，卡片内用 ScrollArea；
 // 行内控件通过 静态 ID 下标 逐层取；数值滑条绑定 AppConfig 字段或页面 shadow。
@@ -50,16 +50,33 @@ int RealtimePage::preferred_index(const std::vector<std::string>& items,
 }
 
 
-void RealtimePage::configure() {
-	auto& a = workflows;
+void RealtimePage::load_defaults() {
+	auto& a = *service_;
 
 	// 数值 shadow（cfg 里是 double，滑条绑定 float）
-	block_time_ = static_cast<float>(a.cfg.rt_block_time);
-	crossfade_ = static_cast<float>(a.cfg.rt_crossfade);
-	extra_time_ = static_cast<float>(a.cfg.rt_extra_time);
-	applied_exclusive_ = a.cfg.rt_wasapi_exclusive;
+	block_time_ = static_cast<float>(a.settings.cfg.rt_block_time);
+	crossfade_ = static_cast<float>(a.settings.cfg.rt_crossfade);
+	extra_time_ = static_cast<float>(a.settings.cfg.rt_extra_time);
+	applied_exclusive_ = a.settings.cfg.rt_wasapi_exclusive;
+    hostapi_items_ = {a.settings.cfg.rt_hostapi};
+    hostapi_ptrs_ = {hostapi_items_.front().c_str()};
+    sr_mode_index_ = a.settings.cfg.rt_sr_mode == 1 ? 1 : 0;
+    applied_sr_mode_ = sr_mode_index_;
+    f0_index_ = std::clamp(a.settings.cfg.rt_f0_method, 0, 2);
+    applied_f0_ = f0_index_;
+    mode_index_ = a.settings.cfg.rt_mode == 1 ? 1 : 0;
+    applied_mode_ = mode_index_;
+}
 
-	ui.root().marginX = 0.0f;
+void RealtimePage::connect(RealtimeConversion& service, DialogService& files) {
+    service_ = &service;
+    files_ = &files;
+    ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { load_defaults(); });
+    active_ = ui.events().on<ActivePage>([this](const auto& page) {
+        if (page.destination == destination) refresh();
+    });
+    auto& a = *service_;
+    ui.root().marginX = 0.0f;
 	ui.root().marginY = 0.0f;
 	setStretch(ui["rtParamsCard"_id], 1.0f);
 
@@ -79,36 +96,36 @@ void RealtimePage::configure() {
 		auto& model = col["rtModel"_id];
 		model.label = "RVC 模型（.pth）";
 		model.valueFn = [&a] {
-			const std::string& path = a.cfg.rt_model.empty() ? a.cfg.rvc_model : a.cfg.rt_model;
+			const std::string& path = a.settings.cfg.rt_model.empty() ? a.settings.cfg.rvc_model : a.settings.cfg.rt_model;
 			if (path.empty()) return std::string("（未设置）");
-			return a.cfg.rt_model.empty() ? path + "（沿用变声页）" : path;
+			return a.settings.cfg.rt_model.empty() ? path + "（沿用变声页）" : path;
 		};
 		model.showOpen = false;
 		model.onBrowse = [this, &a] {
-			dialogs.pick_file([&a](const std::string& path) {
+			files_->pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
 				if (path_extension(path) != ".pth") {
-					a.toast("请选择 .pth 模型");
+					a.settings.feedback.toast("请选择 .pth 模型");
 					return;
 				}
-				a.cfg.rt_model = path;
-				a.dirty_settings = true;
-				a.toast("实时变声模型已选择");
+				a.settings.cfg.rt_model = path;
+				a.settings.dirty_settings = true;
+				a.settings.feedback.toast("实时变声模型已选择");
 			}, "选择实时变声 RVC 模型", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
 		};
 
 		auto& index = col["rtIndex"_id];
 		index.label = "索引 .index（留空 = 自动匹配 added 索引）";
 		index.valueFn = [&a] {
-			return a.cfg.rt_index.empty() ? std::string("（自动匹配）") : a.cfg.rt_index;
+			return a.settings.cfg.rt_index.empty() ? std::string("（自动匹配）") : a.settings.cfg.rt_index;
 		};
 		index.showOpen = false;
 		index.onBrowse = [this, &a] {
-			dialogs.pick_file([&a](const std::string& path) {
+			files_->pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
-				a.cfg.rt_index = path;
-				a.dirty_settings = true;
-				a.toast("实时变声索引已选择");
+				a.settings.cfg.rt_index = path;
+				a.settings.dirty_settings = true;
+				a.settings.feedback.toast("实时变声索引已选择");
 			}, "选择实时变声 RVC 索引", {{"faiss 索引", "*.index"}, {"所有文件", "*.*"}});
 		};
 
@@ -116,8 +133,6 @@ void RealtimePage::configure() {
 		audio_title.title = "音频设备";
 		audio_title.subtitle = "选择音频接口、输入和输出设备";
 
-		hostapi_items_ = {a.cfg.rt_hostapi};
-        hostapi_ptrs_ = {hostapi_items_.front().c_str()};
 		col["rtHostapiLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		auto& hostapi = col["rtHostapi"_id];
 		hostapi.name = "";
@@ -128,8 +143,8 @@ void RealtimePage::configure() {
 
 		auto& exclusive = col["rtExclusive"_id];
 		exclusive.name = "独占 WASAPI 设备（官方 sd.WasapiSettings(exclusive=True)）";
-		exclusive.checked = &a.cfg.rt_wasapi_exclusive;
-		exclusive.onChange = [&a](bool) { a.dirty_settings = true; };
+		exclusive.checked = &a.settings.cfg.rt_wasapi_exclusive;
+		exclusive.onChange = [&a](bool) { a.settings.dirty_settings = true; };
 
 		col["rtInputLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		auto& input = col["rtInput"_id];
@@ -146,8 +161,6 @@ void RealtimePage::configure() {
 		reload.onClick([this] { reload_devices(true); });
 
 		col["rtSrLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-		sr_mode_index_ = a.cfg.rt_sr_mode == 1 ? 1 : 0;
-		applied_sr_mode_ = sr_mode_index_;
 		auto& sr_mode = col["rtSrMode"_id];
 		sr_mode.name = "";
 		sr_mode.current = &sr_mode_index_;
@@ -164,35 +177,35 @@ void RealtimePage::configure() {
 		threshold_head["rtThresholdValue"_id].textColor = mk::ColorSlot::TextDisabled;
 		threshold_head["rtThresholdValue"_id].textFn = [&a] {
 			char buffer[16];
-			std::snprintf(buffer, sizeof(buffer), "%.0f", static_cast<double>(a.cfg.rt_threshold));
+			std::snprintf(buffer, sizeof(buffer), "%.0f", static_cast<double>(a.settings.cfg.rt_threshold));
 			return std::string(buffer);
 		};
 		{
 			auto& slider = col["rtThreshold"_id];
 			slider.name = "";
 			slider.hideValue = true;
-			slider.value = &a.cfg.rt_threshold;
+			slider.value = &a.settings.cfg.rt_threshold;
 			slider.mn = -60.0f;
 			slider.mx = 0.0f;
 			slider.format = "%.0f";
-			slider.onChange = [&a](const float&) { a.dirty_settings = true; };
+			slider.onChange = [&a](const float&) { a.settings.dirty_settings = true; };
 		}
 
 		auto& pitch_head = col["rtPitchHead"_id];
 		pitch_head["rtPitchLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		pitch_head["rtPitchValue"_id].textColor = mk::ColorSlot::TextDisabled;
 		pitch_head["rtPitchValue"_id].textFn = [&a] {
-			return std::string(a.cfg.rt_pitch > 0 ? "+" : "") + std::to_string(a.cfg.rt_pitch);
+			return std::string(a.settings.cfg.rt_pitch > 0 ? "+" : "") + std::to_string(a.settings.cfg.rt_pitch);
 		};
 		{
 			auto& slider = col["rtPitch"_id];
 			slider.name = "";
 			slider.hideValue = true;
-			slider.value = &a.cfg.rt_pitch;
+			slider.value = &a.settings.cfg.rt_pitch;
 			slider.mn = -16;
 			slider.mx = 16;
 			slider.format = "%d";
-			slider.onChange = [&a](const std::int32_t&) { a.dirty_settings = true; };
+			slider.onChange = [&a](const std::int32_t&) { a.settings.dirty_settings = true; };
 		}
 
 		auto& formant_head = col["rtFormantHead"_id];
@@ -200,18 +213,18 @@ void RealtimePage::configure() {
 		formant_head["rtFormantValue"_id].textColor = mk::ColorSlot::TextDisabled;
 		formant_head["rtFormantValue"_id].textFn = [&a] {
 			char buffer[16];
-			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(a.cfg.rt_formant));
+			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(a.settings.cfg.rt_formant));
 			return std::string(buffer);
 		};
 		{
 			auto& slider = col["rtFormant"_id];
 			slider.name = "";
 			slider.hideValue = true;
-			slider.value = &a.cfg.rt_formant;
+			slider.value = &a.settings.cfg.rt_formant;
 			slider.mn = -2.0f;
 			slider.mx = 2.0f;
 			slider.format = "%.2f";
-			slider.onChange = [&a](const float&) { a.dirty_settings = true; };
+			slider.onChange = [&a](const float&) { a.settings.dirty_settings = true; };
 		}
 
 		auto& index_head = col["rtIndexRateHead"_id];
@@ -219,18 +232,18 @@ void RealtimePage::configure() {
 		index_head["rtIndexRateValue"_id].textColor = mk::ColorSlot::TextDisabled;
 		index_head["rtIndexRateValue"_id].textFn = [&a] {
 			char buffer[16];
-			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(a.cfg.rt_index_rate));
+			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(a.settings.cfg.rt_index_rate));
 			return std::string(buffer);
 		};
 		{
 			auto& slider = col["rtIndexRate"_id];
 			slider.name = "";
 			slider.hideValue = true;
-			slider.value = &a.cfg.rt_index_rate;
+			slider.value = &a.settings.cfg.rt_index_rate;
 			slider.mn = 0.0f;
 			slider.mx = 1.0f;
 			slider.format = "%.2f";
-			slider.onChange = [&a](const float&) { a.dirty_settings = true; };
+			slider.onChange = [&a](const float&) { a.settings.dirty_settings = true; };
 		}
 
 		auto& rms_head = col["rtRmsHead"_id];
@@ -238,23 +251,21 @@ void RealtimePage::configure() {
 		rms_head["rtRmsValue"_id].textColor = mk::ColorSlot::TextDisabled;
 		rms_head["rtRmsValue"_id].textFn = [&a] {
 			char buffer[16];
-			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(a.cfg.rt_rms_mix));
+			std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(a.settings.cfg.rt_rms_mix));
 			return std::string(buffer);
 		};
 		{
 			auto& slider = col["rtRmsMix"_id];
 			slider.name = "";
 			slider.hideValue = true;
-			slider.value = &a.cfg.rt_rms_mix;
+			slider.value = &a.settings.cfg.rt_rms_mix;
 			slider.mn = 0.0f;
 			slider.mx = 1.0f;
 			slider.format = "%.2f";
-			slider.onChange = [&a](const float&) { a.dirty_settings = true; };
+			slider.onChange = [&a](const float&) { a.settings.dirty_settings = true; };
 		}
 
 		col["rtF0Label"_id].textColor = mk::ColorSlot::TextDisabled;
-		f0_index_ = std::clamp(a.cfg.rt_f0_method, 0, 2);
-		applied_f0_ = f0_index_;
 		auto& f0 = col["rtF0"_id];
 		f0.name = "";
 		f0.current = &f0_index_;
@@ -282,8 +293,8 @@ void RealtimePage::configure() {
 			slider.mx = 1.5f;
 			slider.format = "%.2f";
 			slider.onChange = [this, &a](const float& value) {
-				a.cfg.rt_block_time = static_cast<double>(value);
-				a.dirty_settings = true;
+				a.settings.cfg.rt_block_time = static_cast<double>(value);
+				a.settings.dirty_settings = true;
 			};
 		}
 
@@ -304,8 +315,8 @@ void RealtimePage::configure() {
 			slider.mx = 0.15f;
 			slider.format = "%.2f";
 			slider.onChange = [this, &a](const float& value) {
-				a.cfg.rt_crossfade = static_cast<double>(value);
-				a.dirty_settings = true;
+				a.settings.cfg.rt_crossfade = static_cast<double>(value);
+				a.settings.dirty_settings = true;
 			};
 		}
 
@@ -326,8 +337,8 @@ void RealtimePage::configure() {
 			slider.mx = 5.0f;
 			slider.format = "%.2f";
 			slider.onChange = [this, &a](const float& value) {
-				a.cfg.rt_extra_time = static_cast<double>(value);
-				a.dirty_settings = true;
+				a.settings.cfg.rt_extra_time = static_cast<double>(value);
+				a.settings.dirty_settings = true;
 			};
 		}
 
@@ -336,12 +347,12 @@ void RealtimePage::configure() {
 			setStretch(denoise_row["rtDenoiseGrow"_id], 1.0f);
 			auto& i_denoise = denoise_row["rtIDenoise"_id];
 			i_denoise.name = "输入降噪（TorchGate）";
-			i_denoise.checked = &a.cfg.rt_i_noise_reduce;
-			i_denoise.onChange = [&a](bool) { a.dirty_settings = true; };
+			i_denoise.checked = &a.settings.cfg.rt_i_noise_reduce;
+			i_denoise.onChange = [&a](bool) { a.settings.dirty_settings = true; };
 			auto& o_denoise = denoise_row["rtODenoise"_id];
 			o_denoise.name = "输出降噪（TorchGate）";
-			o_denoise.checked = &a.cfg.rt_o_noise_reduce;
-			o_denoise.onChange = [&a](bool) { a.dirty_settings = true; };
+			o_denoise.checked = &a.settings.cfg.rt_o_noise_reduce;
+			o_denoise.onChange = [&a](bool) { a.settings.dirty_settings = true; };
 		}
 
 		auto& run_title = col["rtRunTitle"_id];
@@ -349,8 +360,6 @@ void RealtimePage::configure() {
 		run_title.subtitle = "开始/停止会加载或释放模型与设备（首次加载约 1~3 秒）";
 
 		col["rtModeLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-		mode_index_ = a.cfg.rt_mode == 1 ? 1 : 0;
-		applied_mode_ = mode_index_;
 		auto& mode = col["rtMode"_id];
 		mode.name = "";
 		mode.current = &mode_index_;
@@ -378,7 +387,7 @@ void RealtimePage::configure() {
 void RealtimePage::reload_devices(bool refresh) {
 	(void)refresh;
 	const std::string host = hostapi_items_.empty()
-		? workflows.cfg.rt_hostapi
+		? service_->settings.cfg.rt_hostapi
 		: hostapi_items_[static_cast<std::size_t>(std::clamp(hostapi_index_, 0,
 			static_cast<int>(hostapi_items_.size()) - 1))];
     device_scan_pending_ = true;
@@ -394,9 +403,9 @@ void RealtimePage::poll_devices() {
     devices_loaded_ = true;
     if (!done->first) { devices_error_ = "设备枚举失败"; return; }
     hostapi_items_ = std::move(done->first->first);
-    auto saved = std::ranges::find(hostapi_items_, workflows.cfg.rt_hostapi);
+    auto saved = std::ranges::find(hostapi_items_, service_->settings.cfg.rt_hostapi);
     if (saved == hostapi_items_.end()) {
-        hostapi_items_.push_back(workflows.cfg.rt_hostapi);
+        hostapi_items_.push_back(service_->settings.cfg.rt_hostapi);
         saved = std::prev(hostapi_items_.end());
     }
     applied_hostapi_ = hostapi_index_ = static_cast<int>(saved - hostapi_items_.begin());
@@ -412,8 +421,8 @@ void RealtimePage::poll_devices() {
     };
     populate(devices_.inputs, input_items_, input_ptrs_);
     populate(devices_.outputs, output_items_, output_ptrs_);
-	input_index_ = preferred_index(input_items_, input_ptrs_, workflows.cfg.rt_input_device, devices_.default_input_name);
-	output_index_ = preferred_index(output_items_, output_ptrs_, workflows.cfg.rt_output_device, devices_.default_output_name);
+	input_index_ = preferred_index(input_items_, input_ptrs_, service_->settings.cfg.rt_input_device, devices_.default_input_name);
+	output_index_ = preferred_index(output_items_, output_ptrs_, service_->settings.cfg.rt_output_device, devices_.default_output_name);
 	applied_input_ = -1;
 	applied_output_ = -1;
 }
@@ -423,9 +432,9 @@ void RealtimePage::apply_device_choices() {
 	if (!hostapi_items_.empty()) {
 		const int index = std::clamp(hostapi_index_, 0, static_cast<int>(hostapi_items_.size()) - 1);
 		if (applied_hostapi_ != index) {
-			workflows.cfg.rt_hostapi = hostapi_items_[static_cast<std::size_t>(index)];
+			service_->settings.cfg.rt_hostapi = hostapi_items_[static_cast<std::size_t>(index)];
 			applied_hostapi_ = index;
-            workflows.dirty_settings = true;
+            service_->settings.dirty_settings = true;
             reload_devices(true);
             return;
 		}
@@ -433,7 +442,7 @@ void RealtimePage::apply_device_choices() {
 	if (!device_scan_pending_ && !devices_.inputs.empty()) {
 		const int index = std::clamp(input_index_, 0, static_cast<int>(devices_.inputs.size()) - 1);
 		if (applied_input_ != index) {
-			workflows.cfg.rt_input_device = devices_.inputs[static_cast<std::size_t>(index)].name;
+			service_->settings.cfg.rt_input_device = devices_.inputs[static_cast<std::size_t>(index)].name;
 			applied_input_ = index;
 			dirty = true;
 		}
@@ -441,16 +450,16 @@ void RealtimePage::apply_device_choices() {
 	if (!device_scan_pending_ && !devices_.outputs.empty()) {
 		const int index = std::clamp(output_index_, 0, static_cast<int>(devices_.outputs.size()) - 1);
 		if (applied_output_ != index) {
-			workflows.cfg.rt_output_device = devices_.outputs[static_cast<std::size_t>(index)].name;
+			service_->settings.cfg.rt_output_device = devices_.outputs[static_cast<std::size_t>(index)].name;
 			applied_output_ = index;
 			dirty = true;
 		}
 	}
-	if (dirty) workflows.dirty_settings = true;
+	if (dirty) service_->settings.dirty_settings = true;
 }
 
-void RealtimePage::refresh(float height) {
-	voc::App& a = workflows;
+void RealtimePage::refresh() {
+	voc::RealtimeConversion& a = *service_;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 	const bool running = a.realtime.running || a.realtime.loading;
@@ -461,7 +470,9 @@ void RealtimePage::refresh(float height) {
 	auto& paramsCard = ui["rtParamsCard"_id];
 	style_card(paramsCard, fs);
 	auto& scroll = paramsCard["rtParamsBody"_id]["rtParamsRoot"_id]["rtParamsScroll"_id];
-	scroll.height = std::max(fs * 3.f, height - fs * 5.5f);
+	scroll.height = fs * 3.f;
+    setStretch(ui.find("rtParamsRoot"_id), 1.f);
+    setStretch(scroll, 1.f);
 	scroll.border = false;
 	scroll.padding = Vec2{fs * 0.45f, fs * 0.45f};
 	scroll.spacing = fs * 0.30f;
@@ -490,7 +501,7 @@ void RealtimePage::refresh(float height) {
 		char info[160];
 		std::snprintf(info, sizeof(info), "设备默认采样率 %s · 采样率类型：%s",
 			format_rate(device_rate).c_str(),
-			a.cfg.rt_sr_mode == 1 ? "设备采样率" : "模型采样率");
+			a.settings.cfg.rt_sr_mode == 1 ? "设备采样率" : "模型采样率");
 		col["rtSrInfo"_id].text = device_scan_pending_ ? "正在枚举音频设备…" : devices_error_.empty() ? info : ("设备列表： " + devices_error_);
 	}
 
@@ -518,7 +529,7 @@ void RealtimePage::refresh(float height) {
 		style_action_row(actions, fs);
 		auto& start = actions["rtStart"_id];
 		start.label = a.realtime.loading ? "启动中…" : "开始实时变声";
-		setEnabled(start, !running && !device_scan_pending_ && a.realtime_can_run());
+		setEnabled(start, !running && !device_scan_pending_ && a.available());
 		apply_button_style(start, style_primary(p, fs), fs);
 		auto& stop = actions["rtStop"_id];
 		stop.label = "停止";
@@ -529,23 +540,23 @@ void RealtimePage::refresh(float height) {
 	// —— Combo/勾选 → cfg（Combo 无 onChange，用 shadow 比较）——
 	apply_device_choices();
 	if (sr_mode_index_ != applied_sr_mode_) {
-		a.cfg.rt_sr_mode = sr_mode_index_ == 1 ? 1 : 0;
+		a.settings.cfg.rt_sr_mode = sr_mode_index_ == 1 ? 1 : 0;
 		applied_sr_mode_ = sr_mode_index_;
-		a.dirty_settings = true;
+		a.settings.dirty_settings = true;
 	}
 	if (f0_index_ != applied_f0_) {
-		a.cfg.rt_f0_method = std::clamp(f0_index_, 0, 2);
+		a.settings.cfg.rt_f0_method = std::clamp(f0_index_, 0, 2);
 		applied_f0_ = f0_index_;
-		a.dirty_settings = true;
+		a.settings.dirty_settings = true;
 	}
 	if (mode_index_ != applied_mode_) {
-		a.cfg.rt_mode = mode_index_ == 1 ? 1 : 0;
+		a.settings.cfg.rt_mode = mode_index_ == 1 ? 1 : 0;
 		applied_mode_ = mode_index_;
-		a.dirty_settings = true;
+		a.settings.dirty_settings = true;
 	}
-	if (a.cfg.rt_wasapi_exclusive != applied_exclusive_) {
-		applied_exclusive_ = a.cfg.rt_wasapi_exclusive;
-		a.dirty_settings = true;
+	if (a.settings.cfg.rt_wasapi_exclusive != applied_exclusive_) {
+		applied_exclusive_ = a.settings.cfg.rt_wasapi_exclusive;
+		a.settings.dirty_settings = true;
 	}
 
 }

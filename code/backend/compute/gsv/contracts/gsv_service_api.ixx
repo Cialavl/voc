@@ -384,6 +384,7 @@ class Runner {
 public:
     Runner();
     ~Runner();
+    void set_completion_signal(std::move_only_function<void() noexcept> signal);
     Runner(const Runner&) = delete;
     Runner& operator=(const Runner&) = delete;
 

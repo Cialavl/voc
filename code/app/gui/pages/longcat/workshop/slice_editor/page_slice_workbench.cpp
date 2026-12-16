@@ -42,17 +42,14 @@ std::optional<std::int64_t> read_position(std::string_view text) {
 }
 
 
-void SliceWorkbenchPage::configure() {
-    auto& a = workflows;
-    raw_dir = a.slice_input.empty() ? a.cfg.raw_dir : a.slice_input;
-    output_dir = a.slice_output.empty() ? path_join(path_join(a.cfg.output_dir, "longcat"), "slices") : a.slice_output;
-    if (const char* value = std::getenv("VOC_SLICE_WORKBENCH_RAW"); value && *value) raw_dir = value;
-    if (const char* value = std::getenv("VOC_SLICE_WORKBENCH_OUT"); value && *value) output_dir = value;
-    if (const char* value = std::getenv("VOC_SLICE_WORKBENCH_FORCE_ASR"); value && *value && std::string_view(value) != "0") force_asr = true;
-    if (const char* value = std::getenv("VOC_SLICE_WORKBENCH_UVR"); value && *value && std::string_view(value) != "0") use_uvr = true;
-    if (const char* value = std::getenv("VOC_SLICE_WORKBENCH_DENOISE"); value && *value && std::string_view(value) != "0") use_denoise = true;
+void SliceWorkbenchPage::load_defaults() {
+    if (raw_dir.empty()) raw_dir = workshop.settings.cfg.raw_dir;
+    if (output_dir.empty()) output_dir = path_join(workshop.settings.cfg.output_dir, "longcat/slices");
+    denoise_weight = AppConfig::auto_denoise_model(workshop.settings.cfg.gsv_root);
     rescan_characters();
+}
 
+void SliceWorkbenchPage::init() {
     root.border = false;
     root.padding = {0.f, 0.f};
     auto& controls = root["swSheet"_id]["swControls"_id];
@@ -69,7 +66,6 @@ void SliceWorkbenchPage::configure() {
         dialogs.pick_folder([this](const std::string& path) {
             if (path.empty()) return;
             raw_dir = path;
-            workflows.slice_input = path;
             rescan_characters();
             character.clear();
             character_index = 0;
@@ -87,7 +83,6 @@ void SliceWorkbenchPage::configure() {
         dialogs.pick_folder([this](const std::string& path) {
             if (path.empty()) return;
             output_dir = path;
-            workflows.slice_output = path;
         }, "选择切片输出目录");
     };
 
@@ -124,7 +119,6 @@ void SliceWorkbenchPage::configure() {
     device.items = kPreDevices;
     device.count = 3;
 
-    denoise_weight = AppConfig::auto_denoise_model(a.cfg.gsv_root);
     auto& denoise_row = controls["swDenoiseWeight"_id];
     denoise_row.label = "降噪权重（FRCRN）";
     denoise_row.compact = true;
@@ -134,7 +128,7 @@ void SliceWorkbenchPage::configure() {
         dialogs.pick_file([this](const std::string& path) {
             if (path.empty()) return;
             denoise_weight = path;
-            workflows.toast("已设置降噪权重");
+            workshop.settings.feedback.toast("已设置降噪权重");
         }, "选择 FRCRN 降噪权重", {{"PyTorch 权重", "*.bin"}, {"所有文件", "*.*"}});
     };
 
@@ -194,9 +188,9 @@ void SliceWorkbenchPage::configure() {
     grow(controls["swPreCfgRow"_id]["swPreCfgGrow"_id]);
     footer["swExportLongcat"_id].onClick([this] {
         if (!project.valid() || project.cuts.empty()) return;
-        const std::string voices_root = workflows.cfg.voices_dir;
+        const std::string voices_root = workshop.settings.cfg.voices_dir;
         if (voices_root.empty()) {
-            workflows.toast("音色库目录未设置");
+            workshop.settings.feedback.toast("音色库目录未设置");
             return;
         }
         if (exporting) return;
@@ -267,7 +261,7 @@ void SliceWorkbenchPage::configure() {
             button.onClick([this, &input, delta] {
                 if (const auto pos = read_position(input.text))
                     input.text = display_position(*pos + delta * (SliceProject::kEditRate / 1000));
-                else workflows.toast("请输入有效的毫秒数");
+                else workshop.settings.feedback.toast("请输入有效的毫秒数");
             });
         };
         nudge(row["back50"_id], -50);
@@ -280,7 +274,7 @@ void SliceWorkbenchPage::configure() {
         row["listen"_id].onClick([this, &input] {
             const auto pos = read_position(input.text);
             if (!pos || *pos < 0 || *pos > SliceProject::sample(project.duration())) {
-                workflows.toast("试听位置超出音频范围");
+                workshop.settings.feedback.toast("试听位置超出音频范围");
                 return;
             }
             const double edge = SliceProject::seconds(*pos);
@@ -317,7 +311,7 @@ void SliceWorkbenchPage::begin_edit(SliceAction action) {
     if (split) {
         draft.first = SliceProject::sample(playhead);
         if (playhead - cut.start < .05 || cut.end - playhead < .05) {
-            workflows.toast("请将播放头移到选中区间内，两侧各留至少 50 ms");
+            workshop.settings.feedback.toast("请将播放头移到选中区间内，两侧各留至少 50 ms");
             draft = {};
             return;
         }
@@ -342,7 +336,7 @@ void SliceWorkbenchPage::commit_edit() {
     if (draft.action == SliceAction::Adjust) {
         const auto first = read_position(controls["swFirst"_id]["ms"_id].text);
         const auto last = read_position(controls["swLast"_id]["ms"_id].text);
-        if (!first || !last) { workflows.toast("请输入有效的毫秒数"); return; }
+        if (!first || !last) { workshop.settings.feedback.toast("请输入有效的毫秒数"); return; }
         draft.first = *first;
         draft.last = *last;
     }
@@ -351,7 +345,7 @@ void SliceWorkbenchPage::commit_edit() {
     Undo before{project.cuts, selected};
     std::string error;
     if (!project.apply(draft, selected, error)) {
-        workflows.toast(error);
+        workshop.settings.feedback.toast(error);
         if (draft.action == SliceAction::MergePrevious || draft.action == SliceAction::Remove) draft = {};
         return;
     }

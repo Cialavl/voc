@@ -1,5 +1,6 @@
 export module voc.gui.pages.outputs.page_results;
 import std;
+export import voc.workflows.catalog;
 import mkui;
 export import voc.gui.components;
 
@@ -70,9 +71,9 @@ inline auto layout() {
 struct ResultsPage {
     static constexpr int destination = screen::Results;
 
-    voc::App& workflows;
+    voc::OutputHistory& history;
 
-    explicit ResultsPage(voc::App& app) : workflows(app) {}
+    explicit ResultsPage(voc::OutputHistory& app) : history(app) {}
 
     std::string filter;
     bool shows(const ResultItem& item) const { return filter.empty() || filter == item.module; }
@@ -98,7 +99,7 @@ struct ResultsPage {
     std::string listed_filter, subtitle;
 
     void sync_list(bool entering);
-	void configure();
+	void init();
 	void draw(const Rect& r);
 };
 

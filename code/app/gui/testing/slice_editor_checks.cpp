@@ -7,46 +7,6 @@ extern "C++" {
 namespace voc::ui {
 using Mk::ui::operator""_id;
 
-void SliceWorkbenchPage::run_startup_actions() {
-    if (scanning_roles || scanning_presets) return;
-    if (startup_pending) {
-        startup_pending = false;
-        if (const char* path = std::getenv("VOC_SLICE_WORKBENCH_JSON")) import_cuts(path);
-        if (std::getenv("VOC_SLICE_WORKBENCH_IMPORT_SLICES")) import_result();
-    }
-    if (checking_export) {
-        if (auto result = check_export.poll()) {
-            checking_export = false;
-            export_test_done = result->first.value_or(false);
-            if (!export_test_done) last_error = "切片自检导出失败";
-        }
-        return;
-    }
-    if (!autorun_started && !importing && !audio_loading && std::getenv("VOC_SLICE_WORKBENCH_AUTORUN")) {
-        autorun_started = true;
-        start_analysis();
-    }
-    if (export_requested || !project.valid() || project.cuts.empty()) return;
-    export_requested = true;
-    auto path = [](const char* name) {
-        const char* value = std::getenv(name);
-        return std::string(value ? value : "");
-    };
-    auto voices = path("VOC_SLICE_WORKBENCH_VOICES_DIR");
-    auto output = path("VOC_SLICE_WORKBENCH_EXPORT_DIR");
-    if (voices.empty() && output.empty()) return;
-    checking_export = true;
-    check_export.submit([snapshot = project, role = character, voices, output](std::stop_token stop) {
-        int written = 0;
-        std::string error;
-        if (!voices.empty() && !snapshot.export_voice_pack(voices, role, written, error)) return false;
-        return output.empty() || (!stop.stop_requested() &&
-            snapshot.export_longcat(path_join(output, "longcat"), role, error) &&
-            snapshot.export_gsv(path_join(output, "gsv"), role, "zh", error) &&
-            snapshot.save_json(path_join(output, "cuts.json"), error));
-    });
-}
-
 // 在 GUI 自检的隔离工程上回放，与真实绘制共用 navigate、编辑命令及 JSON 读写。
 bool SliceWorkbenchPage::check_timeline(const std::string& directory) {
     using namespace Mk::wg2;

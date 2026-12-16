@@ -302,6 +302,11 @@ RvcRunner::RvcRunner() : impl_(std::make_unique<Impl>()) {}
 
 RvcRunner::~RvcRunner() = default;
 
+void RvcRunner::set_completion_signal(std::move_only_function<void() noexcept> signal) {
+    impl_->job.set_completion_signal(std::move(signal));
+}
+
+
 bool RvcRunner::unload_model() {
 	if (impl_->busy()) return false;
 	impl_->session->clear();

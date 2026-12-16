@@ -1,5 +1,5 @@
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 voc::App::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 voc::RvcConversion::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
@@ -41,7 +41,7 @@ const char* const kHalfItems[3] = {"auto（官方规则自动）", "on（强制 
 
 void RvcPage::setup_conversion() {
 	auto& col = ui["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcParamsCol"_id]["rvcTabConvert"_id]["rvcConvertTabWrap"_id]["rvcConvertScroll"_id]["rvcConvertCol"_id];
-	auto& a = workflows;
+	auto& a = *service_;
 	auto& head = col["rvcParamsTitle"_id];
 	head.title = "RVC 变声";
 	head.subtitle = "用 RVC 模型把任意音频转成目标音色（进程内推理，无需 Python）";
@@ -56,12 +56,11 @@ void RvcPage::setup_conversion() {
 	model_menu["rvcModelRefresh"_id].onClick([this] { refresh_inference_models(); });
 	model_menu["rvcModelUnload"_id].onClick([this, &a] {
 		if (!a.rvc_runner.unload_model()) return;
-		a.cfg.rvc_model.clear();
-		a.cfg.rvc_index.clear();
-		a.dirty_settings = true;
+		a.settings.cfg.rvc_model.clear();
+		a.settings.cfg.rvc_index.clear();
+		a.settings.dirty_settings = true;
 		refresh_inference_models();
 	});
-	refresh_inference_models();
 
 	auto& mode = col["rvcConvertMode"_id];
 	auto& single = mode["rvcSingleMode"_id];
@@ -79,17 +78,17 @@ void RvcPage::setup_conversion() {
 	input.showOpen = false;
 	input.onBrowse = [this, &a] {
 		if (!batch_mode_) {
-			dialogs.pick_file([&a](const std::string& path) {
+			files_->pick_file([&a](const std::string& path) {
 				if (!is_supported_input_ext(path)) return;
 				a.rvc_input = path;
 				a.rvc_inputs.clear();
 			}, "选择输入音频", {{kInputFilters, kInputPatterns}});
 			return;
 		}
-		dialogs.pick_files([&a](std::vector<std::string> paths) {
+		files_->pick_files([&a](std::vector<std::string> paths) {
 			if (paths.empty()) return;
 			if (!std::ranges::all_of(paths, is_supported_input_ext)) {
-				a.toast("RVC 输入支持 wav/flac/mp3/m4a/aac/wma 等（其它格式可先用工具转换）");
+				a.settings.feedback.toast("RVC 输入支持 wav/flac/mp3/m4a/aac/wma 等（其它格式可先用工具转换）");
 				return;
 			}
 			a.rvc_input.clear();
@@ -106,11 +105,11 @@ void RvcPage::setup_conversion() {
 	overwrite.checked = &a.rvc_batch_overwrite;
 	auto& pick_dir = col["rvcPickDir"_id];
 	pick_dir.onClick([this, &a] {
-		dialogs.pick_folder([&a](const std::string& path) {
+		files_->pick_folder([&a](const std::string& path) {
 			if (path.empty()) return;
 			a.rvc_input = path;
 			a.rvc_inputs.clear();
-			a.toast("输入目录已选择（批量转换）");
+			a.settings.feedback.toast("输入目录已选择（批量转换）");
 		}, "选择输入目录");
 	});
 	auto& batch_output = col["rvcBatchOutput"_id];
@@ -118,58 +117,58 @@ void RvcPage::setup_conversion() {
 	batch_path.placeholder = "批量输出目录（留空使用通用目录）";
 	setStretch(batch_path, 1.0f);
 	batch_path.onChange = [&a](const std::string& path) {
-		a.cfg.rvc_batch_output_dir = path;
-		a.dirty_settings = true;
+		a.settings.cfg.rvc_batch_output_dir = path;
+		a.settings.dirty_settings = true;
 	};
 	auto& batch_browse = batch_output["rvcBatchOutputBrowse"_id];
 	batch_browse.onClick([this, &a] {
-		dialogs.pick_folder([&a](const std::string& path) {
+		files_->pick_folder([&a](const std::string& path) {
 			if (path.empty()) return;
-			a.cfg.rvc_batch_output_dir = path;
-			a.dirty_settings = true;
+			a.settings.cfg.rvc_batch_output_dir = path;
+			a.settings.dirty_settings = true;
 		}, "选择批量输出目录");
 	});
 
 	auto& root_row = col["rvcRoot"_id];
 	root_row.label = "RVC 包根目录（含 assets/hubert_base、assets/rmvpe）";
-	root_row.valueFn = [&a] { return a.cfg.rvc_root.empty() ? std::string("（未设置）") : a.cfg.rvc_root; };
+	root_row.valueFn = [&a] { return a.settings.cfg.rvc_root.empty() ? std::string("（未设置）") : a.settings.cfg.rvc_root; };
 	root_row.showOpen = false;
 	root_row.onBrowse = [this, &a] {
-		dialogs.pick_folder([&a](const std::string& path) {
+		files_->pick_folder([&a](const std::string& path) {
 			if (path.empty()) return;
-			a.cfg.rvc_root = path;
-			a.dirty_settings = true;
-			a.toast("RVC 根目录已更新");
+			a.settings.cfg.rvc_root = path;
+			a.settings.dirty_settings = true;
+			a.settings.feedback.toast("RVC 根目录已更新");
 		}, "选择 RVC 包根目录");
 	};
 
 	auto& model = col["rvcModel"_id];
 	model.label = "RVC 模型（.pth）";
-	model.valueFn = [&a] { return a.cfg.rvc_model.empty() ? std::string("（未设置）") : a.cfg.rvc_model; };
+	model.valueFn = [&a] { return a.settings.cfg.rvc_model.empty() ? std::string("（未设置）") : a.settings.cfg.rvc_model; };
 	model.showOpen = false;
 	model.onBrowse = [this, &a] {
-		dialogs.pick_file([&a](const std::string& path) {
+		files_->pick_file([&a](const std::string& path) {
 			if (path.empty()) return;
 			if (path_extension(path) != ".pth") {
-				a.toast("请选择 .pth 模型");
+				a.settings.feedback.toast("请选择 .pth 模型");
 				return;
 			}
-			a.cfg.rvc_model = path;
-			a.dirty_settings = true;
-			a.toast("RVC 模型已选择");
+			a.settings.cfg.rvc_model = path;
+			a.settings.dirty_settings = true;
+			a.settings.feedback.toast("RVC 模型已选择");
 		}, "选择 RVC 模型", {{"RVC 模型", "*.pth"}, {"所有文件", "*.*"}});
 	};
 
 	auto& index = col["rvcIndex"_id];
 	index.label = "索引 .index（可选；留空 = 按模型名 + 说话人自动匹配 added 索引）";
-	index.valueFn = [&a] { return a.cfg.rvc_index.empty() ? std::string("（不使用）") : a.cfg.rvc_index; };
+	index.valueFn = [&a] { return a.settings.cfg.rvc_index.empty() ? std::string("（不使用）") : a.settings.cfg.rvc_index; };
 	index.showOpen = false;
 	index.onBrowse = [this, &a] {
-		dialogs.pick_file([&a](const std::string& path) {
+		files_->pick_file([&a](const std::string& path) {
 			if (path.empty()) return;
-			a.cfg.rvc_index = path;
-			a.dirty_settings = true;
-			a.toast("RVC 索引已选择");
+			a.settings.cfg.rvc_index = path;
+			a.settings.dirty_settings = true;
+			a.settings.feedback.toast("RVC 索引已选择");
 		}, "选择 RVC 索引", {{"faiss 索引", "*.index"}, {"所有文件", "*.*"}});
 	};
 
@@ -178,13 +177,11 @@ void RvcPage::setup_conversion() {
 	pitchHead["rvcPitchLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 	auto& pitch = col["rvcPitch"_id];
 	pitch.name = "";
-	pitch.value = &a.cfg.rvc_pitch;
+	pitch.value = &a.settings.cfg.rvc_pitch;
 	pitch.format = "%d";
-	pitch.onChange = [&a](const std::int32_t&) { a.dirty_settings = true; };
+	pitch.onChange = [&a](const std::int32_t&) { a.settings.dirty_settings = true; };
 
 	// —— f0 提取方法（官方 pm / rmvpe；默认 rmvpe）——
-	f0_index = std::clamp(a.cfg.rvc_f0_method, 0, 2);
-	applied_f0_index_ = f0_index;
 	auto& f0Head = col["rvcF0Head"_id];
 	f0Head["rvcF0Label"_id].textColor = mk::ColorSlot::TextDisabled;
 	auto& f0 = col["rvcF0"_id];
@@ -197,61 +194,61 @@ void RvcPage::setup_conversion() {
 	indexHead["rvcIndexLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 	indexHead["rvcIndexValue"_id].textFn = [&a] {
 		char buf[16];
-		std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(a.cfg.rvc_index_rate));
+		std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(a.settings.cfg.rvc_index_rate));
 		return std::string(buf);
 	};
 	auto& indexRate = col["rvcIndexRate"_id];
 	indexRate.name = "";
 	indexRate.hideValue = true;
-	indexRate.value = &a.cfg.rvc_index_rate;
+	indexRate.value = &a.settings.cfg.rvc_index_rate;
 	indexRate.mn = 0.0f;
 	indexRate.mx = 1.0f;
 	indexRate.format = "%.2f";
-	indexRate.onChange = [&a](const float&) { a.dirty_settings = true; };
+	indexRate.onChange = [&a](const float&) { a.settings.dirty_settings = true; };
 
 	auto& protectHead = col["rvcProtectHead"_id];
 	protectHead["rvcProtectLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 	protectHead["rvcProtectValue"_id].textFn = [&a] {
 		char buf[16];
-		std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(a.cfg.rvc_protect));
+		std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(a.settings.cfg.rvc_protect));
 		return std::string(buf);
 	};
 	auto& protect = col["rvcProtect"_id];
 	protect.name = "";
 	protect.hideValue = true;
-	protect.value = &a.cfg.rvc_protect;
+	protect.value = &a.settings.cfg.rvc_protect;
 	protect.mn = 0.0f;
 	protect.mx = 0.5f;
 	protect.format = "%.2f";
-	protect.onChange = [&a](const float&) { a.dirty_settings = true; };
+	protect.onChange = [&a](const float&) { a.settings.dirty_settings = true; };
 
 	auto& rmsHead = col["rvcRmsHead"_id];
 	rmsHead["rvcRmsLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 	rmsHead["rvcRmsValue"_id].textFn = [&a] {
 		char buf[16];
-		std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(a.cfg.rvc_rms_mix));
+		std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(a.settings.cfg.rvc_rms_mix));
 		return std::string(buf);
 	};
 	auto& rms = col["rvcRmsMix"_id];
 	rms.name = "";
 	rms.hideValue = true;
-	rms.value = &a.cfg.rvc_rms_mix;
+	rms.value = &a.settings.cfg.rvc_rms_mix;
 	rms.mn = 0.0f;
 	rms.mx = 1.0f;
 	rms.format = "%.2f";
-	rms.onChange = [&a](const float&) { a.dirty_settings = true; };
+	rms.onChange = [&a](const float&) { a.settings.dirty_settings = true; };
 
 	auto& sidHead = col["rvcSidHead"_id];
 	sidHead["rvcSidLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-	sidHead["rvcSidValue"_id].textFn = [&a] { return std::to_string(a.cfg.rvc_sid); };
+	sidHead["rvcSidValue"_id].textFn = [&a] { return std::to_string(a.settings.cfg.rvc_sid); };
 	auto& sid = col["rvcSid"_id];
 	sid.name = "";
 	sid.hideValue = true;
-	sid.value = &a.cfg.rvc_sid;
+	sid.value = &a.settings.cfg.rvc_sid;
 	sid.mn = 0;
 	sid.mx = 64;
 	sid.format = "%d";
-	sid.onChange = [&a](const std::int32_t&) { a.dirty_settings = true; };
+	sid.onChange = [&a](const std::int32_t&) { a.settings.dirty_settings = true; };
 
 	// 有 speaker_info 时按名称选择，否则用模型的实际说话人数限定 ID。
 	auto& speakerHead = col["rvcSpeakerHead"_id];
@@ -264,8 +261,6 @@ void RvcPage::setup_conversion() {
 	setVisible(speaker, false);
 
 	// 半精度三态（官方 get_device_dtype_sm 规则；持久化 rvc_use_fp16 字符串 auto/on/off）
-	half_mode_index_ = a.cfg.rvc_use_fp16 == "on" ? 1 : (a.cfg.rvc_use_fp16 == "off" ? 2 : 0);
-	applied_half_mode_index_ = half_mode_index_;
 	auto& halfHead = col["rvcHalfHead"_id];
 	halfHead["rvcHalfLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 	auto& half = col["rvcHalfMode"_id];
@@ -275,8 +270,6 @@ void RvcPage::setup_conversion() {
 	half.count = 3;
 
 	// 输出格式（默认 WAV 16-bit；FLAC 无损，MP3/M4A 有损 + 码率可调）
-	format_index = std::clamp(a.cfg.rvc_output_format, 0, 5);
-	applied_format_index_ = format_index;
 	auto& formatHead = col["rvcFormatHead"_id];
 	formatHead["rvcFormatLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 	auto& format = col["rvcFormat"_id];
@@ -288,16 +281,16 @@ void RvcPage::setup_conversion() {
 	auto& bitrateHead = col["rvcBitrateHead"_id];
 	bitrateHead["rvcBitrateLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 	bitrateHead["rvcBitrateValue"_id].textFn = [&a] {
-		return std::to_string(a.cfg.rvc_bitrate) + " kbps";
+		return std::to_string(a.settings.cfg.rvc_bitrate) + " kbps";
 	};
 	auto& bitrate = col["rvcBitrate"_id];
 	bitrate.name = "";
 	bitrate.hideValue = true;
-	bitrate.value = &a.cfg.rvc_bitrate;
+	bitrate.value = &a.settings.cfg.rvc_bitrate;
 	bitrate.mn = 32;
 	bitrate.mx = 512;
 	bitrate.format = "%d";
-	bitrate.onChange = [&a](const std::int32_t&) { a.dirty_settings = true; };
+	bitrate.onChange = [&a](const std::int32_t&) { a.settings.dirty_settings = true; };
 
 	// —— 推理进阶（默认折叠；对应 CLI --seed / --device cuda:N / --x-pad 等 / --probe-formats）——
 	auto& advanced = col["rvcAdvanced"_id];
@@ -316,30 +309,30 @@ void RvcPage::setup_conversion() {
 		slider.format = fmt;
 		slider.hideValue = false;
 		setStretch(slider, 1.0f);
-		slider.onChange = [&a](const auto&) { a.dirty_settings = true; };
+		slider.onChange = [&a](const auto&) { a.settings.dirty_settings = true; };
 	};
 	{
 		auto& row = adv["rvcSeedRow"_id];
 		setup_adv_slider(row["rvcSeedLabel"_id], "种子(-1=不固定)", row["rvcSeed"_id],
-			&a.cfg.rvc_seed, -1, 999999, "%d");
+			&a.settings.cfg.rvc_seed, -1, 999999, "%d");
 	}
 	{
 		auto& row = adv["rvcCudaIndexRow"_id];
 		setup_adv_slider(row["rvcCudaIndexLabel"_id], "CUDA 卡号", row["rvcCudaIndex"_id],
-			&a.cfg.rvc_device_index, 0, 15, "%d");
+			&a.settings.cfg.rvc_device_index, 0, 15, "%d");
 	}
 	{
 		auto& row = adv["rvcXSegRow1"_id];
-		setup_adv_slider(row["rvcXPadLabel"_id], "x_pad", row["rvcXPad"_id], &a.cfg.rvc_x_pad,
+		setup_adv_slider(row["rvcXPadLabel"_id], "x_pad", row["rvcXPad"_id], &a.settings.cfg.rvc_x_pad,
 			-1, 200, "%d");
 		setup_adv_slider(row["rvcXQueryLabel"_id], "x_query", row["rvcXQuery"_id],
-			&a.cfg.rvc_x_query, -1, 200, "%d");
+			&a.settings.cfg.rvc_x_query, -1, 200, "%d");
 	}
 	{
 		auto& row = adv["rvcXSegRow2"_id];
 		setup_adv_slider(row["rvcXCenterLabel"_id], "x_center", row["rvcXCenter"_id],
-			&a.cfg.rvc_x_center, -1, 200, "%d");
-		setup_adv_slider(row["rvcXMaxLabel"_id], "x_max", row["rvcXMax"_id], &a.cfg.rvc_x_max,
+			&a.settings.cfg.rvc_x_center, -1, 200, "%d");
+		setup_adv_slider(row["rvcXMaxLabel"_id], "x_max", row["rvcXMax"_id], &a.settings.cfg.rvc_x_max,
 			-1, 200, "%d");
 	}
 	{
@@ -353,11 +346,11 @@ void RvcPage::setup_conversion() {
 	resampleHead["rvcResampleLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 	auto& resample = col["rvcResample"_id];
 	resample.name = "";
-	resample.value = &a.cfg.rvc_resample_sr;
+	resample.value = &a.settings.cfg.rvc_resample_sr;
 	resample.mn = 0;
 	resample.mx = 48000;
 	resample.format = "%d Hz";
-	resample.onChange = [&a](const std::int32_t&) { a.dirty_settings = true; };
+	resample.onChange = [&a](const std::int32_t&) { a.settings.dirty_settings = true; };
 
 	auto& deviceHead = col["rvcDeviceHead"_id];
 	deviceHead["rvcDeviceLabel"_id].textColor = mk::ColorSlot::TextDisabled;
@@ -379,30 +372,30 @@ void RvcPage::setup_conversion() {
 	actions["rvcCancel"_id].onClick([&a] { a.cancel_rvc(); });
 	actions["rvcOpenOut"_id].onClick([&a] {
 		const bool batch = !a.rvc_inputs.empty() || is_directory(a.rvc_input);
-		open_path(a, batch && !a.cfg.rvc_batch_output_dir.empty() ? a.cfg.rvc_batch_output_dir : a.cfg.output_dir);
+		open_path(a.settings.log, a.settings.feedback, batch && !a.settings.cfg.rvc_batch_output_dir.empty() ? a.settings.cfg.rvc_batch_output_dir : a.settings.cfg.output_dir);
 	});
 
 }
 
 void RvcPage::switch_conversion_mode(bool batch) {
-	if (batch == batch_mode_ || workflows.rvc.running || dialogs.busy()) return;
+	if (batch == batch_mode_ || service_->rvc.running || files_->busy()) return;
 	if (batch) {
-		single_input_ = std::move(workflows.rvc_input);
-		workflows.rvc_input = std::move(batch_directory_);
-		workflows.rvc_inputs = std::move(batch_files_);
+		single_input_ = std::move(service_->rvc_input);
+		service_->rvc_input = std::move(batch_directory_);
+		service_->rvc_inputs = std::move(batch_files_);
 	} else {
-		batch_directory_ = std::move(workflows.rvc_input);
-		batch_files_ = std::move(workflows.rvc_inputs);
-		workflows.rvc_input = std::move(single_input_);
-		workflows.rvc_inputs.clear();
+		batch_directory_ = std::move(service_->rvc_input);
+		batch_files_ = std::move(service_->rvc_inputs);
+		service_->rvc_input = std::move(single_input_);
+		service_->rvc_inputs.clear();
 	}
 	batch_mode_ = batch;
 	requestFrame();
 }
 
 void RvcPage::refresh_inference_models() {
-    catalog_root_ = workflows.cfg.rvc_root;
-    catalog_model_ = workflows.cfg.rvc_model;
+    catalog_root_ = service_->settings.cfg.rvc_root;
+    catalog_model_ = service_->settings.cfg.rvc_model;
     scanning_catalog_ = true;
     catalog_scan_->submit([root = catalog_root_](std::stop_token stop) {
         namespace fs = std::filesystem;
@@ -432,7 +425,7 @@ void RvcPage::poll_inference_models() {
     }
     scanning_catalog_ = false;
     if (!result->first) {
-        workflows.toast("无法读取变声音色目录");
+        service_->settings.feedback.toast("无法读取变声音色目录");
         return;
     }
     catalog_paths_ = std::move(*result->first);

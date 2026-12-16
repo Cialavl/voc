@@ -1,6 +1,6 @@
 #include <windows.h>
 import std;
-import voc.workflows;
+import voc.workflows.workspace;
 
 import voc.foundation.text;
 

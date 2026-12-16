@@ -65,11 +65,18 @@ struct RvcModelToolOutcome {
 
 class RvcModelToolRunner {
 public:
+	using Options = RvcModelToolOptions;
+	using Outcome = RvcModelToolOutcome;
+	using Progress = RvcProgress;
+	using LogEntry = RvcLogLine;
+	static const char* tool_name(RvcModelToolKind kind) { return model_tool_name(kind); }
+
 	RvcModelToolRunner();
 	~RvcModelToolRunner();
 	RvcModelToolRunner(const RvcModelToolRunner&) = delete;
 	RvcModelToolRunner& operator=(const RvcModelToolRunner&) = delete;
 
+	void set_completion_signal(std::move_only_function<void() noexcept> signal);
 	bool start(RvcModelToolOptions options);
 	void cancel();
 	bool running() const;

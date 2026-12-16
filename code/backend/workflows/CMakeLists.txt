@@ -1,5 +1,11 @@
 voc_library(voc_application_api)
-target_sources(voc_application_api PUBLIC FILE_SET CXX_MODULES FILES workflows_api.ixx)
+target_sources(voc_application_api PUBLIC FILE_SET CXX_MODULES FILES
+    settings/workspace.ixx
+    assets/catalog.ixx
+    workshop/voice_export/workshop.ixx
+    synthesis/longcat/longcat.ixx
+    synthesis/gsv/synthesis.ixx
+    conversion/conversion.ixx)
 target_link_libraries(voc_application_api PUBLIC
     voc_gsv_synthesis_session voc_settings voc_assets voc_enhancement voc_workshop voc_training)
 
@@ -13,7 +19,7 @@ voc_library(voc_workflow_policy
     synthesis/longcat/longcat_plan.cpp
     synthesis/gsv/gsv_plan.cpp
     assets/history/result_catalog.cpp
-    # PR-2 所有权组件：App 日志/轻反馈与模型工具控制器内核（模板，不依赖推理栈，CLI 检查可注入假 Runner）。
+    # 日志、轻提示与模型工具控制器（模板，不依赖推理栈，CLI 检查可注入假 Runner）。
     app_log.cpp
     app_feedback.cpp)
 target_sources(voc_workflow_policy PUBLIC FILE_SET CXX_MODULES BASE_DIRS . FILES
@@ -36,8 +42,8 @@ add_subdirectory(enhancement)
 add_subdirectory(workshop)
 
 voc_library(voc_application
-    application.cpp
-    assets/history/assets.cpp
+    settings/workspace.cpp
+    assets/catalog.cpp
     workshop/voice_export/voice_factory.cpp
     support.cpp)
 target_link_libraries(voc_application PUBLIC voc_application_api voc_settings voc_assets voc_workshop

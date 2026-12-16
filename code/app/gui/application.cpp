@@ -25,7 +25,7 @@ int run_desktop(const char* checks) try {
     Mk::Window<Workbench> main(initial_placement());
     // 窗口注册完成后才能取得消息端点并创建子窗口。
     main->attach(main);
-    if (checks) return run_gui_checks(main.weak(), main->workflows, checks) ? 0 : 2;
+    if (checks) return run_gui_checks(main.weak(), checks) ? 0 : 2;
     main.show();
     return Mk::engine().run();
 } catch (const std::exception& error) {

@@ -1,6 +1,5 @@
 import std;
 import mkui;
-import voc.workflows;
 import voc.gui.components;
 import voc.gui.platform;
 import voc.gui.main_window;
@@ -22,7 +21,6 @@ struct BarState {
 };
 
 BarState current_status(Workbench& owner) {
-    auto& a = owner.workflows;
     const auto page = owner.current_page();
     const auto& p = pal();
     const auto first_line = [](const std::string& text) {
@@ -30,77 +28,79 @@ BarState current_status(Workbench& owner) {
         return newline == std::string::npos ? text : text.substr(0, newline);
     };
     BarState s{};
-    s.outputs = a.results.size();
+    s.outputs = owner.history.results.size();
     switch (page) {
     case screen::Studio: {   // 龙猫 · 声音克隆（引擎加载 / 生成本体）
-        if (a.run.active()) {
+        if (owner.studio.run.active()) {
             s.busy = true;
             s.dot = rgba(p.accent);
             s.progress = std::clamp(owner.progress.synthesis, 0.0f, 1.0f);
             s.text = "生成中";
-            if (a.run.chunks > 0) s.text += " · 第 " + std::to_string(a.run.chunk) + " / " + std::to_string(a.run.chunks) + " 段";
-        } else if (a.engine.loading()) {
+            if (owner.studio.run.chunks > 0) s.text += " · 第 " + std::to_string(owner.studio.run.chunk) + " / " + std::to_string(owner.studio.run.chunks) + " 段";
+        } else if (owner.studio.engine.loading()) {
             s.busy = true;
             s.dot = rgba(p.accent);
-            s.progress = std::clamp(a.engine.progress, 0.0f, 1.0f);
-            s.text = "加载模型 · " + a.engine.stage_text;
-        } else if (a.engine.failed()) {
+            s.progress = std::clamp(owner.studio.engine.progress, 0.0f, 1.0f);
+            s.text = "加载模型 · " + owner.studio.engine.stage_text;
+        } else if (owner.studio.engine.failed()) {
             s.dot = rgba(p.danger);
             s.text = "模型加载失败";
-            if (!a.engine.error.empty()) s.text += " · " + first_line(a.engine.error);
-        } else if (a.engine.ready()) {
+            if (!owner.studio.engine.error.empty()) s.text += " · " + first_line(owner.studio.engine.error);
+        } else if (owner.studio.engine.ready()) {
             s.dot = rgba(p.success);
             s.text = "模型就绪 · 填好台词后开始生成";
         } else {
             s.dot = rgba(p.warning);
-            s.text = a.models.longcat.issues.empty() ? "待加载 · Ctrl + L 加载模型" : "龙猫模型不可用 · 请检查模型与设备设置";
+            s.text = owner.prefs.models.longcat.issues.empty() ? "待加载 · Ctrl + L 加载模型" : "龙猫模型不可用 · 请检查模型与设备设置";
         }
         break;
     }
     case screen::Library: {   // 音色库（选择 / 试听）
         s.dot = rgba(p.success);
-        s.text = "音色库 " + std::to_string(a.library.voices.size()) + " 个音色";
-        if (const VoiceProfile* v = a.voice()) s.text += " · 已选 " + v->name;
-        if (a.clip_playing) {
+        s.text = "音色库 " + std::to_string(owner.voices.library.voices.size()) + " 个音色";
+        const auto* voice = owner.voices.voice();
+        if (voice) s.text += " · 已选 " + voice->name;
+        if (voice && owner.player.playing(path_join(voice->dir, "source.wav"))) {
             s.busy = true;
             s.dot = rgba(p.accent);
-            s.text = "试听中 · " + path_filename(a.clip_path);
+            s.text = "试听中 · " + path_filename(owner.player.source());
         }
         break;
     }
     case screen::ModuleResults:
     case screen::Results: {
-        const auto& output = page == screen::Results ? owner.pages().results : owner.module_output();
+        const auto& output = page == screen::Results ? owner.panel<ResultsPage>() : owner.module_output();
         s.dot = rgba(p.success);
         s.outputs = output.visible.size();
         s.text = "生成记录 " + std::to_string(s.outputs) + " 条";
-        if (a.clip_playing && std::ranges::any_of(a.results, [&a, &output](const auto& item) {
-                return item.path == a.clip_path && output.shows(item);
+        if (owner.player.active() && std::ranges::any_of(owner.history.results, [&owner, &output](const auto& item) {
+                return item.path == owner.player.source() && output.shows(item);
             })) {
             s.busy = true;
             s.dot = rgba(p.accent);
-            s.text = "试听中 · " + path_filename(a.clip_path);
+            s.text = "试听中 · " + path_filename(owner.player.source());
         }
         break;
     }
     case screen::Log: {   // 运行日志
         int warnings = 0, errors = 0;
-        for (const LogLine& line : a.log_lines) {
+        for (const LogLine& line : owner.prefs.log.log_lines) {
             if (line.level == 4) ++errors;
             else if (line.level == 3) ++warnings;
         }
         s.dot = errors > 0 ? rgba(p.danger) : (warnings > 0 ? rgba(p.warning) : rgba(p.success));
-        s.text = "运行日志 " + std::to_string(a.log_lines.size()) + " 行 · 警告 " + std::to_string(warnings)
+        s.text = "运行日志 " + std::to_string(owner.prefs.log.log_lines.size()) + " 行 · 警告 " + std::to_string(warnings)
             + " · 错误 " + std::to_string(errors);
         break;
     }
     case screen::Settings: {   // 设置
-        s.dot = a.dirty_settings ? rgba(p.warning) : rgba(p.success);
-        s.text = a.dirty_settings ? "设置已修改 · 点击「保存设置」写入" : "设置已保存";
+        s.dot = owner.prefs.dirty_settings ? rgba(p.warning) : rgba(p.success);
+        s.text = owner.prefs.dirty_settings ? "设置已修改 · 点击「保存设置」写入"
+            : owner.prefs.saving() ? "正在保存设置" : "设置已保存";
         break;
     }
     case screen::Factory: {
-        const auto& task = a.factory;
+        const auto& task = owner.workshop.factory;
         s.busy = task.active();
         s.dot = rgba(task.failed ? p.danger : p.text_dim);
         s.text = task.phase;
@@ -111,7 +111,7 @@ BarState current_status(Workbench& owner) {
         break;
     }
     case screen::Slices: {
-        const auto summary = owner.pages().editor.summary();
+        const auto summary = owner.panel<SliceWorkbenchPage>().summary();
         if (!summary.text.empty()) {
             s.text = summary.text;
             s.busy = summary.busy;
@@ -127,9 +127,9 @@ BarState current_status(Workbench& owner) {
     }
     case screen::Conversion: {   // RVC
         s.dot = rgba(p.text_dim);
-        switch (owner.pages().conversion.tab_index) {
+        switch (owner.panel<RvcPage>().tab_index) {
         case 0: {   // 变声
-            const RvcState& rvc = a.rvc;
+            const RvcState& rvc = owner.conversion.rvc;
             if (rvc.active()) {
                 s.busy = true;
                 s.dot = rgba(p.accent);
@@ -148,7 +148,7 @@ BarState current_status(Workbench& owner) {
             break;
         }
         case 1: {   // 模型工具
-            const RvcToolState& tool = a.rvc_tool;
+            const RvcToolState& tool = owner.conversion.tools.rvc_tool;
             if (tool.active()) {
                 s.busy = true;
                 s.dot = rgba(p.accent);
@@ -167,7 +167,7 @@ BarState current_status(Workbench& owner) {
             break;
         }
         case 2: {
-            const auto separation = a.rvc_separation.snapshot();
+            const auto separation = owner.conversion.rvc_separation.snapshot();
             // R16：状态自带任务身份。空闲时标注「上次任务」，避免切换模型/目录后把旧结果当成当前选择。
             const std::string source = separation.source.empty()
                 ? std::string()
@@ -197,7 +197,7 @@ BarState current_status(Workbench& owner) {
         break;
     }
     case screen::Training: {   // RVC 训练
-        const RvcTrainState& train = a.rvc_train;
+        const RvcTrainState& train = owner.training.rvc_train;
         if (train.active()) {
             s.busy = true;
             s.dot = rgba(p.accent);
@@ -217,15 +217,15 @@ BarState current_status(Workbench& owner) {
         break;
     }
     case screen::Gsv: {   // GSV（语音合成 / 数据工具 / 微调训练）
-        if (owner.pages().gsv.view == GsvPage::View::Data) {
+        if (owner.panel<GsvPage>().view == GsvPage::View::Data) {
             s.text = "GSV 数据工具 · 音频切片 / UVR5 / 降噪 / 识别 / 标注 / 数据集准备";
-        } else if (owner.pages().gsv.view == GsvPage::View::Training) {
-            const bool active = a.gsv_training_busy();
+        } else if (owner.panel<GsvPage>().view == GsvPage::View::Training) {
+            const bool active = owner.synthesis.gsv_training_busy();
             s.busy = active;
             s.dot = active ? rgba(p.accent) : rgba(p.text_dim);
             s.text = active ? "GSV 微调训练 · 进行中" : "GSV 微调训练 · 待命";
         } else {
-            const auto& g = a.gsv;
+            const auto& g = owner.synthesis.gsv;
             if (g.active()) {
                 s.busy = true;
                 s.dot = rgba(p.accent);
@@ -250,7 +250,7 @@ BarState current_status(Workbench& owner) {
         break;
     }
     case screen::Realtime: {   // 实时变声
-        const RealtimeState& rt = a.realtime;
+        const RealtimeState& rt = owner.live.realtime;
         if (rt.running) {
             s.busy = true;
             s.dot = rgba(p.accent);
@@ -268,10 +268,10 @@ BarState current_status(Workbench& owner) {
         break;
     }
     default:
-        s.text = a.status;
+        s.text = owner.prefs.feedback.status;
         break;
     }
-    if (s.text.empty()) s.text = a.status;
+    if (s.text.empty()) s.text = owner.prefs.feedback.status;
     if (s.busy) s.dot = rgba(p.accent);
     return s;
 }
@@ -279,7 +279,6 @@ BarState current_status(Workbench& owner) {
 } // namespace
 
 void Workbench::sync_status(float width) {
-    auto& app = workflows;
     const auto state = current_status(*this);
     auto& status = window["status"_id];
     status.spacing = mk::metrics::fontSize() * .82f;
@@ -291,13 +290,13 @@ void Workbench::sync_status(float width) {
     progress.value = std::max(0.f, state.progress);
     progress.overlay = state.progress < 0.f ? "处理中" : "";
     if (state.busy) window.requestFrame();
-    const auto* voice = app.voice();
+    const auto* voice = voices.voice();
     auto& current = status["voice"_id];
     mk::setVisible(current, voice && width > 61.f && workspace_for(sidebar_page()) == Workspace::LongCat);
     current.text = voice ? voice->name : "";
     mk::setSizeOverrides(current, {.fixedWEm = 10.f});
     auto& counts = status["totals"_id];
-    counts.text = std::format("音色 {}   /   输出 {}", app.library.voices.size(), state.outputs);
+    counts.text = std::format("音色 {}   /   输出 {}", voices.library.voices.size(), state.outputs);
     mk::setVisible(counts, width > 45.f);
     counts.textColor = mk::ColorSlot::TextDisabled;
 }

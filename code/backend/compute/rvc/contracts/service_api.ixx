@@ -418,6 +418,7 @@ struct RvcConversionSession;
 struct RvcRunner {
 	RvcRunner();
 	~RvcRunner();
+    void set_completion_signal(std::move_only_function<void() noexcept> signal);
 	RvcRunner(const RvcRunner&) = delete;
 	RvcRunner& operator=(const RvcRunner&) = delete;
 

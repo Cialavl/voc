@@ -5,7 +5,7 @@ module voc.cli;
 import std;
 import gsv;
 import voc.inference.service.rvc;
-import voc.workflows;
+import voc.workflows.gsv;
 import voc.foundation.paths;
 import voc.foundation.text;
 
@@ -44,10 +44,10 @@ bool matches_training_device(std::string_view actual, bool cuda) {
     return !actual.empty() && actual.find_first_not_of("0123456789") == actual.npos;
 }
 
-void wait_for_gsv(voc::App& app, bool cancel) {
+void wait_for_gsv(voc::GsvSynthesis& app, bool cancel) {
     // CPU v5dev can spend several minutes in a single CFM chunk without a
     // progress event. Allow the same budget as the CPU training self-test.
-    const auto timeout = app.cfg.gsv_device == 0 ? 600s : 180s;
+    const auto timeout = app.settings.cfg.gsv_device == 0 ? 600s : 180s;
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     bool requested = false;
     do {
@@ -69,22 +69,22 @@ void wait_for_gsv(voc::App& app, bool cancel) {
         throw std::runtime_error("GPT-SoVITS 合成失败 " + app.gsv.error);
 }
 
-void configure_gsv(voc::App& app, const Arguments& args, const std::string& output, bool cuda) {
-    app.cfg = voc::AppConfig::load();
-    app.cfg.gsv_models = read_option(args, "--models");
-    if (args.contains("--frontend")) app.cfg.gsv_frontend = read_option(args, "--frontend");
-    app.cfg.gsv_ref_wav = read_option(args, "--ref");
-    app.cfg.gsv_ref_text = voc::trim_copy(voc::read_text_file(read_option(args, "--ref-text")));
-    app.cfg.output_dir = output;
-    app.cfg.gsv_gpt_weights.clear();
-    app.cfg.gsv_sovits_weights.clear();
-    app.cfg.gsv_sovits_base.clear();
-    app.cfg.gsv_lang = app.cfg.gsv_ref_lang = "zh";
-    app.cfg.gsv_semantic_streaming = false;
-    app.cfg.gsv_return_fragment = false;
-    app.cfg.gsv_split = "cut5";
-    app.cfg.gsv_device = cuda ? 1 : 0;
-    app.models = voc::scan_models(app.cfg);
+void configure_gsv(voc::GsvSynthesis& app, const Arguments& args, const std::string& output, bool cuda) {
+    app.settings.cfg = voc::AppConfig::load();
+    app.settings.cfg.gsv_models = read_option(args, "--models");
+    if (args.contains("--frontend")) app.settings.cfg.gsv_frontend = read_option(args, "--frontend");
+    app.settings.cfg.gsv_ref_wav = read_option(args, "--ref");
+    app.settings.cfg.gsv_ref_text = voc::trim_copy(voc::read_text_file(read_option(args, "--ref-text")));
+    app.settings.cfg.output_dir = output;
+    app.settings.cfg.gsv_gpt_weights.clear();
+    app.settings.cfg.gsv_sovits_weights.clear();
+    app.settings.cfg.gsv_sovits_base.clear();
+    app.settings.cfg.gsv_lang = app.settings.cfg.gsv_ref_lang = "zh";
+    app.settings.cfg.gsv_semantic_streaming = false;
+    app.settings.cfg.gsv_return_fragment = false;
+    app.settings.cfg.gsv_split = "cut5";
+    app.settings.cfg.gsv_device = cuda ? 1 : 0;
+    app.settings.models = voc::scan_models(app.settings.cfg);
     if (cuda) {
         app.probe_gsv_device();
         const auto deadline = std::chrono::steady_clock::now() + 15s;
@@ -97,14 +97,17 @@ void configure_gsv(voc::App& app, const Arguments& args, const std::string& outp
 }
 
 int check_gsv_cancel(const Arguments& args) {
-    voc::App app;
+    voc::WorkspaceSettings settings;
+    voc::PreviewPlayer player{settings};
+    voc::OutputHistory history{settings, player};
+    voc::GsvSynthesis app{settings, history};
     const bool cuda = cuda_option(args);
     const auto output = voc::to_path(read_option(args, "--out"));
     if (std::filesystem::exists(output) && !std::filesystem::is_empty(output))
         throw std::invalid_argument("取消自检需要空输出目录");
     configure_gsv(app, args, voc::wide_to_utf8(output.wstring()), cuda);
     for (int i = 0; i < 12; ++i)
-        app.cfg.gsv_text += "欢迎使用声匠。我们正在检查取消之后能否继续使用同一个会话。";
+        app.settings.cfg.gsv_text += "欢迎使用声匠。我们正在检查取消之后能否继续使用同一个会话。";
     if (!app.gsv_can_run() || !app.start_gsv()) throw std::runtime_error("无法启动 GSV 取消自检");
     wait_for_gsv(app, true);
     const auto gsv_output = output / "gsv";
@@ -114,7 +117,7 @@ int check_gsv_cancel(const Arguments& args) {
         }
     }
     std::println("[OK] {} 推理阶段取消，未输出 WAV", cuda ? "CUDA" : "CPU");
-    app.cfg.gsv_text = "欢迎使用声匠。";
+    app.settings.cfg.gsv_text = "欢迎使用声匠。";
     if (!app.start_gsv()) throw std::runtime_error("无法重新提交 GSV 合成");
     wait_for_gsv(app, false);
     std::println("[OK] 同进程恢复合成 {}", app.gsv.out_path);
@@ -212,17 +215,20 @@ int check_gsv_training(std::string_view kind, const Arguments& args) {
     std::println("[OK] GSV {} {} {} 步数 {} 检查点 {}", kind, status.device,
                  resumed ? "续跑完成" : "训练完成", status.global_step, status.checkpoint);
     if (args.contains("--infer-out")) {
-        voc::App app;
+        voc::WorkspaceSettings settings;
+        voc::PreviewPlayer player{settings};
+        voc::OutputHistory history{settings, player};
+        voc::GsvSynthesis app{settings, history};
         configure_gsv(app, args, read_option(args, "--infer-out"), cuda);
         if (save_weights) {
-            if (kind == "s1") app.cfg.gsv_gpt_weights = status.weights;
+            if (kind == "s1") app.settings.cfg.gsv_gpt_weights = status.weights;
             else {
-                app.cfg.gsv_sovits_weights = status.weights;
-                app.cfg.gsv_sovits_base = read_option(args, "--base");
+                app.settings.cfg.gsv_sovits_weights = status.weights;
+                app.settings.cfg.gsv_sovits_base = read_option(args, "--base");
             }
             std::println("使用训练导出权重进行同进程合成 {}", status.weights);
         }
-        app.cfg.gsv_text = "欢迎使用声匠。";
+        app.settings.cfg.gsv_text = "欢迎使用声匠。";
         if (!app.gsv_can_run() || !app.start_gsv()) throw std::runtime_error("无法启动训练后的 GSV 合成");
         wait_for_gsv(app, false);
         std::println("[OK] GSV 同进程合成 {}", app.gsv.out_path);

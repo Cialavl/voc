@@ -1,5 +1,6 @@
 export module voc.gui.pages.rvc.training.page_train;
 import std;
+export import voc.workflows.conversion;
 import mkui;
 export import voc.gui.components;
 export import voc.gui.shared_page_layout_templates.form_with_results;
@@ -253,10 +254,6 @@ inline auto layout() {
 struct TrainPage {
     static constexpr int destination = screen::Training;
 
-    voc::App& workflows;
-    DialogService& dialogs;
-
-    explicit TrainPage(voc::App& app, DialogService& files) : workflows(app), dialogs(files) {}
 
 	std::function<void()> onConversion;
 	int device_index = 0;
@@ -275,15 +272,15 @@ struct TrainPage {
 
     Mk::View<TrainPage> ui;
     auto layout() { return train_ui::layout(); }
-    void init() {
-        ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { configure(); });
-    }
-    void refresh(float height);
+    void connect(RvcTraining& service, DialogService& files);
+    void refresh();
 
 private:
-    Mk::EventSubscription ready_;
+    RvcTraining* service_{};
+    DialogService* files_{};
+    Mk::EventSubscription ready_, active_;
     std::unique_ptr<SpeakerManifestJob> speaker_manifest_ = std::make_unique<SpeakerManifestJob>();
-    void configure();
+    void load_defaults();
 
 	void draw_speaker_editor(float fs);
 	void save_speaker_rows();

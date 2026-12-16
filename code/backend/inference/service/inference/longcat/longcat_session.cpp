@@ -50,6 +50,7 @@ struct LongCatSession::Impl {
     assets::AssetStamp voice_stamp;
     bool assets_valid = false;
     bool assets_changed = false;
+    std::move_only_function<void() noexcept> signal;
     std::list<Update> terminal;
     std::optional<tasks::Job<WorkOutcome>> job;
 
@@ -57,7 +58,10 @@ struct LongCatSession::Impl {
         job.emplace();
         job->set_completion_signal([this]() noexcept {
             std::lock_guard lock(mutex);
-            if (!closed) queue.splice(queue.end(), terminal);
+            if (!closed) {
+                queue.splice(queue.end(), terminal);
+                if (signal) signal();
+            }
             else terminal.clear();
         });
     }
@@ -320,6 +324,12 @@ struct LongCatSession::Impl {
 
 LongCatSession::LongCatSession() : impl_(std::make_unique<Impl>()) {}
 LongCatSession::~LongCatSession() { close(); }
+
+void LongCatSession::set_completion_signal(std::move_only_function<void() noexcept> signal) {
+    std::lock_guard lock(impl_->mutex);
+    impl_->signal = std::move(signal);
+}
+
 
 std::expected<void, Error> LongCatSession::load(LoadRequest request) {
     return impl_->submit_load(std::move(request));

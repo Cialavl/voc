@@ -1,5 +1,6 @@
 export module voc.gui.pages.longcat.clone.page_studio;
 import std;
+export import voc.workflows.longcat;
 import mkui;
 export import voc.gui.components;
 
@@ -8,38 +9,12 @@ export extern "C++" {
 namespace voc::ui {
 using Mk::ui::operator""_id;
 
-// 台词为空且未聚焦时，在编辑区内绘制占位提示。
-namespace script_editor_ui {
-using namespace Mk::ui;
-
-inline auto layout() {
-    return column("scriptEditorRoot"_id).children(
-        widget<mk::InputTextMultiline<"scriptEditInput", 16384>>());
-}
-
-} // namespace script_editor_ui
-
-struct ScriptEditor {
-	decltype(Mk::ui::part(script_editor_ui::layout())) root{script_editor_ui::layout()};
-	Mk::wg2::ChromeSlot chromeSlot{};
-	// 文本变化回调：页面绑定时连接到 voc::App.script，用户输入时触发（程序改动由 setText 同步）
-	std::function<void(const std::string&)> onChange;
-
-	ScriptEditor();
-
-	std::string_view text() { return root["scriptEditInput"_id].c_str(); }
-	void setText(const std::string& value) { root["scriptEditInput"_id].setText(value); }
-
-	mk::Size hint(const mk::Size& avail) const { return mk::hintOf(root, avail); }
-	mk::Policy policy() const { return mk::policyOf(root); }
-
-	void draw(const Rect& r);
-};
-
 namespace studio_ui {
 using namespace Mk::ui;
 using Mk::ui::button;
 using Mk::ui::card;
+
+inline constexpr std::size_t script_capacity = 16384;
 
 inline auto scriptHeadUI() {
     return row("scriptHead"_id).children(
@@ -53,12 +28,17 @@ inline auto scriptFootUI() {
     return row("scriptFoot"_id).children(
         label("scriptMeta"_id, ""),
         spacer("scriptFootGrow"_id),
+        button("copyScript"_id, "复制全文"),
         button("clearText"_id, "清空"),
         button("pasteText"_id, "粘贴"));
 }
 
 inline auto scriptColUI() {
-    return column("scriptCol"_id).children(scriptHeadUI(), customWidget("scriptEdit"_id, [] { return ScriptEditor{}; }), scriptFootUI());
+    return column("scriptCol"_id).children(
+        scriptHeadUI(),
+        widget<mk::InputTextMultiline<"scriptEditInput", script_capacity>>(),
+        scroll("fullScript"_id, textWrapped("scriptContent"_id)),
+        scriptFootUI());
 }
 
 inline auto voiceHeadUI() {
@@ -217,7 +197,7 @@ inline auto rightColUI() {
     return column("studioRight"_id).children(card("runCard"_id).child(runColUI()), controlsUI());
 }
 
-inline auto layout(const voc::App& app, const float& progress) {
+inline auto layout(const voc::LongCat& app, const float& progress) {
     return row("studioRoot"_id).children(leftColUI(), rightColUI())
         .bind("loadBar"_id, app.engine.progress)
         .bind("runBar"_id, progress);
@@ -228,16 +208,16 @@ inline auto layout(const voc::App& app, const float& progress) {
 struct StudioPage {
     static constexpr int destination = screen::Studio;
 
-    voc::App& workflows;
+    voc::LongCat& synthesis;
     DialogService& dialogs;
 
     const float& progress;
-    StudioPage(voc::App& app, DialogService& files, const float& shown)
-        : workflows(app), dialogs(files), progress(shown) {}
+    StudioPage(voc::LongCat& app, DialogService& files, const float& shown)
+        : synthesis(app), dialogs(files), progress(shown) {}
     decltype(auto) operator[](auto key) & { return root[key]; }
 
 	std::function<void()> onLibrary, onResults;
-	// Combo 的绑定值（shadow）：只有用户在下拉里真正改动才回写 app.cfg.encoder 并 invalidate_engine，
+	// Combo 的绑定值（shadow）：只有用户在下拉里真正改动才回写 app.settings.cfg.encoder 并 invalidate_engine，
 	// 避免 app 内部回退编码器（如 mean 文件缺失时）被误判成用户修改。
 	int encoder_index = 0;
 	int voice_index = -1;
@@ -248,13 +228,13 @@ struct StudioPage {
     std::function<void()> onModelSettings;
     int compact_view = 0;
 
-	decltype(Mk::ui::part(studio_ui::layout(workflows, progress))) root{studio_ui::layout(workflows, progress)};
+	decltype(Mk::ui::part(studio_ui::layout(synthesis, progress))) root{studio_ui::layout(synthesis, progress)};
 	Mk::wg2::ChromeSlot chromeSlot{};
 
-    void configure();
+    void init();
     void invalidate_progress(float previous_load, float previous_run) {
         auto& run = root["studioRight"_id]["runCard"_id]["runCol"_id];
-        if (workflows.engine.progress != previous_load) run["loadBar"_id].invalidate();
+        if (synthesis.engine.progress != previous_load) run["loadBar"_id].invalidate();
         if (progress != previous_run) run["runBar"_id].invalidate();
     }
     void draw(const Rect& r);

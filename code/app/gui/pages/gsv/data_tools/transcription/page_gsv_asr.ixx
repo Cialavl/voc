@@ -1,5 +1,6 @@
 export module voc.gui.pages.gsv.data_tools.transcription.page_gsv_asr;
 import std;
+export import voc.workflows.workspace;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
 export import voc.gui.components;
@@ -63,19 +64,17 @@ inline auto layout() {
 } // namespace gsv_asr_ui
 
 struct GsvAsrPanel {
-    explicit GsvAsrPanel(voc::App& app) : app_(app) {}
+    explicit GsvAsrPanel(voc::WorkspaceSettings& app) : prefs_(app) {}
     Mk::View<GsvAsrPanel> ui;
     auto layout() { return gsv_asr_ui::layout(); }
-    void connect(DialogService& dialogs) {
-        ready_ = ui.events().on<WorkspaceReady>([this, &dialogs](const auto&) { configure(dialogs); });
-    }
-    void draw(const Rect& rect);
+    void connect(DialogService& dialogs);
+    void refresh(const Rect& rect);
     std::string last_manifest() const;
 
 private:
-    void configure(DialogService& dialogs);
+    void load_defaults();
     Mk::EventSubscription ready_;
-    voc::App& app_;
+    voc::WorkspaceSettings& prefs_;
     std::string input_, model_, ct2_model_, funasr_models_, output_, vad_;
     std::vector<std::string> languages_;
     std::vector<const char*> language_labels_;

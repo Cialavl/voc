@@ -77,7 +77,6 @@ set(gui_interfaces
     windows/main_layout.ixx
     windows/page_catalog.ixx
     windows/destinations.ixx
-    tasks/ui_dispatcher.ixx
     testing/gui_checks.ixx
     testing/window_capture.ixx
     theme/glyphs.ixx

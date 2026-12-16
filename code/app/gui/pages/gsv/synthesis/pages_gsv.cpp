@@ -1,5 +1,5 @@
 // GPT-SoVITS v5 合成页：左侧模型/参考音/文本/参数，右侧运行状态与日志。
-// 引擎在 gsv_cpp 的 gsv_engine（进程内静态库），加载/编码/生成在后台线程跑（voc::App::poll_gsv）。
+// 引擎在 gsv_cpp 的 gsv_engine（进程内静态库），加载/编码/生成在后台线程跑（voc::GsvSynthesis::poll_gsv）。
 import std;
 import mkui;
 import gsv;
@@ -136,24 +136,40 @@ bool gsv_model_dir_complete(const std::string& dir, std::string& missing) {
 }
 
 
-void GsvPage::configure() {
-	auto& a = workflows;
+void GsvPage::load_defaults() {
+    auto& a = synthesis;
+	version_index = std::clamp(a.settings.cfg.gsv_version, 0, 1);
+	split_index = split_index_from(a.settings.cfg.gsv_split);
+	device_index = std::clamp(a.settings.cfg.gsv_device, 0, 1);
+	steps_index = steps_index_from(a.settings.cfg.gsv_sample_steps);
+	cfg_index = cfg_index_from(a.settings.cfg.gsv_cfg_rate);
+	fp16_index = fp16_index_from(a.settings.cfg.gsv_use_fp16);
+	cache_dit_index_ = cache_dit_index_from(a.settings.cfg.gsv_cache_dit_mode);
+	language_index = language_index_from(a.settings.cfg.gsv_lang, 1);
+	reference_language_index = language_index_from(a.settings.cfg.gsv_ref_lang, 0);
+
+    rescan_weights(a);
+    auto& col = root["gsvParamsCard"_id]["gsvParamsBody"_id]["gsvParamsScroll"_id]["gsvParamsCol"_id];
+    col["gsvRefText"_id].setText(a.settings.cfg.gsv_ref_text);
+}
+
+void GsvPage::init() {
+    auto& a = synthesis;
+    // 把可见条件绑定到容器的子项，布局时只测量和绘制当前工具。
+    setVisibleFn(panels.at<Id("training")>(), [this] { return view == View::Training; });
+    setVisibleFn(panels.at<Id("slice")>(), [this] { return data_tool == DataTool::Slice && view == View::Data; });
+    setVisibleFn(panels.at<Id("asr")>(), [this] { return data_tool == DataTool::Asr && view == View::Data; });
+    setVisibleFn(panels.at<Id("annotation")>(), [this] { return data_tool == DataTool::Annotation && view == View::Data; });
+    setVisibleFn(panels.at<Id("prepare")>(), [this] { return data_tool == DataTool::Prepare && view == View::Data; });
+    setVisibleFn(panels.at<Id("enhance")>(), [this] {
+        return view == View::Data && (data_tool == DataTool::Uvr || data_tool == DataTool::Denoise);
+    });
 	data_views["gsvSliceView"_id].onClick([this] { data_tool = DataTool::Slice; });
 	data_views["gsvUvrView"_id].onClick([this] { data_tool = DataTool::Uvr; });
 	data_views["gsvDenoiseView"_id].onClick([this] { data_tool = DataTool::Denoise; });
 	data_views["gsvAsrView"_id].onClick([this] { data_tool = DataTool::Asr; });
 	data_views["gsvAnnotationView"_id].onClick([this] { data_tool = DataTool::Annotation; });
 	data_views["gsvPrepareView"_id].onClick([this] { data_tool = DataTool::Prepare; });
-
-	version_index = std::clamp(a.cfg.gsv_version, 0, 1);
-	split_index = split_index_from(a.cfg.gsv_split);
-	device_index = std::clamp(a.cfg.gsv_device, 0, 1);
-	steps_index = steps_index_from(a.cfg.gsv_sample_steps);
-	cfg_index = cfg_index_from(a.cfg.gsv_cfg_rate);
-	fp16_index = fp16_index_from(a.cfg.gsv_use_fp16);
-	cache_dit_index_ = cache_dit_index_from(a.cfg.gsv_cache_dit_mode);
-	language_index = language_index_from(a.cfg.gsv_lang, 1);
-	reference_language_index = language_index_from(a.cfg.gsv_ref_lang, 0);
 
 	root.marginX = 0.0f;
 	root.marginY = 0.0f;
@@ -193,7 +209,7 @@ void GsvPage::configure() {
 			slider.format = fmt;
 			slider.hideValue = false;
 			setStretch(slider, 1.0f);
-			slider.onChange = [&a](const auto&) { a.dirty_settings = true; };
+			slider.onChange = [&a](const auto&) { a.settings.dirty_settings = true; };
 		};
 
 		auto& head = col["gsvParamsTitle"_id];
@@ -202,7 +218,7 @@ void GsvPage::configure() {
 
 		auto& models = col["gsvModels"_id];
 		models.label = gsv_caption("模型目录（v5turbo / v5dev）");
-		models.valueFn = [&a] { return a.cfg.gsv_models; };
+		models.valueFn = [&a] { return a.settings.cfg.gsv_models; };
 		models.showOpen = false;
 		models.onBrowse = [this, &a] {
 			dialogs.pick_folder([&a](const std::string& path) {
@@ -210,14 +226,14 @@ void GsvPage::configure() {
 				std::string missing;
 				if (!gsv_model_dir_complete(path, missing)) {
 					const bool training_log = path.find("logs_s1") != std::string::npos || path.find("logs_s2") != std::string::npos;
-					a.toast(training_log
+					a.settings.feedback.toast(training_log
 						? gsv_caption("这是训练输出目录，不是完整模型包：请选 models\\gsv\\v5turbo；训练权重在下方单独选择")
 						: gsv_caption("模型目录不完整，缺少：") + missing);
 					return;
 				}
-				a.cfg.gsv_models = path;
-				a.dirty_settings = true;
-				a.toast(gsv_caption("GSV 模型目录已更新"));
+				a.settings.cfg.gsv_models = path;
+				a.settings.dirty_settings = true;
+				a.settings.feedback.toast(gsv_caption("GSV 模型目录已更新"));
 			}, gsv_caption("选择 GPT-SoVITS 模型目录（含 ssl.pt / bert.pt / cfm.pt ...）"));
 		};
 
@@ -230,14 +246,14 @@ void GsvPage::configure() {
 		weight_file.openLabel = gsv_caption("清除");
 		setStretch(weight_file, 1.0f);
 		weight_file.valueFn = [this, &a] {
-			const auto& path = gsv_weight_path(a.cfg, weight_index);
+			const auto& path = gsv_weight_path(a.settings.cfg, weight_index);
 			return path.empty() ? std::string(weight_index == 2 ? gsv_caption("未选择") : gsv_caption("模型包默认权重"))
 			                    : path_filename(path);
 		};
 		weight_file.onBrowse = [this, &a] {
 			const int index = weight_index;
-			if (index == 2 && a.cfg.gsv_sovits_weights.empty()) {
-				a.toast(gsv_caption("请先选择 SoVITS S2 LoRA 适配器"));
+			if (index == 2 && a.settings.cfg.gsv_sovits_weights.empty()) {
+				a.settings.feedback.toast(gsv_caption("请先选择 SoVITS S2 LoRA 适配器"));
 				return;
 			}
 			const bool gpt = index == 0;
@@ -245,7 +261,7 @@ void GsvPage::configure() {
 			dialogs.pick_file([this, &a, index, extension](const std::string& path) {
 				if (path.empty()) return;
 				if (path_extension(path) != extension) {
-					a.toast(gsv_format("请选择 {} 权重文件", extension));
+					a.settings.feedback.toast(gsv_format("请选择 {} 权重文件", extension));
 					return;
 				}
 				select_weight(a, index, path);
@@ -267,7 +283,6 @@ void GsvPage::configure() {
 		setStretch(weight_preset, 1.0f);
 		auto& weight_refresh = weight_pick["gsvWeightRefresh"_id];
 		weight_refresh.onClick([this] { rescan_weight_candidates_ = true; });
-		rescan_weights(a);   // 首次枚举（候选列表 + 当前路径回填索引）
 
 		auto& mode_row = col["gsvModeRow"_id];
 		align_row(mode_row);
@@ -296,16 +311,16 @@ void GsvPage::configure() {
 		ref.label = gsv_caption("参考音频（WAV/FLAC/MP3/M4A…，3~10 秒）");
 		ref.valueFn = [this, &a] {
 			if (checking_reference_) return std::string(gsv_caption("正在校验参考音"));
-			return a.cfg.gsv_ref_wav.empty() ? std::string(gsv_caption("（未选择）")) : a.cfg.gsv_ref_wav;
+			return a.settings.cfg.gsv_ref_wav.empty() ? std::string(gsv_caption("（未选择）")) : a.settings.cfg.gsv_ref_wav;
 		};
 		ref.showOpen = false;
 		ref.onBrowse = [this, &a] {
 			cancel_reference_check();
-			reference_project_ = a.cfg.gsv_root;
+			reference_project_ = a.settings.cfg.gsv_root;
 			dialogs.pick_file([this, &a, request = reference_request_](const std::string& path) {
-				if (request != reference_request_ || reference_project_ != a.cfg.gsv_root || path.empty()) return;
+				if (request != reference_request_ || reference_project_ != a.settings.cfg.gsv_root || path.empty()) return;
 				if (!is_supported_ref_extension(path)) {
-					a.toast(gsv_caption("参考音频支持 WAV、FLAC、MP3、M4A、AAC、WMA 和 Ogg"));
+					a.settings.feedback.toast(gsv_caption("参考音频支持 WAV、FLAC、MP3、M4A、AAC、WMA 和 Ogg"));
 					return;
 				}
 				checking_reference_ = true;
@@ -322,10 +337,9 @@ void GsvPage::configure() {
 		auto& ref_text = col["gsvRefText"_id];
 		ref_text.name = "";
 		ref_text.placeholder = gsv_caption("例如：大家好，这是一段用于测试的参考音频。");
-		ref_text.setText(a.cfg.gsv_ref_text);
 		ref_text.onChange = [&a](const std::string& value) {
-			a.cfg.gsv_ref_text = value;
-			a.dirty_settings = true;
+			a.settings.cfg.gsv_ref_text = value;
+			a.settings.dirty_settings = true;
 		};
 
 		auto& text_label = col["gsvTextLabel"_id];
@@ -349,21 +363,21 @@ void GsvPage::configure() {
 		auto& editor = editor_col["gsvTextEditorInput"_id];
 		editor.name = "##gsvTextEditorInput";
 		editor.onChange = [&a](const std::string& value) {
-			a.cfg.gsv_text = value;
-			a.dirty_settings = true;
+			a.settings.cfg.gsv_text = value;
+			a.settings.dirty_settings = true;
 		};
 		auto& editor_actions = editor_col["gsvTextEditorActions"_id];
 		auto& clear = editor_actions["gsvTextEditorClear"_id];
 		clear.onClick([&a] {
-			a.cfg.gsv_text.clear();
-			a.dirty_settings = true;
+			a.settings.cfg.gsv_text.clear();
+			a.settings.dirty_settings = true;
 		});
 		auto& paste = editor_actions["gsvTextEditorPaste"_id];
 		paste.onClick([&a] {
 			const std::string clip = metrics::clipboard();
 			if (clip.empty()) return;
-			a.cfg.gsv_text = clip;
-			a.dirty_settings = true;
+			a.settings.cfg.gsv_text = clip;
+			a.settings.dirty_settings = true;
 		});
 		auto& done = editor_actions["gsvTextEditorDone"_id];
 		done.onClick([this] { synth_tab_ = 0; });
@@ -387,31 +401,31 @@ void GsvPage::configure() {
 		auto& top_k_row = col["gsvTopKRow"_id];
 		align_row(top_k_row);
 		setup_slider(top_k_row["gsvTopKLabel"_id], "Top-K", top_k_row["gsvTopK"_id],
-			&a.cfg.gsv_top_k, 1, 100, "%d");
+			&a.settings.cfg.gsv_top_k, 1, 100, "%d");
 		auto& top_p_row = col["gsvTopPRow"_id];
 		align_row(top_p_row);
 		setup_slider(top_p_row["gsvTopPLabel"_id], "Top-P", top_p_row["gsvTopP"_id],
-			&a.cfg.gsv_top_p, 0.1f, 1.0f, "%.2f");
+			&a.settings.cfg.gsv_top_p, 0.1f, 1.0f, "%.2f");
 		auto& temperature_row = col["gsvTemperatureRow"_id];
 		align_row(temperature_row);
 		setup_slider(temperature_row["gsvTemperatureLabel"_id], gsv_caption("温度", "temperature"),
-			temperature_row["gsvTemperature"_id], &a.cfg.gsv_temperature, 0.5f, 2.0f, "%.2f");
+			temperature_row["gsvTemperature"_id], &a.settings.cfg.gsv_temperature, 0.5f, 2.0f, "%.2f");
 		auto& repetition_row = col["gsvRepetitionRow"_id];
 		align_row(repetition_row);
 		setup_slider(repetition_row["gsvRepetitionLabel"_id], gsv_caption("重复惩罚", "重复惩罚"),
-			repetition_row["gsvRepetition"_id], &a.cfg.gsv_repetition_penalty, 1.0f, 2.0f, "%.2f");
+			repetition_row["gsvRepetition"_id], &a.settings.cfg.gsv_repetition_penalty, 1.0f, 2.0f, "%.2f");
 		auto& fragment_row = col["gsvFragmentRow"_id];
 		align_row(fragment_row);
 		setup_slider(fragment_row["gsvFragmentLabel"_id], gsv_caption("片段间隔", "分段间隔(秒)"),
-			fragment_row["gsvFragment"_id], &a.cfg.gsv_fragment_interval, 0.0f, 1.0f, "%.2f");
+			fragment_row["gsvFragment"_id], &a.settings.cfg.gsv_fragment_interval, 0.0f, 1.0f, "%.2f");
 		auto& speed_row = col["gsvSpeedRow"_id];
 		align_row(speed_row);
 		setup_slider(speed_row["gsvSpeedLabel"_id], gsv_caption("语速", "语速"), speed_row["gsvSpeed"_id],
-			&a.cfg.gsv_speed, 0.5f, 2.0f, "%.2f");
+			&a.settings.cfg.gsv_speed, 0.5f, 2.0f, "%.2f");
 		auto& seed_row = col["gsvSeedRow"_id];
 		align_row(seed_row);
 		setup_slider(seed_row["gsvSeedLabel"_id], gsv_caption("种子", "随机种子"), seed_row["gsvSeed"_id],
-			&a.cfg.gsv_seed, 0, 999999, "%d");
+			&a.settings.cfg.gsv_seed, 0, 999999, "%d");
 
 		// —— 进阶：官方 TTS.run / WebUI 高级参数（INTEGRATION G19/G20/G23/G24/G25；默认折叠）——
 		auto& advanced = col["gsvAdvanced"_id];
@@ -421,22 +435,22 @@ void GsvPage::configure() {
 		{
 			auto& batch_row = adv["gsvBatchRow"_id];
 			setup_slider(batch_row["gsvBatchLabel"_id], "batch", batch_row["gsvBatchSize"_id],
-				&a.cfg.gsv_batch_size, 1, 16, "%d");
+				&a.settings.cfg.gsv_batch_size, 1, 16, "%d");
 			setup_slider(batch_row["gsvBatchThrLabel"_id], gsv_caption("阈值"), batch_row["gsvBatchThreshold"_id],
-				&a.cfg.gsv_batch_threshold, 0.0f, 1.0f, "%.2f");
+				&a.settings.cfg.gsv_batch_threshold, 0.0f, 1.0f, "%.2f");
 		}
 		{
 			auto& toggles = adv["gsvBatchToggleRow"_id];
 			auto setup_check = [&a](auto& box, const char* text, bool* value) {
 				box.name = text;
 				box.checked = value;
-				box.onChange = [&a](bool) { a.dirty_settings = true; };
+				box.onChange = [&a](bool) { a.settings.dirty_settings = true; };
 			};
-			setup_check(toggles["gsvSplitBucket"_id], gsv_caption("分桶", "数据分桶(并行推理时会降低一点计算量)"), &a.cfg.gsv_split_bucket);
-			setup_check(toggles["gsvReturnFragment"_id], gsv_caption("逐段返回"), &a.cfg.gsv_return_fragment);
-			setup_check(toggles["gsvSemanticStream"_id], gsv_caption("语义流式"), &a.cfg.gsv_semantic_streaming);
-			setup_check(toggles["gsvFlashAttention"_id], "FlashAttn", &a.cfg.gsv_use_flash_attention);
-			setup_check(toggles["gsvCudaGraph"_id], "CUDA Graph", &a.cfg.gsv_use_cuda_graph);
+			setup_check(toggles["gsvSplitBucket"_id], gsv_caption("分桶", "数据分桶(并行推理时会降低一点计算量)"), &a.settings.cfg.gsv_split_bucket);
+			setup_check(toggles["gsvReturnFragment"_id], gsv_caption("逐段返回"), &a.settings.cfg.gsv_return_fragment);
+			setup_check(toggles["gsvSemanticStream"_id], gsv_caption("语义流式"), &a.settings.cfg.gsv_semantic_streaming);
+			setup_check(toggles["gsvFlashAttention"_id], "FlashAttn", &a.settings.cfg.gsv_use_flash_attention);
+			setup_check(toggles["gsvCudaGraph"_id], "CUDA Graph", &a.settings.cfg.gsv_use_cuda_graph);
 		}
 		{
 			auto& cache_row = adv["gsvCacheDitRow"_id];
@@ -453,16 +467,16 @@ void GsvPage::configure() {
 		{
 			auto& params_row = adv["gsvCacheDitParamsRow"_id];
 			setup_slider(params_row["gsvCacheFnLabel"_id], "fn", params_row["gsvCacheFn"_id],
-				&a.cfg.gsv_cache_dit_fn, -1, 64, "%d");
+				&a.settings.cfg.gsv_cache_dit_fn, -1, 64, "%d");
 			setup_slider(params_row["gsvCacheThrLabel"_id], "thr", params_row["gsvCacheThr"_id],
-				&a.cfg.gsv_cache_dit_threshold, 0.0f, 0.1f, "%.3f");
+				&a.settings.cfg.gsv_cache_dit_threshold, 0.0f, 0.1f, "%.3f");
 		}
 		{
 			auto& params_row = adv["gsvCacheDitParamsRow2"_id];
 			setup_slider(params_row["gsvCacheWarmupLabel"_id], "warmup",
-				params_row["gsvCacheWarmup"_id], &a.cfg.gsv_cache_dit_warmup, 0, 32, "%d");
+				params_row["gsvCacheWarmup"_id], &a.settings.cfg.gsv_cache_dit_warmup, 0, 32, "%d");
 			setup_slider(params_row["gsvCacheDsLabel"_id], "ds", params_row["gsvCacheDs"_id],
-				&a.cfg.gsv_cache_dit_downsample, 1, 32, "%d");
+				&a.settings.cfg.gsv_cache_dit_downsample, 1, 32, "%d");
 		}
 
 		auto& hint = col["gsvHint"_id];
@@ -473,7 +487,7 @@ void GsvPage::configure() {
 		auto& actions = card["gsvParamsBody"_id]["gsvActions"_id];
 		actions["gsvRun"_id].onClick([this, &a] { if (!checking_reference_) a.start_gsv(); });
 		actions["gsvCancel"_id].onClick([&a] { a.cancel_gsv(); });
-		actions["gsvOpenOut"_id].onClick([&a] { open_path(a, a.cfg.output_dir); });
+		actions["gsvOpenOut"_id].onClick([&a] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.output_dir); });
 	}
 
 	// 结果操作条：试听 / 打开输出目录（固定在参数卡底部，状态信息在窗口底部状态栏）
@@ -481,59 +495,56 @@ void GsvPage::configure() {
 		auto& done_row = root["gsvParamsCard"_id]["gsvParamsBody"_id]["gsvDoneRow"_id];
 		done_row["gsvPlay"_id].onClick([&a] {
 			if (a.gsv.out_path.empty() || !path_exists(a.gsv.out_path)) {
-				a.toast(gsv_caption("还没有可试听的结果"));
+				a.settings.feedback.toast(gsv_caption("还没有可试听的结果"));
 				return;
 			}
-			if (a.clip_playing && a.clip_path == a.gsv.out_path) {
-				stop_playback();
-				a.clip_playing = false;
+			if (a.history.player.playing(a.gsv.out_path)) {
+				a.history.player.stop();
 				return;
 			}
-			if (start_playback(a.gsv.out_path, static_cast<float>(a.gsv.audio_seconds))) {
-				a.clip_playing = true;
-				a.clip_path = a.gsv.out_path;
-				a.toast(gsv_caption("试听 · GPT-SoVITS 结果"));
+			if (a.history.player.play(a.gsv.out_path, static_cast<float>(a.gsv.audio_seconds))) {
+				a.settings.feedback.toast(gsv_caption("试听 · GPT-SoVITS 结果"));
 			} else {
-				a.toast(gsv_caption("无法播放结果文件"));
+				a.settings.feedback.toast(gsv_caption("无法播放结果文件"));
 			}
 		});
-		done_row["gsvOpenDir"_id].onClick([&a] { open_path(a, a.cfg.output_dir); });
+		done_row["gsvOpenDir"_id].onClick([&a] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.output_dir); });
 		setVisible(done_row, false);
 	}
 }
 
-void GsvPage::select_weight(voc::App& a, int type, const std::string& picked) {
-	auto& selected = gsv_weight_path(a.cfg,type);
+void GsvPage::select_weight(voc::GsvSynthesis& a, int type, const std::string& picked) {
+	auto& selected = gsv_weight_path(a.settings.cfg,type);
 	if (selected == picked) return;
 	if (type == 1) {
-		a.cfg.gsv_sovits_base.clear();
+		a.settings.cfg.gsv_sovits_base.clear();
 		const auto detected = picked.empty() ? std::string{} : gsv::model::identify_v5_checkpoint(to_path(picked));
 		if (!detected.empty()) {
 			const int version = detected == "v5dev" ? 1 : 0;
-			if (a.cfg.gsv_version != version || picked == assets::pretrained_s2_path(a.cfg,version))
-				a.cfg.gsv_models = models_for_version(a.cfg,version);
-			version_index = applied_version_index_ = a.cfg.gsv_version = version;
+			if (a.settings.cfg.gsv_version != version || picked == assets::pretrained_s2_path(a.settings.cfg,version))
+				a.settings.cfg.gsv_models = models_for_version(a.settings.cfg,version);
+			version_index = applied_version_index_ = a.settings.cfg.gsv_version = version;
 		}
 	}
 	selected = picked;
-	a.dirty_settings = true;
+	a.settings.dirty_settings = true;
 	a.request_gsv_weight_reload();
 }
 
-void GsvPage::rescan_weights(voc::App& a) {
+void GsvPage::rescan_weights(voc::GsvSynthesis& a) {
     weight_preset_type_ = weight_index;
-    weight_preset_root_ = a.cfg.gsv_root;
-    weight_preset_models_ = a.cfg.gsv_models;
-    weight_preset_training_base_ = a.cfg.gsv_training_base;
+    weight_preset_root_ = a.settings.cfg.gsv_root;
+    weight_preset_models_ = a.settings.cfg.gsv_models;
+    weight_preset_training_base_ = a.settings.cfg.gsv_training_base;
     rescan_weight_candidates_ = false;
     scanning_weights_ = true;
     weight_preset_applied_ = weight_preset_index_;
-    weight_scan_.submit([config = a.cfg, type = weight_index](std::stop_token) {
+    weight_scan_.submit([config = a.settings.cfg, type = weight_index](std::stop_token) {
         return assets::collect_weight_candidates(config, type);
     });
 }
 
-void GsvPage::poll_weights(voc::App& a) {
+void GsvPage::poll_weights(voc::GsvSynthesis& a) {
     auto result = weight_scan_.poll();
     if (!result) {
         if (scanning_weights_) requestFrame();
@@ -541,7 +552,7 @@ void GsvPage::poll_weights(voc::App& a) {
     }
     scanning_weights_ = false;
     if (!result->first) {
-        a.toast(gsv_caption("无法读取权重目录"));
+        a.settings.feedback.toast(gsv_caption("无法读取权重目录"));
         return;
     }
     const auto& candidates = *result->first;
@@ -555,7 +566,7 @@ void GsvPage::poll_weights(voc::App& a) {
 	weight_preset_ptrs_.reserve(weight_preset_labels_.size());
 	for (const std::string& label : weight_preset_labels_) weight_preset_ptrs_.push_back(label.c_str());
 	// 当前 cfg 路径在候选里时同步下拉索引，否则回「不指定」
-	const std::string& current = gsv_weight_path(a.cfg, weight_index);
+	const std::string& current = gsv_weight_path(a.settings.cfg, weight_index);
 	weight_preset_index_ = 0;
 	for (int i = 0; i < static_cast<int>(weight_preset_paths_.size()); ++i) {
 		if (weight_preset_paths_[static_cast<std::size_t>(i)] == current) {
@@ -572,8 +583,8 @@ void GsvPage::cancel_reference_check() {
 	if (std::exchange(checking_reference_, false)) reference_check_.cancel();
 }
 
-void GsvPage::poll_reference_check(voc::App& a) {
-	if (reference_project_ && *reference_project_ != a.cfg.gsv_root) cancel_reference_check();
+void GsvPage::poll_reference_check(voc::GsvSynthesis& a) {
+	if (reference_project_ && *reference_project_ != a.settings.cfg.gsv_root) cancel_reference_check();
 	if (!checking_reference_) return;
 	auto outcome = reference_check_.poll();
 	if (!outcome) {
@@ -585,21 +596,21 @@ void GsvPage::poll_reference_check(voc::App& a) {
 		try {
 			std::rethrow_exception(outcome->second);
 		} catch (const std::exception& error) {
-			a.toast(error.what());
+			a.settings.feedback.toast(error.what());
 		} catch (...) {
-			a.toast(gsv_caption("参考音频校验失败"));
+			a.settings.feedback.toast(gsv_caption("参考音频校验失败"));
 		}
 		return;
 	}
 	auto& checked = *outcome->first;
 	if (checked.status.cancelled) return;
 	if (!checked.status.ok) {
-		a.toast(checked.status.error);
+		a.settings.feedback.toast(checked.status.error);
 		return;
 	}
-	a.cfg.gsv_ref_wav = std::move(checked.path);
-	a.dirty_settings = true;
-	a.toast(gsv_caption("参考音频已选择"));
+	a.settings.cfg.gsv_ref_wav = std::move(checked.path);
+	a.settings.dirty_settings = true;
+	a.settings.feedback.toast(gsv_caption("参考音频已选择"));
 }
 
 void GsvPage::leave() {
@@ -609,8 +620,8 @@ void GsvPage::leave() {
 
 void GsvPage::draw(const Rect& available) {
 	annotation_panel.poll(asr_panel.last_manifest());
-	voc::App& a = workflows;
-	device_index = applied_device_index_ = a.cfg.gsv_device;
+	voc::GsvSynthesis& a = synthesis;
+	device_index = applied_device_index_ = a.settings.cfg.gsv_device;
 	if (view != View::Synthesis) synth_tab_ = 0;
 	if (view != View::Synthesis && reference_project_) cancel_reference_check();
 	if (view == View::Synthesis) poll_reference_check(a);
@@ -619,8 +630,9 @@ void GsvPage::draw(const Rect& available) {
 	const Palette& p = pal();
 	// 语音合成 / 数据工具 / 微调训练 由顶部导航切换，页面内不再重复放三个页签
 	Rect r = available;
-	if (view == View::Training) {
-		training_panel.draw(r, prepare_panel.latest_dataset());
+    if (view == View::Training) {
+        training_panel.refresh(r, prepare_panel.latest_dataset());
+        layout(panels, r);
 		return;
 	}
 	if (view == View::Data) {
@@ -634,16 +646,16 @@ void GsvPage::draw(const Rect& available) {
 		apply_button_style(data_views["gsvAnnotationView"_id], data_tool == DataTool::Annotation ? style_primary(p, fs) : style_secondary(p, fs), fs);
 		apply_button_style(data_views["gsvPrepareView"_id], data_tool == DataTool::Prepare ? style_primary(p, fs) : style_secondary(p, fs), fs);
 		layout(data_views, Rect{r.x, r.y, std::min(r.w, fs * 43.0f), nav_height});
-		if (data_tool != DataTool::Uvr) enhance_panel.leave_presets();
 		const Rect tool{r.x, r.y + tool_offset, r.w, std::max(0.0f, r.h - tool_offset)};
-		if (data_tool == DataTool::Slice) slice_panel.draw(tool);
-		else if (data_tool == DataTool::Asr) asr_panel.draw(tool);
-		else if (data_tool == DataTool::Annotation) annotation_panel.draw(tool, asr_panel.last_manifest());
+		if (data_tool == DataTool::Slice) slice_panel.refresh(tool);
+		else if (data_tool == DataTool::Asr) asr_panel.refresh(tool);
+		else if (data_tool == DataTool::Annotation) annotation_panel.refresh(tool, asr_panel.last_manifest());
 		else if (data_tool == DataTool::Prepare) {
 			const auto& corrected = annotation_panel.saved_manifest();
-			prepare_panel.draw(tool, path_extension(corrected) == ".list" ? corrected : asr_panel.last_manifest());
+			prepare_panel.refresh(tool, path_extension(corrected) == ".list" ? corrected : asr_panel.last_manifest());
 		}
-		else enhance_panel.draw(tool, data_tool == DataTool::Uvr);
+		else enhance_panel.refresh(tool, data_tool == DataTool::Uvr);
+        layout(panels, tool);
 		return;
 	}
 
@@ -665,11 +677,11 @@ void GsvPage::draw(const Rect& available) {
 		editor_col.spacing = fs * 0.55f;
 		editor_col["gsvTextEditorHead"_id].spacing = fs * 0.55f;
 		auto& input = editor_col["gsvTextEditorInput"_id];
-		if (a.cfg.gsv_text != input.c_str()) input.setText(a.cfg.gsv_text);
+		if (a.settings.cfg.gsv_text != input.c_str()) input.setText(a.settings.cfg.gsv_text);
 		input.lines = std::max(8, static_cast<int>((content.h - fs * 9.0f) / (fs * 1.45f)));
-		std::size_t chars = utf8_count(a.cfg.gsv_text);
+		std::size_t chars = utf8_count(a.settings.cfg.gsv_text);
 		int line_count = 1;
-		for (const char ch : a.cfg.gsv_text) if (ch == '\n') ++line_count;
+		for (const char ch : a.settings.cfg.gsv_text) if (ch == '\n') ++line_count;
 		char count_buf[96];
 		std::snprintf(count_buf, sizeof(count_buf), "%zu 字 · %d 行", chars, line_count);
 		editor_col["gsvTextEditorHead"_id]["gsvTextEditorCount"_id].text = count_buf;
@@ -689,8 +701,8 @@ void GsvPage::draw(const Rect& available) {
 
 	// 权重目录枚举：类型 / 工程根变化或点「刷新」时重扫（官方 get_weights_names 等价）
 	if (rescan_weight_candidates_ || weight_index != weight_preset_type_ ||
-        a.cfg.gsv_root != weight_preset_root_ || a.cfg.gsv_models != weight_preset_models_ ||
-        a.cfg.gsv_training_base != weight_preset_training_base_)
+        a.settings.cfg.gsv_root != weight_preset_root_ || a.settings.cfg.gsv_models != weight_preset_models_ ||
+        a.settings.cfg.gsv_training_base != weight_preset_training_base_)
         rescan_weights(a);
     poll_weights(a);
 
@@ -720,12 +732,12 @@ void GsvPage::draw(const Rect& available) {
 	setVisible(params["gsvTextSummary"_id], !split);
 	if (!split) {
 		auto& summary = params["gsvTextSummary"_id];
-		if (a.cfg.gsv_text.empty()) {
+		if (a.settings.cfg.gsv_text.empty()) {
 			summary.text = gsv_caption("请在「待合成文本」中输入内容。");
 		} else {
-			std::string first = a.cfg.gsv_text.substr(0, a.cfg.gsv_text.find('\n'));
+			std::string first = a.settings.cfg.gsv_text.substr(0, a.settings.cfg.gsv_text.find('\n'));
 			first = fit_text(first, fs * 30.0f);
-			summary.text = std::to_string(utf8_count(a.cfg.gsv_text)) + " 字 · " + first;
+			summary.text = std::to_string(utf8_count(a.settings.cfg.gsv_text)) + " 字 · " + first;
 		}
 	}
 
@@ -734,7 +746,7 @@ void GsvPage::draw(const Rect& available) {
 		auto& weight_row = params["gsvWeightRow"_id];
 		setSizeOverrides(weight_row["gsvWeightType"_id], {.fixedH = metrics::frameHeight(), .fixedWEm = 7.5f});
 		auto& weight_file = weight_row["gsvWeightFile"_id];
-		weight_file.showOpen = !gsv_weight_path(a.cfg, weight_index).empty();
+		weight_file.showOpen = !gsv_weight_path(a.settings.cfg, weight_index).empty();
 		setSizeOverrides(params["gsvModels"_id], {.fixedHEm = 3.15f});
 		setSizeOverrides(params["gsvRef"_id], {.fixedHEm = 3.15f});
 		// 权重枚举下拉：候选刷新后指针/数量每帧同步（Combo 无 onChange，索引在 draw 末尾写回 cfg）
@@ -781,15 +793,15 @@ void GsvPage::draw(const Rect& available) {
 		auto& cache_params = adv["gsvCacheDitParamsRow"_id];
 		auto& cache_params2 = adv["gsvCacheDitParamsRow2"_id];
 		const bool idle = !a.gsv.active();
-		const bool cuda = a.cfg.gsv_device == 1;
+		const bool cuda = a.settings.cfg.gsv_device == 1;
 		setEnabled(toggles["gsvSplitBucket"_id], idle);
-		setEnabled(toggles["gsvReturnFragment"_id], idle && !a.cfg.gsv_semantic_streaming);
-		setEnabled(toggles["gsvSemanticStream"_id], idle && (a.cfg.gsv_semantic_streaming || (!a.cfg.gsv_return_fragment && a.cfg.gsv_batch_size == 1)));
+		setEnabled(toggles["gsvReturnFragment"_id], idle && !a.settings.cfg.gsv_semantic_streaming);
+		setEnabled(toggles["gsvSemanticStream"_id], idle && (a.settings.cfg.gsv_semantic_streaming || (!a.settings.cfg.gsv_return_fragment && a.settings.cfg.gsv_batch_size == 1)));
 		setEnabled(toggles["gsvFlashAttention"_id], idle && cuda);
 		setEnabled(toggles["gsvCudaGraph"_id], idle && cuda);
 		set_text_color(toggles["gsvFlashAttention"_id], cuda ? p.text : p.text_dim);
 		set_text_color(toggles["gsvCudaGraph"_id], cuda ? p.text : p.text_dim);
-		setEnabled(batch_row["gsvBatchSize"_id], idle && !a.cfg.gsv_semantic_streaming);
+		setEnabled(batch_row["gsvBatchSize"_id], idle && !a.settings.cfg.gsv_semantic_streaming);
 		setEnabled(batch_row["gsvBatchThreshold"_id], idle);
 		setEnabled(cache_row["gsvCacheDit"_id], idle);
 		setEnabled(cache_params["gsvCacheFn"_id], idle);
@@ -806,7 +818,7 @@ void GsvPage::draw(const Rect& available) {
 	if (has_result) {
 		setEnabled(done_row["gsvPlay"_id], true);
 		done_row["gsvPlay"_id].label =
-			(a.clip_playing && a.clip_path == a.gsv.out_path) ? gsv_caption("停止试听") : gsv_caption("试听结果");
+			(a.history.player.playing(a.gsv.out_path)) ? gsv_caption("停止试听") : gsv_caption("试听结果");
 		apply_button_style(done_row["gsvPlay"_id], style_secondary(p, fs), fs);
 		apply_button_style(done_row["gsvOpenDir"_id], style_ghost(p, fs), fs);
 	}
@@ -815,70 +827,70 @@ void GsvPage::draw(const Rect& available) {
 	// —— Combo → cfg（Combo 无 onChange，用 shadow 比较）——
 	if (language_index != applied_language_index_) {
 		const auto value = kLanguageValues[1 + std::clamp(language_index, 0, kLanguageCount - 2)];
-		if (a.cfg.gsv_lang != value) {
-			a.cfg.gsv_lang = value;
-			a.dirty_settings = true;
+		if (a.settings.cfg.gsv_lang != value) {
+			a.settings.cfg.gsv_lang = value;
+			a.settings.dirty_settings = true;
 		}
 		applied_language_index_ = language_index;
 	}
 	if (reference_language_index != applied_reference_language_index_) {
 		const auto value = kLanguageValues[std::clamp(reference_language_index, 0, kLanguageCount - 1)];
-		if (a.cfg.gsv_ref_lang != value) {
-			a.cfg.gsv_ref_lang = value;
-			a.dirty_settings = true;
+		if (a.settings.cfg.gsv_ref_lang != value) {
+			a.settings.cfg.gsv_ref_lang = value;
+			a.settings.dirty_settings = true;
 		}
 		applied_reference_language_index_ = reference_language_index;
 	}
 	if (version_index != applied_version_index_) {
-		if (a.cfg.gsv_version != version_index) {
-			a.cfg.gsv_version = version_index;
-			a.cfg.gsv_models = models_for_version(a.cfg, version_index);
-			a.cfg.gsv_sovits_weights.clear();
-			a.cfg.gsv_sovits_base.clear();
-			a.dirty_settings = true;
+		if (a.settings.cfg.gsv_version != version_index) {
+			a.settings.cfg.gsv_version = version_index;
+			a.settings.cfg.gsv_models = models_for_version(a.settings.cfg, version_index);
+			a.settings.cfg.gsv_sovits_weights.clear();
+			a.settings.cfg.gsv_sovits_base.clear();
+			a.settings.dirty_settings = true;
 			a.request_gsv_weight_reload();
 		}
 		applied_version_index_ = version_index;
 	}
 	if (split_index != applied_split_index_) {
-		if (a.cfg.gsv_split != kSplitItems[std::clamp(split_index, 0, 5)]) {
-			a.cfg.gsv_split = kSplitItems[std::clamp(split_index, 0, 5)];
-			a.dirty_settings = true;
+		if (a.settings.cfg.gsv_split != kSplitItems[std::clamp(split_index, 0, 5)]) {
+			a.settings.cfg.gsv_split = kSplitItems[std::clamp(split_index, 0, 5)];
+			a.settings.dirty_settings = true;
 		}
 		applied_split_index_ = split_index;
 	}
 	if (steps_index != applied_steps_index_) {
 		const int value = kStepsValues[std::clamp(steps_index, 0, 4)];
-		if (a.cfg.gsv_sample_steps != value) {
-			a.cfg.gsv_sample_steps = value;
-			a.dirty_settings = true;
+		if (a.settings.cfg.gsv_sample_steps != value) {
+			a.settings.cfg.gsv_sample_steps = value;
+			a.settings.dirty_settings = true;
 		}
 		applied_steps_index_ = steps_index;
 	}
 	if (cfg_index != applied_cfg_index_) {
 		const float value = kCfgValues[std::clamp(cfg_index, 0, 3)];
-		if (a.cfg.gsv_cfg_rate != value) {
-			a.cfg.gsv_cfg_rate = value;
-			a.dirty_settings = true;
+		if (a.settings.cfg.gsv_cfg_rate != value) {
+			a.settings.cfg.gsv_cfg_rate = value;
+			a.settings.dirty_settings = true;
 		}
 		applied_cfg_index_ = cfg_index;
 	}
 	if (device_index != applied_device_index_) {
 		const int device = std::clamp(device_index, 0, 1);
-		if (a.cfg.gsv_device != device) {
-			a.cfg.gsv_device = device;
-			a.dirty_settings = true;
-			a.toast(device == 1 ? gsv_caption("已切换到 CUDA（需要 GPU 版 gsv_cpp 构建，否则生成时会报错）")
+		if (a.settings.cfg.gsv_device != device) {
+			a.settings.cfg.gsv_device = device;
+			a.settings.dirty_settings = true;
+			a.settings.feedback.toast(device == 1 ? gsv_caption("已切换到 CUDA（需要 GPU 版 gsv_cpp 构建，否则生成时会报错）")
 				: gsv_caption("已切换到 CPU 推理"));
 		}
 		applied_device_index_ = device_index;
 	}
 	if (fp16_index != applied_fp16_index_) {
 		const std::string value = kFp16Values[std::clamp(fp16_index, 0, 2)];
-		if (a.cfg.gsv_use_fp16 != value) {
-			a.cfg.gsv_use_fp16 = value;
-			a.dirty_settings = true;
-			a.toast(value == "auto" ? gsv_caption("GSV fp16：auto（CUDA 满足官方规则才开；CPU 恒 fp32）")
+		if (a.settings.cfg.gsv_use_fp16 != value) {
+			a.settings.cfg.gsv_use_fp16 = value;
+			a.settings.dirty_settings = true;
+			a.settings.feedback.toast(value == "auto" ? gsv_caption("GSV fp16：auto（CUDA 满足官方规则才开；CPU 恒 fp32）")
 				: value == "on" ? gsv_caption("GSV fp16：on（仅 CUDA 生效；CPU 会被引擎降级并告警）")
 				: gsv_caption("GSV fp16：off（强制 fp32）"));
 		}
@@ -897,9 +909,9 @@ void GsvPage::draw(const Rect& available) {
 	// cache-dit 模式下拉 → cfg 字符串（off/auto/f4/f8/f16）
 	if (cache_dit_index_ != cache_dit_applied_) {
 		const std::string value = kCacheDitValues[std::clamp(cache_dit_index_, 0, 4)];
-		if (a.cfg.gsv_cache_dit_mode != value) {
-			a.cfg.gsv_cache_dit_mode = value;
-			a.dirty_settings = true;
+		if (a.settings.cfg.gsv_cache_dit_mode != value) {
+			a.settings.cfg.gsv_cache_dit_mode = value;
+			a.settings.dirty_settings = true;
 		}
 		cache_dit_applied_ = cache_dit_index_;
 	}

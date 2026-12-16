@@ -155,6 +155,7 @@ class FactoryRunner {
 public:
     FactoryRunner();
     ~FactoryRunner();
+    void set_completion_signal(std::move_only_function<void() noexcept> signal);
     FactoryRunner(const FactoryRunner&) = delete;
     FactoryRunner& operator=(const FactoryRunner&) = delete;
 

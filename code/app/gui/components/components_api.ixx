@@ -6,7 +6,8 @@ export import voc.gui.platform;
 export import voc.gui.shared_page_layout_templates.form_with_results;
 export import voc.audio.buffer.audio_clip;
 export import voc.gui.theme;
-export import voc.workflows;
+import voc.workflows.app_log;
+import voc.workflows.app_feedback;
 
 export extern "C++" {
 
@@ -18,7 +19,7 @@ using Mk::wg2::Size;
 using Mk::wg2::Policy;
 namespace mk = Mk::wg2;
 
-bool open_path(voc::App& messages, const std::string& path);
+bool open_path(AppLog& log, AppFeedback& feedback, const std::string& path);
 
 // ============================================================================
 // mkui(wg2) 通用小件

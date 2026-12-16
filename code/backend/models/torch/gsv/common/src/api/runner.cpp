@@ -189,6 +189,11 @@ void Runner::Impl::reset() {
 Runner::Runner() : impl_(std::make_unique<Impl>()) {}
 Runner::~Runner() { reset(); }
 
+void Runner::set_completion_signal(std::move_only_function<void() noexcept> signal) {
+    impl_->job.set_completion_signal(std::move(signal));
+}
+
+
 bool Runner::load(const Request& request) {
     return load_with_weights(request, {});
 }

@@ -8,7 +8,6 @@ import voc.foundation.text;
 export namespace voc {
 
 // RVC 模型工具（merge / extract-small / 模型信息 / 修改说明）后台运行状态
-// （UI 直接读写 progress/lines 等展示字段，与旧 App::rvc_tool 字段类型/默认值一致）。
 struct RvcToolState {
 	bool running = false;
 	std::string phase = "待命";
@@ -24,8 +23,8 @@ struct RvcToolState {
 	bool active() const { return running; }
 };
 
-// 工作流后台任务控制器（所有权试点）：自有 runner 与 UI 可观察状态；日志、状态栏、轻提示只写入
-// 构造时注入的 AppLog/AppFeedback，不回头访问 App。
+// 模型工具持有自己的执行器和界面可观察的状态。日志、状态栏、轻提示只写入
+// 构造时注入的 AppLog/AppFeedback。
 //
 // Runner 为策略类型，需提供：
 //   using Options / Outcome / Progress / LogEntry;
@@ -33,7 +32,7 @@ struct RvcToolState {
 //   bool start(Options); void cancel(); bool busy() const;
 //   std::vector<LogEntry> drain_lines();
 //   bool take_progress(Progress&); bool take_outcome(Outcome&);
-// 生产策略是 RvcModelToolRunnerAdapter（workflows_api.ixx，拥有 RvcModelToolRunner）；
+// 生产环境使用 RvcModelToolRunner。
 // CLI 检查可注入假 Runner 验证完整状态机而不链接推理栈。
 template <class Runner>
 class BasicRvcModelToolController {

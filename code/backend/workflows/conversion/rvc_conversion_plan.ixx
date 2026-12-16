@@ -5,7 +5,7 @@ export import voc.workflows.settings.config;
 
 export namespace voc::workflows::conversion {
 
-// RVC 离线转换的输入（由页面/外壳提供；纯规划函数不读 App 成员）。
+// RVC 离线转换的输入（由页面/外壳提供；纯规划函数只读传入参数）。
 struct RvcConversionInputs {
     std::string input;                      // 单文件或目录
     std::vector<std::string> selected_files; // 非空 = 已选文件列表，优先于 input 作为批量输入

@@ -1,6 +1,6 @@
 #include <cmath>
 import std;
-import voc.workflows;
+import voc.workflows.longcat;
 import voc.inference.longcat;
 import voc.workflows.synthesis.longcat.plan;
 
@@ -61,78 +61,120 @@ const char *phase_title(Phase p) {
 }
 
 double RunState::now_seconds() { return now_since_start(); }
-bool App::engine_ready() const { return models.longcat.ready && models.longcat.dir == cfg.models_dir; }
+LongCat::LongCat(WorkspaceSettings& prefs, VoiceCatalog& catalog, OutputHistory& output, const FactoryState& batch)
+    : settings(prefs), voices(catalog), history(output), factory(batch) {
+    voices.can_select_voice = [this] { return can_select_voice(); };
+    voices.on_selection = [this](bool reload) { voice_changed(reload); };
+}
 
-std::string App::model_summary() const {
-    const auto &model = models.longcat;
+LongCat::~LongCat() {
+    voices.can_select_voice = {};
+    voices.on_selection = {};
+    runner.close();
+}
+
+void LongCat::voice_changed(bool reload) {
+    const auto* selected = voices.voice();
+    if (!selected) { invalidate_engine("音色库已变化"); return; }
+    out_name = suggested_out_name();
+    if ((engine.ready() || engine.loading()) && engine.voice_dir != selected->dir) {
+        if (reload && engine.ready() && can_load() && reload_engine()) return;
+        invalidate_engine("音色已切换");
+    } else settings.feedback.set_status("已选音色 · " + selected->name);
+}
+
+void LongCat::import_script(const std::string& path) {
+    if (path.empty()) return;
+    script_job_.submit([path, original = settings.cfg.script](std::stop_token) {
+        if (!path_exists(path) || is_directory(path)) throw std::runtime_error("无法打开台词文件");
+        return ScriptImport{path_filename(path), original, read_text_file(path)};
+    });
+}
+
+void LongCat::poll() {
+    if (auto update = script_job_.poll()) {
+        if (auto& file = update->first; file && settings.cfg.script == file->original) {
+            settings.cfg.script = std::move(file->text);
+            settings.feedback.toast("已载入台词：" + file->filename);
+        } else if (update->second) settings.feedback.toast("读取台词文件失败");
+        else settings.feedback.toast("台词已被编辑，保留当前内容");
+    }
+    for (const auto& update : runner.drain()) apply_update(update);
+    if (invalidate_pending_ && !runner.busy()) flush_invalidate();
+}
+
+bool LongCat::engine_ready() const { return settings.models.longcat.ready && settings.models.longcat.dir == settings.cfg.models_dir; }
+
+std::string LongCat::model_summary() const {
+    const auto &model = settings.models.longcat;
     if (model.package.empty())
-        return path_filename(cfg.models_dir);
+        return path_filename(settings.cfg.models_dir);
     return std::format("{} · LT={} TL={}", model.package, model.lt, model.tl);
 }
 
-bool App::engine_loaded_current() const {
+bool LongCat::engine_loaded_current() const {
     if (!engine.ready())
         return false;
-    const VoiceProfile *v = voice();
-    return engine.models_dir == cfg.models_dir && engine.encoder == AppConfig::encoder_file(cfg.encoder) &&
+    const VoiceProfile *v = voices.voice();
+    return engine.models_dir == settings.cfg.models_dir && engine.encoder == AppConfig::encoder_file(settings.cfg.encoder) &&
            engine.voice_dir == (v ? v->dir : std::string()) && !runner.snapshot().assets_changed;
 }
 
-bool App::can_load() const {
-    return !runner.busy() && !factory.active() && engine_ready() && voice() && voice()->can_synthesize();
+bool LongCat::can_load() const {
+    return !runner.busy() && !factory.active() && engine_ready() && voices.voice() && voices.voice()->can_synthesize();
 }
 
-bool App::can_unload() const {
+bool LongCat::can_unload() const {
     // 只卸载「已就绪 + 引擎空闲」的模型：加载中/生成中由服务会话持有引擎，join 会卡 UI
     return engine.ready() && !runner.busy() && !factory.active();
 }
 
-bool App::unload_engine() {
+bool LongCat::unload_engine() {
     if (!can_unload()) {
         // 不可卸载的三种原因：未加载 / 加载或生成中 / 音色工厂占用
         if (!engine.ready())
-            toast("模型尚未加载，无需卸载");
+            settings.feedback.toast("模型尚未加载，无需卸载");
         else if (runner.busy())
-            toast("正在加载或生成，请稍候再卸载模型");
+            settings.feedback.toast("正在加载或生成，请稍候再卸载模型");
         else
-            toast("音色工厂运行中，结束后再卸载模型");
+            settings.feedback.toast("音色工厂运行中，结束后再卸载模型");
         return false;
     }
     if (!runner.release())
         return false;
     engine = EngineState{};
-    toast("正在释放模型内存");
+    settings.feedback.toast("正在释放模型内存");
     return true;
 }
 
-bool App::load_engine(bool discard_previous) {
+bool LongCat::load_engine(bool discard_previous) {
     if (runner.busy()) {
-        toast("正在加载或生成，请稍候");
+        settings.feedback.toast("正在加载或生成，请稍候");
         return false;
     }
     if (factory.active()) {
-        toast("音色工厂运行中，等它结束再加载模型");
+        settings.feedback.toast("音色工厂运行中，等它结束再加载模型");
         return false;
     }
     if (!engine_ready()) {
-        toast("找不到模型：" + cfg.models_dir);
+        settings.feedback.toast("找不到模型：" + settings.cfg.models_dir);
         return false;
     }
-    const VoiceProfile *v = voice();
+    const VoiceProfile *v = voices.voice();
     if (!v || !v->can_synthesize()) {
-        toast(v ? "音色不可用：" + v->synthesize_hint() : std::string("请先选择一个可合成音色（需 profile.pt + 非空 source.txt）"));
+        settings.feedback.toast(v ? "音色不可用：" + v->synthesize_hint() : std::string("请先选择一个可合成音色（需 profile.pt + 非空 source.txt）"));
         return false;
     }
     // 编码器文件缺失时回退默认
-    if (cfg.encoder == 1 && !path_exists(path_join(cfg.models_dir, AppConfig::encoder_file(1)))) {
-        cfg.encoder = 0;
-        append_log("提示：未找到 vae_encoder_mean.pt，已改用默认编码器 vae_encoder.pt", 3);
+    if (settings.cfg.encoder == 1 && !path_exists(path_join(settings.cfg.models_dir, AppConfig::encoder_file(1)))) {
+        settings.cfg.encoder = 0;
+        settings.log.append_log("提示：未找到 vae_encoder_mean.pt，已改用默认编码器 vae_encoder.pt", 3);
     }
 
     lc::LoadRequest req;
-    req.models_dir = cfg.models_dir;
+    req.models_dir = settings.cfg.models_dir;
     req.voice_dir = v->dir;
-    req.encoder = AppConfig::encoder_file(cfg.encoder);
+    req.encoder = AppConfig::encoder_file(settings.cfg.encoder);
     req.device = lc::Device::Auto;
     req.discard_previous = discard_previous;
 
@@ -141,69 +183,69 @@ bool App::load_engine(bool discard_previous) {
     engine.started_at = RunState::now_seconds();
     engine.progress = 0.02f;
     engine.stage_text = "准备加载";
-    refresh_models();
-    append_log("--- 加载模型 ---", 1);
-    append_log("模型：" + model_summary(), 0);
-    append_log("音色：" + v->name, 0);
+    settings.refresh_models();
+    settings.log.append_log("--- 加载模型 ---", 1);
+    settings.log.append_log("模型：" + model_summary(), 0);
+    settings.log.append_log("音色：" + v->name, 0);
 
     if (auto accepted = runner.load(std::move(req)); !accepted) {
         engine.state = EngineState::State::Failed;
         engine.error = accepted.error().message.empty() ? "加载线程启动失败" : accepted.error().message;
         engine.stage_text = "加载失败";
-        toast(engine.error);
+        settings.feedback.toast(engine.error);
         return false;
     }
-    set_status("正在加载模型 · " + v->name);
+    settings.feedback.set_status("正在加载模型 · " + v->name);
     return true;
 }
 
-bool App::reload_engine() {
+bool LongCat::reload_engine() {
     if (runner.busy()) {
-        toast("正在加载或生成，请稍候");
+        settings.feedback.toast("正在加载或生成，请稍候");
         return false;
     }
     return load_engine(true);
 }
 
-void App::invalidate_engine(std::string reason) {
+void LongCat::invalidate_engine(std::string reason) {
     if (engine.state == EngineState::State::Idle && !invalidate_pending_)
         return;
     invalidate_pending_ = true;
     invalidate_reason_ = std::move(reason);
     if (runner.busy()) {
         runner.cancel();
-        append_log("模型状态已变化（" + invalidate_reason_ + "），正在停止当前任务…", 3);
-        set_status("模型状态已变化，正在停止…");
+        settings.log.append_log("模型状态已变化（" + invalidate_reason_ + "），正在停止当前任务…", 3);
+        settings.feedback.set_status("模型状态已变化，正在停止…");
     } else {
         flush_invalidate();
     }
 }
 
-void App::flush_invalidate() {
+void LongCat::flush_invalidate() {
     if (!runner.release())
         return;
     invalidate_pending_ = false;
     engine = EngineState{};
-    append_log("模型已卸载：" + invalidate_reason_ + "；请重新点击「加载模型」", 1);
-    set_status("模型需重新加载：" + invalidate_reason_);
+    settings.log.append_log("模型已卸载：" + invalidate_reason_ + "；请重新点击「加载模型」", 1);
+    settings.feedback.set_status("模型需重新加载：" + invalidate_reason_);
 }
 
-void App::apply_loaded(bool ok, bool cancelled, const std::string &error) {
+void LongCat::apply_loaded(bool ok, bool cancelled, const std::string &error) {
     engine.done_at = RunState::now_seconds();
 
     if (ok) {
-        const VoiceProfile *v = voice();
+        const VoiceProfile *v = voices.voice();
         engine.state = EngineState::State::Ready;
         engine.progress = 1.0f;
         engine.stage_text = "已就绪";
-        engine.models_dir = cfg.models_dir;
+        engine.models_dir = settings.cfg.models_dir;
         engine.voice_dir = v ? v->dir : std::string();
-        engine.encoder = AppConfig::encoder_file(cfg.encoder);
+        engine.encoder = AppConfig::encoder_file(settings.cfg.encoder);
         engine.error.clear();
-        refresh_models();
-        append_log("模型已就绪 · " + model_summary(), 5);
-        toast("模型已就绪，可以开始生成");
-        set_status("模型已就绪 · " + (v ? v->name : std::string("已加载")));
+        settings.refresh_models();
+        settings.log.append_log("模型已就绪 · " + model_summary(), 5);
+        settings.feedback.toast("模型已就绪，可以开始生成");
+        settings.feedback.set_status("模型已就绪 · " + (v ? v->name : std::string("已加载")));
         return;
     }
 
@@ -211,8 +253,8 @@ void App::apply_loaded(bool ok, bool cancelled, const std::string &error) {
     if (cancelled) {
         engine.state = EngineState::State::Idle;
         engine.stage_text = "已取消";
-        append_log("模型加载已取消", 3);
-        set_status("模型加载已取消");
+        settings.log.append_log("模型加载已取消", 3);
+        settings.feedback.set_status("模型加载已取消");
         return;
     }
     if (invalidate_pending_) {
@@ -222,75 +264,75 @@ void App::apply_loaded(bool ok, bool cancelled, const std::string &error) {
     engine.state = EngineState::State::Failed;
     engine.error = error.empty() ? "加载失败" : error;
     engine.stage_text = "加载失败";
-    append_log("模型加载失败：" + engine.error, 4);
-    toast("模型加载失败：" + engine.error);
-    set_status("模型加载失败");
+    settings.log.append_log("模型加载失败：" + engine.error, 4);
+    settings.feedback.toast("模型加载失败：" + engine.error);
+    settings.feedback.set_status("模型加载失败");
 }
 
-std::string App::text_trimmed() const {
-    const std::string raw = script;
+std::string LongCat::text_trimmed() const {
+    const std::string raw = settings.cfg.script;
     return trim_copy(raw);
 }
 
-float App::estimate_seconds(const std::string &text) const {
+float LongCat::estimate_seconds(const std::string &text) const {
     return static_cast<float>(lc::estimate_seconds(text));
 }
 
 // 不加载模型时的粗略段数：按模型包尺寸 + 「参考音最多 88 帧（7.5s）」估算单段容量。
 // 实际段数以生成开始时的 plan 事件为准（那个用真实参考音帧数与分词器算）。
-int App::estimate_chunks(const std::string &text) const {
+int LongCat::estimate_chunks(const std::string &text) const {
     // 纯规则保存在无推理依赖的 voc.workflows.synthesis.longcat.plan 中，可直接 CLI 测试。
-    return workflows::longcat::estimate_chunks(text, models.longcat.lt);
+    return workflows::longcat::estimate_chunks(text, settings.models.longcat.lt);
 }
 
-double App::eta_seconds() const {
+double LongCat::eta_seconds() const {
     return workflows::longcat::eta_seconds({run.phase, run.step, run.steps, run.chunk, run.chunks, run.step_seconds});
 }
 
-std::string App::suggested_out_name() const {
-    const VoiceProfile *v = voice();
+std::string LongCat::suggested_out_name() const {
+    const VoiceProfile *v = voices.voice();
     std::string base = v ? v->name : std::string("output");
     const auto stamp = format_stamp(std::time(nullptr), "%H%M%S");
     return base + "_" + stamp + ".wav";
 }
 
-bool App::can_run() const {
+bool LongCat::can_run() const {
     return !run.active() && !engine.loading() && engine.ready() && engine_loaded_current() &&
-           !text_trimmed().empty() && voice() && voice()->can_synthesize() && engine_ready();
+           !text_trimmed().empty() && voices.voice() && voices.voice()->can_synthesize() && engine_ready();
 }
 
-bool App::start_run() {
+bool LongCat::start_run() {
     if (run.active())
         return false;
     if (engine.loading()) {
-        toast("模型正在加载，请稍候");
+        settings.feedback.toast("模型正在加载，请稍候");
         return false;
     }
     if (!engine.ready()) {
-        toast("请先点击「加载模型」");
+        settings.feedback.toast("请先点击「加载模型」");
         return false;
     }
     if (!engine_loaded_current()) {
         invalidate_engine("模型 / 音色 / 编码器已变化");
-        toast("模型 / 音色 / 编码器已变化，请重新加载模型");
+        settings.feedback.toast("模型 / 音色 / 编码器已变化，请重新加载模型");
         return false;
     }
     const std::string text = text_trimmed();
     if (text.empty()) {
-        toast("台词为空，写点什么再生成吧");
+        settings.feedback.toast("台词为空，写点什么再生成吧");
         return false;
     }
-    const VoiceProfile *v = voice();
+    const VoiceProfile *v = voices.voice();
     if (!v || !v->can_synthesize()) {
-        toast(v ? "音色不可用：" + v->synthesize_hint()
+        settings.feedback.toast(v ? "音色不可用：" + v->synthesize_hint()
                 : std::string("请选择一个可合成音色（需 profile.pt 与非空 source.txt）"));
         return false;
     }
     if (!engine_ready()) {
-        toast("找不到模型：" + cfg.models_dir);
+        settings.feedback.toast("找不到模型：" + settings.cfg.models_dir);
         return false;
     }
-    const std::string longcat_dir = path_join(cfg.output_dir, "longcat");
+    const std::string longcat_dir = path_join(settings.cfg.output_dir, "longcat");
     ensure_directory(longcat_dir);
 
     std::string name = trim_copy(out_name);
@@ -301,52 +343,52 @@ bool App::start_run() {
     const std::string out_path = path_join(longcat_dir, name);
 
     // 保险：编码器文件缺失时回退默认（start_run 之前用户可能删掉过文件）
-    if (cfg.encoder == 1 && !path_exists(path_join(cfg.models_dir, AppConfig::encoder_file(1)))) {
-        cfg.encoder = 0;
-        toast("未找到 vae_encoder_mean.pt，已改用默认编码器");
+    if (settings.cfg.encoder == 1 && !path_exists(path_join(settings.cfg.models_dir, AppConfig::encoder_file(1)))) {
+        settings.cfg.encoder = 0;
+        settings.feedback.toast("未找到 vae_encoder_mean.pt，已改用默认编码器");
     }
 
     lc::SynthesisRequest req;
-    req.models_dir = cfg.models_dir;
+    req.models_dir = settings.cfg.models_dir;
     req.voice_dir = v->dir;
     req.text = text;
     req.output_path = out_path;
-    req.encoder = AppConfig::encoder_file(cfg.encoder);
-    req.steps = cfg.steps;
-    req.guidance = cfg.guidance;
-    req.use_apg = cfg.method == 0;
+    req.encoder = AppConfig::encoder_file(settings.cfg.encoder);
+    req.steps = settings.cfg.steps;
+    req.guidance = settings.cfg.guidance;
+    req.use_apg = settings.cfg.method == 0;
     req.device = lc::Device::Auto;
 
     run = RunState{};
     run.phase = Phase::Starting;
     run.started_at = RunState::now_seconds();
     run.progress = 0.02f;
-    run.steps = cfg.steps;
+    run.steps = settings.cfg.steps;
     run.out_path = out_path;
-    append_log("--- 开始生成 ---", 1);
-    append_log("音色：" + v->name, 1);
-    append_log("步数 " + std::to_string(req.steps) + " · 引导 " + std::to_string(req.guidance) + " · " +
-                   AppConfig::method_label(cfg.method),
+    settings.log.append_log("--- 开始生成 ---", 1);
+    settings.log.append_log("音色：" + v->name, 1);
+    settings.log.append_log("步数 " + std::to_string(req.steps) + " · 引导 " + std::to_string(req.guidance) + " · " +
+                   AppConfig::method_label(settings.cfg.method),
                1);
-    append_log("输出：" + out_path, 0);
+    settings.log.append_log("输出：" + out_path, 0);
 
     if (auto accepted = runner.synthesize(std::move(req)); !accepted) {
         run.phase = Phase::Failed;
         run.error = accepted.error().message.empty() ? "推理线程启动失败" : accepted.error().message;
-        toast(run.error);
+        settings.feedback.toast(run.error);
         return false;
     }
-    cfg.save();
-    set_status("生成中 · " + v->name);
+    settings.save_settings();
+    settings.feedback.set_status("生成中 · " + v->name);
     return true;
 }
 
-void App::cancel_run() {
+void LongCat::cancel_run() {
     if (engine.loading()) {
         runner.cancel();
         engine.stage_text = "正在取消…";
-        append_log("已请求取消模型加载", 3);
-        set_status("正在取消加载");
+        settings.log.append_log("已请求取消模型加载", 3);
+        settings.feedback.set_status("正在取消加载");
         return;
     }
     if (!run.active())
@@ -354,15 +396,15 @@ void App::cancel_run() {
     runner.cancel();
     run.phase = Phase::Cancelled;
     run.ended_at = RunState::now_seconds();
-    append_log("已请求取消，当前采样步结束后停止", 3);
-    set_status("已取消");
+    settings.log.append_log("已请求取消，当前采样步结束后停止", 3);
+    settings.feedback.set_status("已取消");
 }
 
-void App::apply_update(const lc::Update &update) {
+void LongCat::apply_update(const lc::Update &update) {
     std::visit([this](const auto &item) {
         using T = std::decay_t<decltype(item)>;
         if constexpr (std::is_same_v<T, lc::LogEntry>) {
-            append_log(item.text, log_level(item.level));
+            settings.log.append_log(item.text, log_level(item.level));
         } else if constexpr (std::is_same_v<T, lc::StageChanged>) {
             apply_stage(item.stage);
         } else if constexpr (std::is_same_v<T, lc::PlanReady>) {
@@ -402,7 +444,7 @@ void App::apply_update(const lc::Update &update) {
     }, update);
 }
 
-void App::apply_stage(lc::Stage stage) {
+void LongCat::apply_stage(lc::Stage stage) {
     // 预加载阶段：只更新 engine 的进度文案，不影响“生成”状态
     if (engine.loading()) {
         float floor = 0.0f;
@@ -498,30 +540,30 @@ void App::apply_stage(lc::Stage stage) {
         run.progress = std::max(run.progress, floor);
 }
 
-void App::finish_run(bool ok, bool cancelled, const std::string &error) {
+void LongCat::finish_run(bool ok, bool cancelled, const std::string &error) {
     run.ended_at = RunState::now_seconds();
 
     if (cancelled || run.phase == Phase::Cancelled) {
         run.phase = Phase::Cancelled;
-        toast("已取消生成");
+        settings.feedback.toast("已取消生成");
         return;
     }
     if (ok) {
         run.phase = Phase::Done;
         run.ok = true;
         run.progress = 1.0f;
-        rescan_results();
-        select_result(run.out_path);
-        const ResultItem *r = result();
-        toast("生成完成 · " +
+        history.rescan_results();
+        history.select_result(run.out_path);
+        const ResultItem *r = history.result();
+        settings.feedback.toast("生成完成 · " +
               (r ? std::to_string(static_cast<int>(r->seconds + 0.5f)) + " 秒音频" : std::string("已保存")));
-        append_log("完成：" + run.out_path, 5);
+        settings.log.append_log("完成：" + run.out_path, 5);
         return;
     }
     run.phase = Phase::Failed;
     run.error = error.empty() ? "引擎返回错误，请查看运行日志。" : error;
-    toast("生成失败：" + run.error);
-    append_log("失败：" + run.error, 4);
+    settings.feedback.toast("生成失败：" + run.error);
+    settings.log.append_log("失败：" + run.error, 4);
 }
 
 } // namespace voc

@@ -82,8 +82,8 @@ inline auto layout(auto& owner) {
         toolbarUI(),
         overlay("body"_id).margin(0).children(
             row("content"_id).margin(0).children(catalog_ui::layout(owner),
-                catalog_ui::outputUI(owner.workflows), monitorUI()),
-            customWidget("notices"_id, [&feedback = owner.feedback()] { return Notices{feedback}; })),
+                catalog_ui::outputUI(owner.history), monitorUI()),
+            customWidget("notices"_id, [&feedback = owner.prefs.feedback] { return Notices{feedback}; })),
         statusUI());
 }
 } // namespace main_ui

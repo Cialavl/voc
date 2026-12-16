@@ -3,7 +3,7 @@
 import std;
 import voc.compute.gsv.synthesis_service;
 import voc.training.service;
-import voc.workflows;
+import voc.workflows.gsv;
 import voc.workflows.assets.models;
 import voc.workflows.synthesis.gsv.plan;
 
@@ -11,18 +11,31 @@ import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc {
+GsvSynthesis::~GsvSynthesis() {
+    training_job.cancel();
+    gsv_frontend_job_.cancel();
+    gsv_session_.close();
+}
 
-void App::start_gsv_training(gsv::train::TrainingJobOptions options, std::string label, bool gpu_available) {
+void GsvSynthesis::poll_training() {
+    for (auto& event : training_job.drain()) {
+        settings.log.append_log(event.text, event.level);
+        if (event.notify) settings.feedback.toast(std::move(event.text));
+    }
+}
+
+
+void GsvSynthesis::start_gsv_training(gsv::train::TrainingJobOptions options, std::string label, bool gpu_available) {
     if (gsv_busy() || training_job.busy()) return;
     using namespace gsv::train;
     namespace fs = std::filesystem;
     const auto project = options.dataset.lexically_normal().filename();
     const bool automatic = options.output.empty();
-    const auto root = automatic ? to_path(cfg.root) / "training/gsv" : options.output;
+    const auto root = automatic ? to_path(settings.cfg.root) / "training/gsv" : options.output;
     auto logs = training_log_directory(root / project, options.kind, options.version, options.lora_rank);
     if (options.resume) {
         // Resume existing projects in place, including the two historical layouts.
-        const auto old = automatic ? to_path(cfg.output_dir) / "gsv_training" : root;
+        const auto old = automatic ? to_path(settings.cfg.output_dir) / "gsv_training" : root;
         const auto previous = old / project / (options.version == TrainingVersion::Turbo ? "v5turbo" : "v5dev") /
             (options.kind == TrainingKind::S1 ? "s1" : options.kind == TrainingKind::S2Lora ?
                 std::format("s2-lora-r{}", options.lora_rank) : "s2-full");
@@ -93,7 +106,7 @@ std::string gsv_weight_path_error(const compute::gsv::WeightSources &weights) {
 }
 
 } // namespace
-void App::poll_gsv_gpu() {
+void GsvSynthesis::poll_gsv_gpu() {
     auto update = gsv_session_.poll_cuda();
     if (!update) return;
     gsv.progress = std::max(gsv.progress, static_cast<float>(update->percent) / 100.0f);
@@ -101,7 +114,7 @@ void App::poll_gsv_gpu() {
         switch (event.kind) {
         case compute::gsv::Event::Kind::Log: {
             const int level = gsv_level_value(event.level);
-            append_log(event.text, level);
+            settings.log.append_log(event.text, level);
             gsv.lines.push_back({event.text, level, now_since_start()});
             while (gsv.lines.size() > 200) gsv.lines.pop_front();
             break;
@@ -139,8 +152,8 @@ void App::poll_gsv_gpu() {
     if (result.cancelled) {
         gsv.phase = GsvState::Phase::Cancelled;
         gsv.phase_text = inference::gsv_caption("已取消");
-        append_log("GPT-SoVITS GPU 生成已取消", 3);
-        set_status(inference::gsv_caption("GPT-SoVITS：已取消"));
+        settings.log.append_log("GPT-SoVITS GPU 生成已取消", 3);
+        settings.feedback.set_status(inference::gsv_caption("GPT-SoVITS：已取消"));
         return;
     }
     if (!result.ok) {
@@ -148,9 +161,9 @@ void App::poll_gsv_gpu() {
         gsv.failed = true;
         gsv.error = result.error.empty() ? inference::gsv_caption("GPU 推理失败（详细见日志）") : result.error;
         gsv.progress = 1.0f;
-        append_log("GPT-SoVITS GPU 失败：" + gsv.error, 4);
-        toast(inference::gsv_caption("GPT-SoVITS GPU 生成失败"));
-        set_status(inference::gsv_caption("GPT-SoVITS：失败"));
+        settings.log.append_log("GPT-SoVITS GPU 失败：" + gsv.error, 4);
+        settings.feedback.toast(inference::gsv_caption("GPT-SoVITS GPU 生成失败"));
+        settings.feedback.set_status(inference::gsv_caption("GPT-SoVITS：失败"));
         return;
     }
     gsv.phase = GsvState::Phase::Done;
@@ -159,39 +172,39 @@ void App::poll_gsv_gpu() {
     gsv.progress = 1.0f;
     gsv.out_path = result.out_wav;
     if (gsv.semantic_blocks)
-        append_log(std::format("语义流式已返回 {} 个 PCM 块", gsv.semantic_blocks), 5);
+        settings.log.append_log(std::format("语义流式已返回 {} 个 PCM 块", gsv.semantic_blocks), 5);
     if (gsv.audio_seconds <= 0.0)
         gsv.audio_seconds = wav_duration(gsv.out_path);
-    append_log("GPT-SoVITS 完成（GPU）：" + gsv.out_path, 5);
-    toast(inference::gsv_caption("GPT-SoVITS 合成完成"));
-    set_status(inference::gsv_caption("GPT-SoVITS：完成"));
-    rescan_results();
+    settings.log.append_log("GPT-SoVITS 完成（GPU）：" + gsv.out_path, 5);
+    settings.feedback.toast(inference::gsv_caption("GPT-SoVITS 合成完成"));
+    settings.feedback.set_status(inference::gsv_caption("GPT-SoVITS：完成"));
+    history.rescan_results();
     if (!gsv.out_path.empty())
-        select_result(gsv.out_path);
+        history.select_result(gsv.out_path);
 }
 
-bool App::gsv_models_ready() const { return models.gsv_ready; }
+bool GsvSynthesis::gsv_models_ready() const { return settings.models.gsv_ready; }
 
-bool App::gsv_can_run() const {
-    return gsv_models_ready() && workflows::gsv_plan::inputs_ready(cfg);
+bool GsvSynthesis::gsv_can_run() const {
+    return gsv_models_ready() && workflows::gsv_plan::inputs_ready(settings.cfg);
 }
 
-compute::gsv::Request App::make_gsv_request() const {
-    return workflows::gsv_plan::make_request(cfg, std::time(nullptr));
+compute::gsv::Request GsvSynthesis::make_gsv_request() const {
+    return workflows::gsv_plan::make_request(settings.cfg, std::time(nullptr));
 }
 
-void App::log_gsv_cpu_mode(GsvCpuMode mode) {
+void GsvSynthesis::log_gsv_cpu_mode(GsvCpuMode mode) {
     if (mode == GsvCpuMode::Semantic)
-        append_audit_once("gsv_semantic", "GSV 语义流式：逐窗口返回 PCM");
+        settings.log.append_audit_once("gsv_semantic", "GSV 语义流式：逐窗口返回 PCM");
     else if (mode == GsvCpuMode::Fragment)
-        append_audit_once("gsv_fragment", "GSV return_fragment=开：逐文本段返回");
+        settings.log.append_audit_once("gsv_fragment", "GSV return_fragment=开：逐文本段返回");
 }
 
-void App::probe_gsv_device() {
+void GsvSynthesis::probe_gsv_device() {
     if (gsv_support || probing_gpu_)
         return;
     probing_gpu_ = true;
-    gpu_probe_.submit([hint = path_join(path_join(cfg.gsv_root, "out"), "bin")](std::stop_token) {
+    gpu_probe_.submit([hint = path_join(path_join(settings.cfg.gsv_root, "out"), "bin")](std::stop_token) {
         GpuSupport support;
         support.infer = inference::GsvSynthesisSession::probe(hint, support.error);
         support.train = query_training_devices(TrainingModel::Gsv, hint).cuda;
@@ -199,11 +212,11 @@ void App::probe_gsv_device() {
     });
 }
 
-bool App::gsv_busy() const { return gsv.active() || gsv_session_.busy(); }
+bool GsvSynthesis::gsv_busy() const { return gsv.active() || gsv_session_.busy(); }
 
-bool App::start_gsv() {
+bool GsvSynthesis::start_gsv() {
     if (training_job.busy()) {
-        toast(inference::gsv_caption("请等待 GPT-SoVITS 微调训练结束后再合成"));
+        settings.feedback.toast(inference::gsv_caption("请等待 GPT-SoVITS 微调训练结束后再合成"));
         return false;
     }
     if (gsv.active() || gsv_session_.busy())
@@ -212,9 +225,9 @@ bool App::start_gsv() {
     return true;
 }
 
-void App::prepare_gsv_frontend(bool preload) {
+void GsvSynthesis::prepare_gsv_frontend(bool preload) {
     gsv_weight_reload_pending_ = false;
-    gsv_frontend_job_.submit([models = cfg.gsv_models, data = cfg.gsv_frontend, preload](std::stop_token stop) {
+    gsv_frontend_job_.submit([models = settings.cfg.gsv_models, data = settings.cfg.gsv_frontend, preload](std::stop_token stop) {
         GsvFrontendResult result{.models = models, .frontend = data, .preload = preload};
         try {
             const auto frontend = is_directory(data) ? to_path(data) : to_path(models).parent_path() / "frontend";
@@ -232,31 +245,31 @@ void App::prepare_gsv_frontend(bool preload) {
     gsv.phase_text = inference::gsv_caption("准备文本前端");
 }
 
-void App::report_gsv_fallback(const inference::GsvStart& started) {
+void GsvSynthesis::report_gsv_fallback(const inference::GsvStart& started) {
     using inference::GsvFallback;
     switch (started.fallback) {
     case GsvFallback::Unavailable:
-        append_log("GPT-SoVITS GPU 不可用，回退 CPU：" + started.detail, 3);
-        toast(inference::gsv_caption("GPU 不可用，已回退 CPU"));
+        settings.log.append_log("GPT-SoVITS GPU 不可用，回退 CPU：" + started.detail, 3);
+        settings.feedback.toast(inference::gsv_caption("GPU 不可用，已回退 CPU"));
         break;
     case GsvFallback::Weights:
-        append_log("当前 voc_torch_gpu.dll 无法读取原版权重，已用 CPU 加载所选权重", 3);
-        toast(inference::gsv_caption("当前 GPU 模块版本较旧，已回退 CPU"));
+        settings.log.append_log("当前 voc_torch_gpu.dll 无法读取原版权重，已用 CPU 加载所选权重", 3);
+        settings.feedback.toast(inference::gsv_caption("当前 GPU 模块版本较旧，已回退 CPU"));
         break;
     case GsvFallback::Semantic:
-        append_log("当前 GPU 模块缺少语义流式入口，本次使用 CPU", 3);
+        settings.log.append_log("当前 GPU 模块缺少语义流式入口，本次使用 CPU", 3);
         break;
     case GsvFallback::Advanced:
-        append_log("当前 voc_torch_gpu.dll 版本较旧，已用 CPU 保留分段、批处理和 DiT 缓存设置", 3);
-        toast(inference::gsv_caption("GPU 模块需要更新，当前任务使用 CPU"));
+        settings.log.append_log("当前 voc_torch_gpu.dll 版本较旧，已用 CPU 保留分段、批处理和 DiT 缓存设置", 3);
+        settings.feedback.toast(inference::gsv_caption("GPU 模块需要更新，当前任务使用 CPU"));
         break;
     case GsvFallback::Preload:
-        append_log("当前 GPU 模块无法预加载权重，使用 CPU", 3);
+        settings.log.append_log("当前 GPU 模块无法预加载权重，使用 CPU", 3);
         break;
     case GsvFallback::Session:
         if (started.started) {
-            append_log("GPT-SoVITS GPU 会话创建失败，回退 CPU", 3);
-            toast(inference::gsv_caption("GPU 会话创建失败，已回退 CPU"));
+            settings.log.append_log("GPT-SoVITS GPU 会话创建失败，回退 CPU", 3);
+            settings.feedback.toast(inference::gsv_caption("GPU 会话创建失败，已回退 CPU"));
         }
         break;
     case GsvFallback::None:
@@ -264,8 +277,8 @@ void App::report_gsv_fallback(const inference::GsvStart& started) {
     }
 }
 
-bool App::start_prepared_gsv() {
-    if (cfg.gsv_device == 1 && !gsv_support) {
+bool GsvSynthesis::start_prepared_gsv() {
+    if (settings.cfg.gsv_device == 1 && !gsv_support) {
         probe_gsv_device();
         waiting_gsv_start_ = true;
         gsv = GsvState{};
@@ -276,36 +289,36 @@ bool App::start_prepared_gsv() {
     }
     if (gsv_busy()) return false;
     if (!gsv_models_ready()) {
-        toast(inference::gsv_caption("GPT-SoVITS 模型目录不完整：") + cfg.gsv_models);
+        settings.feedback.toast(inference::gsv_caption("GPT-SoVITS 模型目录不完整：") + settings.cfg.gsv_models);
         return false;
     }
-    if (!path_exists(cfg.gsv_ref_wav)) {
-        toast(inference::gsv_caption("参考音频不存在：") + cfg.gsv_ref_wav);
+    if (!path_exists(settings.cfg.gsv_ref_wav)) {
+        settings.feedback.toast(inference::gsv_caption("参考音频不存在：") + settings.cfg.gsv_ref_wav);
         return false;
     }
-    if (trim_copy(cfg.gsv_ref_text).empty() || trim_copy(cfg.gsv_text).empty()) {
-        toast(inference::gsv_caption("参考文本与待合成文本不能为空"));
+    if (trim_copy(settings.cfg.gsv_ref_text).empty() || trim_copy(settings.cfg.gsv_text).empty()) {
+        settings.feedback.toast(inference::gsv_caption("参考文本与待合成文本不能为空"));
         return false;
     }
-    const auto weights = workflows::gsv_plan::configured_weights(cfg);
+    const auto weights = workflows::gsv_plan::configured_weights(settings.cfg);
     if (const auto error = gsv_weight_path_error(weights); !error.empty()) {
-        toast(error);
+        settings.feedback.toast(error);
         return false;
     }
-    ensure_directory(path_join(cfg.output_dir, "gsv"));
+    ensure_directory(path_join(settings.cfg.output_dir, "gsv"));
     gsv_req_ = make_gsv_request();
-    const auto mode = cfg.gsv_semantic_streaming ? GsvCpuMode::Semantic :
-                      cfg.gsv_return_fragment ? GsvCpuMode::Fragment : GsvCpuMode::Complete;
+    const auto mode = settings.cfg.gsv_semantic_streaming ? GsvCpuMode::Semantic :
+                      settings.cfg.gsv_return_fragment ? GsvCpuMode::Fragment : GsvCpuMode::Complete;
     const auto started = gsv_session_.submit(gsv_req_, weights, mode,
-                                              path_join(path_join(cfg.gsv_root, "out"), "bin"));
+                                              path_join(path_join(settings.cfg.gsv_root, "out"), "bin"));
     report_gsv_fallback(started);
     gsv = GsvState{};
     if (!started.started) {
         gsv.phase = GsvState::Phase::Failed;
         gsv.failed = true;
         gsv.error = inference::gsv_caption("推理线程启动失败");
-        append_log(inference::gsv_caption("GPT-SoVITS 推理线程启动失败"), 4);
-        toast(inference::gsv_caption("GPT-SoVITS 推理线程启动失败"));
+        settings.log.append_log(inference::gsv_caption("GPT-SoVITS 推理线程启动失败"), 4);
+        settings.feedback.toast(inference::gsv_caption("GPT-SoVITS 推理线程启动失败"));
         return false;
     }
     gsv_req_.use_cuda = started.device == inference::GsvDevice::Cuda;
@@ -315,30 +328,30 @@ bool App::start_prepared_gsv() {
         gsv.phase = GsvState::Phase::Loading;
         gsv.phase_text = inference::gsv_caption("加载模型");
         gsv.progress = 0.02f;
-        append_log("--- GPT-SoVITS 合成（CUDA）---", 1);
-        append_log("模型：" + gsv_req_.models_dir, 0);
-        append_log("参考音：" + gsv_req_.ref_wav, 0);
-        append_log("输出：" + gsv_req_.out_wav, 0);
+        settings.log.append_log("--- GPT-SoVITS 合成（CUDA）---", 1);
+        settings.log.append_log("模型：" + gsv_req_.models_dir, 0);
+        settings.log.append_log("参考音：" + gsv_req_.ref_wav, 0);
+        settings.log.append_log("输出：" + gsv_req_.out_wav, 0);
         if (started.advanced) {
-            append_audit(std::format("GSV CUDA ABI v4：batch={} threshold={:.2f} split_bucket={} "
+            settings.log.append_audit(std::format("GSV CUDA ABI v4：batch={} threshold={:.2f} split_bucket={} "
                                      "return_fragment={} cache_dit={} flash_attention={} cuda_graph={}",
-                                     gsv_req_.batch_size, gsv_req_.batch_threshold, gsv_req_.split_bucket, cfg.gsv_return_fragment,
+                                     gsv_req_.batch_size, gsv_req_.batch_threshold, gsv_req_.split_bucket, settings.cfg.gsv_return_fragment,
                                      gsv_req_.cache_dit.mode, gsv_req_.use_flash_attention,
                                      gsv_req_.use_cuda_graph));
         } else if (gsv_req_.use_cuda_graph) {
-            append_audit_once("gsv_gpu_legacy_graph",
+            settings.log.append_audit_once("gsv_gpu_legacy_graph",
                               "旧版 voc_torch_gpu.dll 使用原有 CUDA 推理，CUDA Graph 需要 ABI v4");
         }
         if (started.extended) {
-            append_audit_once("gsv_gpu_abi_v2", "GSV GPU 路径：已将采样参数与 fp16 设置传给 GPU 引擎");
+            settings.log.append_audit_once("gsv_gpu_abi_v2", "GSV GPU 路径：已将采样参数与 fp16 设置传给 GPU 引擎");
         } else {
-            const std::string ignored = workflows::gsv_plan::gpu_ignored_params(cfg);
+            const std::string ignored = workflows::gsv_plan::gpu_ignored_params(settings.cfg);
             if (!ignored.empty()) {
-                append_log("旧版 voc_torch_gpu.dll 对以下设置使用默认值：" + ignored, 3);
+                settings.log.append_log("旧版 voc_torch_gpu.dll 对以下设置使用默认值：" + ignored, 3);
             }
         }
 
-        set_status(inference::gsv_caption("GPT-SoVITS：GPU 加载模型…"));
+        settings.feedback.set_status(inference::gsv_caption("GPT-SoVITS：GPU 加载模型…"));
         return true;
     }
     const auto& cached = started.cache;
@@ -350,9 +363,9 @@ bool App::start_prepared_gsv() {
     gsv.loaded = cached.loaded;
     gsv.reference_ready = cached.reference_ready;
 
-    append_log("--- GPT-SoVITS 合成 ---", 1);
-    append_log("模型：" + gsv_req_.models_dir, 0);
-    append_log("参考音：" + gsv_req_.ref_wav, 0);
+    settings.log.append_log("--- GPT-SoVITS 合成 ---", 1);
+    settings.log.append_log("模型：" + gsv_req_.models_dir, 0);
+    settings.log.append_log("参考音：" + gsv_req_.ref_wav, 0);
     {
         const std::string cfg_text =
             gsv_req_.cfg_rate < 0.0 ? std::string("默认") : std::format("{:.2f}", gsv_req_.cfg_rate);
@@ -364,7 +377,7 @@ bool App::start_prepared_gsv() {
                       gsv_req_.repetition_penalty, gsv_req_.speed, gsv_req_.fragment_interval,
                       static_cast<long long>(gsv_req_.seed), static_cast<long long>(gsv_req_.sample_steps),
                       cfg_text.c_str(), gsv_req_.split_method.c_str());
-        append_log(params, 1);
+        settings.log.append_log(params, 1);
     }
     // 高级参数审计（官方 TTS.run / WebUI：batch、return_fragment、cache-dit、flash、CUDA Graph）
     {
@@ -374,34 +387,35 @@ bool App::start_prepared_gsv() {
                       "cache_dit=%s(fn=%lld thr=%.3f "
                       "warmup=%lld ds=%lld) use_flash_attention=%s use_cuda_graph=%s",
                       static_cast<long long>(gsv_req_.batch_size), gsv_req_.batch_threshold,
-                      gsv_req_.split_bucket ? "开" : "关", cfg.gsv_return_fragment ? "开" : "关",
+                      gsv_req_.split_bucket ? "开" : "关", settings.cfg.gsv_return_fragment ? "开" : "关",
                       gsv_req_.cache_dit.mode.c_str(),
                       static_cast<long long>(gsv_req_.cache_dit.front_blocks.value_or(-1)),
                       gsv_req_.cache_dit.threshold, static_cast<long long>(gsv_req_.cache_dit.warmup),
                       static_cast<long long>(gsv_req_.cache_dit.downsample),
                       gsv_req_.use_flash_attention ? "开" : "关", gsv_req_.use_cuda_graph ? "开" : "关");
-        append_audit(advanced);
+        settings.log.append_audit(advanced);
     }
-    append_log("输出：" + gsv_req_.out_wav, 0);
+    settings.log.append_log("输出：" + gsv_req_.out_wav, 0);
     const std::string fp16_audit_key =
-        "gsv_fp16:" + cfg.gsv_use_fp16 + ":" + (gsv_req_.use_cuda ? "cuda" : "cpu");
+        "gsv_fp16:" + settings.cfg.gsv_use_fp16 + ":" + (gsv_req_.use_cuda ? "cuda" : "cpu");
     const std::string fp16_audit_text =
-        "GSV fp16=" + cfg.gsv_use_fp16 + "（引擎三态 " +
-        std::string(cfg.gsv_use_fp16 == "auto" ? "Auto：CUDA 满足官方 device_config 才开"
-                    : cfg.gsv_use_fp16 == "on" ? "On：强制 CUDA half（CPU 会被引擎降级并告警）"
+        "GSV fp16=" + settings.cfg.gsv_use_fp16 + "（引擎三态 " +
+        std::string(settings.cfg.gsv_use_fp16 == "auto" ? "Auto：CUDA 满足官方 device_config 才开"
+                    : settings.cfg.gsv_use_fp16 == "on" ? "On：强制 CUDA half（CPU 会被引擎降级并告警）"
                                                : "Off：强制 fp32") +
         "；模块表见引擎 FP16 日志）";
     if (gsv_req_.use_cuda)
-        append_audit_once(fp16_audit_key, fp16_audit_text);
+        settings.log.append_audit_once(fp16_audit_key, fp16_audit_text);
     else
-        append_audit_once(fp16_audit_key, fp16_audit_text + "；CPU 恒 fp32");
+        settings.log.append_audit_once(fp16_audit_key, fp16_audit_text + "；CPU 恒 fp32");
     if (state_reusable) log_gsv_cpu_mode(mode);
-    set_status(state_reusable ? inference::gsv_caption("GPT-SoVITS：合成中…")
+    settings.feedback.set_status(state_reusable ? inference::gsv_caption("GPT-SoVITS：合成中…")
                               : inference::gsv_caption("GPT-SoVITS：加载模型…"));
     return true;
 }
 
-void App::cancel_gsv() {
+void GsvSynthesis::cancel_gsv() {
+    gsv_weight_reload_pending_ = false;
     waiting_gsv_start_ = false;
     if (std::exchange(preparing_gsv_frontend_, false)) gsv_frontend_job_.cancel();
     if (!gsv.active())
@@ -409,21 +423,25 @@ void App::cancel_gsv() {
     gsv_session_.cancel();
     if (gsv_session_.cuda_active()) {
         gsv.phase_text = inference::gsv_caption("取消中…");
-        append_log("已请求取消 GPT-SoVITS GPU 生成（段边界生效）", 3);
-        set_status(inference::gsv_caption("GPT-SoVITS：取消中…"));
+        settings.log.append_log("已请求取消 GPT-SoVITS GPU 生成（段边界生效）", 3);
+        settings.feedback.set_status(inference::gsv_caption("GPT-SoVITS：取消中…"));
         return;
     }
     gsv.phase = GsvState::Phase::Cancelled;
     gsv.phase_text = inference::gsv_caption("已取消");
     gsv.running = false;
     gsv.ended_at = GsvState::now_seconds();
-    append_log("已请求取消 GPT-SoVITS 生成", 3);
-    set_status(inference::gsv_caption("GPT-SoVITS：已取消"));
+    settings.log.append_log("已请求取消 GPT-SoVITS 生成", 3);
+    settings.feedback.set_status(inference::gsv_caption("GPT-SoVITS：已取消"));
 }
 
-void App::request_gsv_weight_reload() { gsv_weight_reload_pending_ = true; }
+void GsvSynthesis::request_gsv_weight_reload() {
+    gsv_weight_reload_pending_ = true;
+    // 空闲时没有进度帧或完成通知来启动加载。忙碌时由当前任务结束后接续。
+    if (!gsv_busy() && !training_job.busy()) poll_gsv();
+}
 
-void App::finish_gsv_preload() {
+void GsvSynthesis::finish_gsv_preload() {
     gsv_preloading_ = false;
     gsv.running = false;
     gsv.loaded = true;
@@ -432,24 +450,24 @@ void App::finish_gsv_preload() {
     gsv.phase_text = inference::gsv_caption("权重已加载");
     gsv.progress = 1.0f;
     gsv.ended_at = GsvState::now_seconds();
-    append_log("GPT-SoVITS 权重已加载：" + gsv_req_.models_dir, 5);
-    set_status(inference::gsv_caption("GPT-SoVITS：权重已加载"));
+    settings.log.append_log("GPT-SoVITS 权重已加载：" + gsv_req_.models_dir, 5);
+    settings.feedback.set_status(inference::gsv_caption("GPT-SoVITS：权重已加载"));
 }
 
-void App::preload_gsv_weights() {
+void GsvSynthesis::preload_gsv_weights() {
     gsv_weight_reload_pending_ = false;
     gsv_req_ = make_gsv_request();
-    const auto weights = workflows::gsv_plan::configured_weights(cfg);
+    const auto weights = workflows::gsv_plan::configured_weights(settings.cfg);
     gsv = GsvState{};
     gsv.phase = GsvState::Phase::Loading;
     gsv.phase_text = inference::gsv_caption("加载权重");
     gsv.started_at = GsvState::now_seconds();
     auto error = gsv_weight_path_error(weights);
     if (error.empty() && !gsv_models_ready())
-        error = inference::gsv_caption("模型目录不完整：") + cfg.gsv_models;
+        error = inference::gsv_caption("模型目录不完整：") + settings.cfg.gsv_models;
     if (error.empty()) {
         const auto started = gsv_session_.preload(gsv_req_, weights,
-                                                   path_join(path_join(cfg.gsv_root, "out"), "bin"));
+                                                   path_join(path_join(settings.cfg.gsv_root, "out"), "bin"));
         report_gsv_fallback(started);
         if (started.started) {
             gsv_preloading_ = gsv.running = true;
@@ -463,10 +481,10 @@ void App::preload_gsv_weights() {
     gsv.failed = true;
     gsv.phase_text = inference::gsv_caption("加载权重失败");
     gsv.error = error;
-    append_log(error, 4);
+    settings.log.append_log(error, 4);
 }
 
-void App::poll_gsv() {
+void GsvSynthesis::poll_gsv() {
     if (auto update = gsv_frontend_job_.poll()) {
         preparing_gsv_frontend_ = false;
         gsv.running = false;
@@ -475,10 +493,10 @@ void App::poll_gsv() {
             gsv.failed = true;
             gsv.phase = GsvState::Phase::Failed;
             gsv.phase_text = "文本前端准备失败";
-            append_log(gsv.phase_text, 4);
-        } else if (auto& prepared = *update->first; prepared.models == cfg.gsv_models && prepared.frontend == cfg.gsv_frontend) {
+            settings.log.append_log(gsv.phase_text, 4);
+        } else if (auto& prepared = *update->first; prepared.models == settings.cfg.gsv_models && prepared.frontend == settings.cfg.gsv_frontend) {
             if (!prepared.warning.empty())
-                append_log("G2PW 权重准备失败，使用词典模式：" + prepared.warning, 3);
+                settings.log.append_log("G2PW 权重准备失败，使用词典模式：" + prepared.warning, 3);
             if (prepared.preload) preload_gsv_weights();
             else start_prepared_gsv();
         } else {
@@ -494,16 +512,16 @@ void App::poll_gsv() {
             start_prepared_gsv();
         }
     }
-    if (gsv_weight_reload_pending_ && cfg.gsv_device == 1 && !gsv_support) {
-        probe_gsv_device();
-        return;
-    }
-    if (gsv_weight_reload_pending_ && !gsv.active() && !gsv_session_.busy() && !training_job.busy())
-        prepare_gsv_frontend(true);
-    if (gsv_session_.cuda_active()) {
-        poll_gsv_gpu();
-        return;
-    }
+    if (gsv_session_.cuda_active()) poll_gsv_gpu();
+    else poll_gsv_cpu();
+
+    // 先收取终态，再决定能否加载新权重。即使本次是最后一条完成消息也不会漏掉。
+    if (!gsv_weight_reload_pending_ || gsv_busy() || training_job.busy()) return;
+    if (settings.cfg.gsv_device == 1 && !gsv_support) probe_gsv_device();
+    else prepare_gsv_frontend(true);
+}
+
+void GsvSynthesis::poll_gsv_cpu() {
     const auto append_page_log = [this](const std::string &text, int level) {
         LogLine line;
         line.text = text;
@@ -525,11 +543,11 @@ void App::poll_gsv() {
             const bool decode_line = event.text.find("FFmpeg") != std::string::npos ||
                                      event.text.find("非 WAV") != std::string::npos;
             if (fp16_line || decode_line) {
-                append_audit_once("gsv_engine:" + event.text, event.text);
+                settings.log.append_audit_once("gsv_engine:" + event.text, event.text);
                 append_page_log(event.text, gsv_level_value(event.level));
                 break;
             }
-            append_log(event.text, gsv_level_value(event.level));
+            settings.log.append_log(event.text, gsv_level_value(event.level));
             append_page_log(event.text, gsv_level_value(event.level));
             break;
         }
@@ -583,8 +601,8 @@ void App::poll_gsv() {
                 gsv.ended_at = GsvState::now_seconds();
                 gsv.phase = GsvState::Phase::Cancelled;
                 gsv.phase_text = inference::gsv_caption("已取消");
-                append_log("GPT-SoVITS 生成已取消", 3);
-                set_status(inference::gsv_caption("GPT-SoVITS：已取消"));
+                settings.log.append_log("GPT-SoVITS 生成已取消", 3);
+                settings.feedback.set_status(inference::gsv_caption("GPT-SoVITS：已取消"));
                 break;
             }
             if (update->phase == GsvCpuPhase::Load) {
@@ -595,8 +613,8 @@ void App::poll_gsv() {
                     gsv.running = false;
                     gsv.ended_at = GsvState::now_seconds();
                     gsv.error = event.text.empty() ? inference::gsv_caption("加载模型失败") : event.text;
-                    append_log("GPT-SoVITS 加载失败：" + gsv.error, 4);
-                    toast(inference::gsv_caption("GPT-SoVITS 加载失败"));
+                    settings.log.append_log("GPT-SoVITS 加载失败：" + gsv.error, 4);
+                    settings.feedback.toast(inference::gsv_caption("GPT-SoVITS 加载失败"));
                     break;
                 }
                 gsv.loaded = true;
@@ -611,7 +629,7 @@ void App::poll_gsv() {
                     gsv.running = false;
                     gsv.ended_at = GsvState::now_seconds();
                     gsv.error = inference::gsv_caption("参考音编码线程启动失败");
-                    append_log("GPT-SoVITS 参考音编码线程启动失败", 4);
+                    settings.log.append_log("GPT-SoVITS 参考音编码线程启动失败", 4);
                 }
                 break;
             }
@@ -622,8 +640,8 @@ void App::poll_gsv() {
                     gsv.running = false;
                     gsv.ended_at = GsvState::now_seconds();
                     gsv.error = event.text.empty() ? inference::gsv_caption("参考音编码失败") : event.text;
-                    append_log("GPT-SoVITS 参考音编码失败：" + gsv.error, 4);
-                    toast(inference::gsv_caption("GPT-SoVITS 参考音编码失败"));
+                    settings.log.append_log("GPT-SoVITS 参考音编码失败：" + gsv.error, 4);
+                    settings.feedback.toast(inference::gsv_caption("GPT-SoVITS 参考音编码失败"));
                     break;
                 }
                 gsv.reference_ready = true;
@@ -635,7 +653,7 @@ void App::poll_gsv() {
                     gsv.running = false;
                     gsv.ended_at = GsvState::now_seconds();
                     gsv.error = inference::gsv_caption("生成线程启动失败");
-                    append_log("GPT-SoVITS 生成线程启动失败", 4);
+                    settings.log.append_log("GPT-SoVITS 生成线程启动失败", 4);
                 }
                 break;
             }
@@ -647,9 +665,9 @@ void App::poll_gsv() {
                 gsv.phase = GsvState::Phase::Failed;
                 gsv.failed = true;
                 gsv.error = event.text.empty() ? result.error : event.text;
-                append_log("GPT-SoVITS 生成失败：" + gsv.error, 4);
-                toast(inference::gsv_caption("GPT-SoVITS 生成失败"));
-                set_status(inference::gsv_caption("GPT-SoVITS：失败"));
+                settings.log.append_log("GPT-SoVITS 生成失败：" + gsv.error, 4);
+                settings.feedback.toast(inference::gsv_caption("GPT-SoVITS 生成失败"));
+                settings.feedback.set_status(inference::gsv_caption("GPT-SoVITS：失败"));
                 break;
             }
             gsv.phase = GsvState::Phase::Done;
@@ -661,13 +679,13 @@ void App::poll_gsv() {
             if (result.seconds > 0.0)
                 gsv.audio_seconds = result.seconds;
             if (gsv.semantic_blocks)
-                append_log(std::format("语义流式已返回 {} 个 PCM 块", gsv.semantic_blocks), 5);
-            append_log("GPT-SoVITS 完成：" + gsv.out_path, 5);
-            toast(inference::gsv_caption("GPT-SoVITS 合成完成"));
-            set_status(inference::gsv_caption("GPT-SoVITS：完成"));
-            rescan_results();
+                settings.log.append_log(std::format("语义流式已返回 {} 个 PCM 块", gsv.semantic_blocks), 5);
+            settings.log.append_log("GPT-SoVITS 完成：" + gsv.out_path, 5);
+            settings.feedback.toast(inference::gsv_caption("GPT-SoVITS 合成完成"));
+            settings.feedback.set_status(inference::gsv_caption("GPT-SoVITS：完成"));
+            history.rescan_results();
             if (!gsv.out_path.empty())
-                select_result(gsv.out_path);
+                history.select_result(gsv.out_path);
             break;
         }
         default:

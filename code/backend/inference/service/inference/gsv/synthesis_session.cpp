@@ -85,16 +85,29 @@ struct CudaTask {
 } // namespace
 
 struct GsvSynthesisSession::Impl {
+    std::mutex mutex;
+    std::move_only_function<void() noexcept> signal;
     GsvCpuSession cpu;
     GsvGpuSession gpu;
     bool cuda_active = false;
-    std::mutex mutex;
     GsvCudaUpdate update;
     tasks::Lane lane;
 };
 
 GsvSynthesisSession::GsvSynthesisSession() : impl_(std::make_unique<Impl>()) {}
 GsvSynthesisSession::~GsvSynthesisSession() { close(); }
+
+void GsvSynthesisSession::set_completion_signal(std::move_only_function<void() noexcept> signal) {
+    {
+        std::lock_guard lock(impl_->mutex);
+        impl_->signal = std::move(signal);
+    }
+    impl_->cpu.set_completion_signal([session = impl_.get()]() noexcept {
+        std::lock_guard lock(session->mutex);
+        if (session->signal) session->signal();
+    });
+}
+
 
 bool GsvSynthesisSession::probe(const std::string& hint, std::string& error) {
     GsvGpuSession session;
@@ -180,6 +193,7 @@ GsvStart GsvSynthesisSession::start(::voc::compute::gsv::Request request,
                          .level = ::voc::compute::gsv::Level::Info,
                          .text = std::format("GPU 实际执行设备：{}", impl.update.result->device)});
                 }
+                if (impl.signal) impl.signal();
             });
             impl.cuda_active = true;
             result.started = true;

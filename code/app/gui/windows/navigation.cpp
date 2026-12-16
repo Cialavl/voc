@@ -1,7 +1,6 @@
 import std;
 import mkui;
 import voc.gui.components;
-import voc.workflows;
 import voc.gui.main_window;
 import voc.gui.destinations;
 
@@ -21,17 +20,17 @@ struct Monitor {
     const Destination* next = nullptr;
 };
 
-Monitor monitor_for(voc::App& app, Pages& pages, int page) {
-    const auto& cfg = app.cfg;
+Monitor monitor_for(Workbench& app, int page) {
+    const auto& cfg = app.prefs.cfg;
     switch (page) {
     case screen::Settings:
-        return {"工作区", app.dirty_settings ? "有未保存的更改" : "设置已保存", {{
+        return {"工作区", app.prefs.dirty_settings ? "有未保存的更改" : app.prefs.saving() ? "正在保存" : "设置已保存", {{
             {"界面缩放", std::format("{:.0f}%", cfg.font_scale * 100.f)},
-            {"龙猫模型", app.models.longcat.ready ? "就绪" : "待配置"},
-            {"GSV 模型", app.models.gsv_ready ? "就绪" : "待配置"}
-        }}, &app.log_lines, &output_tools[0]};
+            {"龙猫模型", app.prefs.models.longcat.ready ? "就绪" : "待配置"},
+            {"GSV 模型", app.prefs.models.gsv_ready ? "就绪" : "待配置"}
+        }}, &app.prefs.log.log_lines, &output_tools[0]};
     case screen::Factory: {
-        const auto& f = app.factory;
+        const auto& f = app.workshop.factory;
         return {"制包进度", f.phase, {{
             {"处理进度", std::format("{} / {}", f.done, f.total)},
             {"已生成", std::format("{} 个音色", f.voices)},
@@ -39,16 +38,16 @@ Monitor monitor_for(voc::App& app, Pages& pages, int page) {
         }}, &f.lines, &longcat_tools[1]};
     }
     case screen::Conversion:
-        if (pages.conversion.tab_index == 1) {
-            const auto& t = app.rvc_tool;
+        if (app.panel<RvcPage>().tab_index == 1) {
+            const auto& t = app.conversion.tools.rvc_tool;
             return {"模型处理", t.phase, {{
                 {"耗时", std::format("{:.2f} 秒", t.elapsed_seconds)},
                 {"状态", t.running ? "运行中" : t.done ? "已完成" : t.failed ? "失败" : "未开始"},
                 {"产物", t.out_path.empty() ? "暂无" : "已写入"}
             }}, &t.lines, &rvc_tools[0]};
         }
-        if (pages.conversion.tab_index == 2) {
-            auto task = app.rvc_separation.snapshot();
+        if (app.panel<RvcPage>().tab_index == 2) {
+            auto task = app.conversion.rvc_separation.snapshot();
             // R16：展示任务身份（来源 + 代次）；本任务输出数来自状态，不再拿全局结果数充数。
             const std::string source = task.source.empty()
                 ? std::string("暂无")
@@ -60,10 +59,10 @@ Monitor monitor_for(voc::App& app, Pages& pages, int page) {
                 {"任务", task.running ? "运行中" : "空闲"},
                 {"来源", source},
                 {"本任务输出", std::to_string(task.outputs)}
-            }}, &app.log_lines, &rvc_output};
+            }}, &app.prefs.log.log_lines, &rvc_output};
         }
         {
-            const auto& v = app.rvc;
+            const auto& v = app.conversion.rvc;
             return {"文件变声", v.phase, {{
                 {"变调", std::format("{:+} 半音", cfg.rvc_pitch)},
                 {"音频时长", std::format("{:.1f} 秒", v.audio_seconds)},
@@ -71,7 +70,7 @@ Monitor monitor_for(voc::App& app, Pages& pages, int page) {
             }}, &v.lines, &rvc_output};
         }
     case screen::Training: {
-        const auto& t = app.rvc_train;
+        const auto& t = app.training.rvc_train;
         return {"训练进度", t.phase, {{
             {"轮次", std::format("{} / {}", t.epoch, t.epochs ? t.epochs : cfg.rvc_train_epochs)},
             {"样本片段", std::to_string(t.segments)},
@@ -79,29 +78,29 @@ Monitor monitor_for(voc::App& app, Pages& pages, int page) {
         }}, &t.lines, &rvc_tools[0]};
     }
     case screen::Gsv:
-        if (pages.gsv.view == GsvPage::View::Data) {
-            const auto& g = pages.gsv;
+        if (app.panel<GsvPage>().view == GsvPage::View::Data) {
+            const auto& g = app.panel<GsvPage>();
             return {"数据准备", "识别、校对后可制作数据集", {{
                 {"识别清单", g.asr_panel.last_manifest().empty() ? "暂无" : "已生成"},
                 {"标注输入", g.annotation_panel.input_manifest().empty() ? "未选择" : "已选择"},
                 {"校对清单", g.annotation_panel.saved_manifest().empty() ? "暂无" : "已保存"}
-            }}, &app.log_lines, &gsv_tools[2]};
+            }}, &app.prefs.log.log_lines, &gsv_tools[2]};
         }
         {
-            const auto t = app.gsv_training_status();
+            const auto t = app.synthesis.gsv_training_status();
             return {"微调进度", t.message.empty() ? "待命" : t.message, {{
                 {"训练步数", std::to_string(t.global_step)},
                 {"进度", std::format("{:.0f}%", t.fraction * 100.f)},
                 {"权重", t.weights.empty() ? "暂无" : "已写入"}
-            }}, &app.log_lines, &gsv_tools[0]};
+            }}, &app.prefs.log.log_lines, &gsv_tools[0]};
         }
     case screen::Realtime: {
-        const auto& rt = app.realtime;
+        const auto& rt = app.live.realtime;
         return {"实时监听", rt.phase, {{
             {"采样率", rt.sample_rate ? std::format("{} Hz", rt.sample_rate) : "待连接"},
             {"平均推理", std::format("{:.1f} ms", rt.avg_infer_ms)},
             {"输出延迟", std::format("{:.1f} ms", rt.output_latency_ms)}
-        }}, &app.log_lines, &rvc_tools[0]};
+        }}, &app.prefs.log.log_lines, &rvc_tools[0]};
     }
     default: std::unreachable();
     }
@@ -124,7 +123,7 @@ ResultsPage& Workbench::module_output() {
 
 int Workbench::sidebar_page() const {
     const int leaf = window["body"_id]["content"_id]["book"_id].current.get();
-    return static_cast<int>(std::ranges::find(indices_, leaf) - indices_.begin());
+    return order_.at(leaf);
 }
 
 int Workbench::current_page() const {
@@ -135,7 +134,7 @@ int Workbench::current_page() const {
 void Workbench::select_page(int page) {
     if (page < 0 || page >= screen::Count) return;
     output_origin_ = -1;
-    window["body"_id]["content"_id]["book"_id].select(indices_[page]);
+    window["body"_id]["content"_id]["book"_id].select(static_cast<int>(std::ranges::find(order_, page) - order_.begin()));
     window.requestFrame();
 }
 
@@ -147,18 +146,18 @@ void Workbench::open(const Destination& target) {
         return;
     }
     select_page(target.page);
-    if (target.page == screen::Results) pages().results.filter = target.filter;
-    if (target.page == screen::Conversion) pages().conversion.tab_index = target.view;
-    if (target.page == screen::Gsv) pages().gsv.select_view(target.view);
+    if (target.page == screen::Results) panel<ResultsPage>().filter = target.filter;
+    if (target.page == screen::Conversion) panel<RvcPage>().tab_index = target.view;
+    if (target.page == screen::Gsv) panel<GsvPage>().select_view(target.view);
 }
 
 bool Workbench::selected(const Destination& target) {
     if (target.page != current_page()) return false;
     switch (target.page) {
-    case screen::Results: return pages().results.filter == target.filter;
+    case screen::Results: return panel<ResultsPage>().filter == target.filter;
     case screen::ModuleResults: return module_output().filter == target.filter;
-    case screen::Conversion: return pages().conversion.tab_index == target.view;
-    case screen::Gsv: return static_cast<int>(pages().gsv.view) == target.view;
+    case screen::Conversion: return panel<RvcPage>().tab_index == target.view;
+    case screen::Gsv: return static_cast<int>(panel<GsvPage>().view) == target.view;
     default: return true;
     }
 }
@@ -188,8 +187,8 @@ void Workbench::bind_navigation() {
     mk::setStretch(tools, 1.f);
     bar["help"_id].onClick([this] { show_help(); });
     bar["theme"_id].onClick([this] {
-        workflows.cfg.light_theme = !workflows.cfg.light_theme;
-        workflows.save_settings();
+        prefs.cfg.light_theme = !prefs.cfg.light_theme;
+        prefs.save_settings();
     });
     for_tools(bar, [this](auto& item, int i) {
         item.onClick([this, i] {
@@ -198,7 +197,7 @@ void Workbench::bind_navigation() {
         });
     });
     monitor["summary"_id]["facts"_id]["related"_id].onClick([this] {
-        if (routed_ == current_page()) open(*monitor_for(workflows, pages(), routed_).next);
+        if (routed_ == current_page()) open(*monitor_for(*this, routed_).next);
     });
     events["head"_id]["log"_id].onClick([this] { open(system_tools[0]); });
     auto& lines = events["lines"_id];
@@ -212,7 +211,6 @@ void Workbench::bind_navigation() {
 }
 
 void Workbench::sync_navigation(float width, float height) {
-    auto& app = workflows;
     auto& bar = window["toolbar"_id];
     auto& content = window["body"_id]["content"_id];
     auto& book = content["book"_id];
@@ -228,19 +226,10 @@ void Workbench::sync_navigation(float width, float height) {
     const int current = current_page();
     const bool local_output = current == screen::ModuleResults;
     // 重新从目录进入工作区输出时显示全部记录，各筛选范围的滚动位置保留在页面中。
-    if (routed_ == screen::Results && current != screen::Results) pages().results.filter.clear();
-    // 普通表单交由 MKUI 布局。只在活动页同步属性和异步任务进度。
-    const float body_height = std::max(0.f, height * fs - mk::hintOf(bar, {}).h
-        - mk::hintOf(window["status"_id], {}).h - 2.f * fs * .65f);
-    switch (current) {
-    case screen::Factory: pages().factory.refresh(app.factory, app.cfg); break;
-    case screen::Conversion: pages().conversion.refresh(body_height); break;
-    case screen::Realtime: pages().realtime.refresh(body_height); break;
-    case screen::Training: pages().training.refresh(body_height); break;
-    case screen::Log: pages().log.refresh(); break;
-    }
+    if (routed_ == screen::Results && current != screen::Results) panel<ResultsPage>().filter.clear();
+    window.events().emit(ActivePage{current});
     if (local_output || current == screen::Results) {
-        auto& output = local_output ? module_output() : pages().results;
+        auto& output = local_output ? module_output() : panel<ResultsPage>();
         output.sync_list(routed_ != current);
     }
     routed_ = current;
@@ -252,7 +241,7 @@ void Workbench::sync_navigation(float width, float height) {
     mk::setVisible(book, !local_output || menu_open_);
     mk::setSizeOverrides(book, local_output ? mk::SizeOverrides{.fixedWEm = kSidebarWidth} : mk::SizeOverrides{});
     mk::setVisible(book.nav(), menu_open_);
-    if (current != screen::Gsv) pages().gsv.leave();
+    if (current != screen::Gsv) panel<GsvPage>().leave();
     const float pad = fs * .67f;
     if (layout_font_size_ != fs) {
         layout_font_size_ = fs;
@@ -268,7 +257,7 @@ void Workbench::sync_navigation(float width, float height) {
     mk::setSizeOverrides(menu, {.fixedWEm = menu_width, .fixedHEm = 1.9f});
     auto& theme = bar["theme"_id];
     auto& help = bar["help"_id];
-    theme.label = app.cfg.light_theme ? "深色" : "浅色";
+    theme.label = prefs.cfg.light_theme ? "深色" : "浅色";
     help.label = narrow ? "F1" : "快捷键";
     auto utility = style_secondary(p, fs);
     utility.padding = Vec2{fs * .62f, fs * .45f};
@@ -312,10 +301,10 @@ void Workbench::sync_navigation(float width, float height) {
     synced_tool_ = tool_index_;
     const bool show = width >= (menu_open_ ? 65.f : 57.f) && height >= 29.f &&
         (current == screen::Settings || current == screen::Factory || current == screen::Training || current == screen::Realtime ||
-         (current == screen::Conversion && pages().conversion.tab_index != 3) || (current == screen::Gsv && pages().gsv.view != GsvPage::View::Synthesis));
+         (current == screen::Conversion && panel<RvcPage>().tab_index != 3) || (current == screen::Gsv && panel<GsvPage>().view != GsvPage::View::Synthesis));
     mk::setVisible(monitor, show);
     if (!show) return;
-    const auto data = monitor_for(app, pages(), current);
+    const auto data = monitor_for(*this, current);
     mk::setSizeOverrides(monitor, {.fixedWEm = std::clamp(width * .24f, 16.f, 22.f)});
     auto& summary = monitor["summary"_id];
     style_card(summary, fs);
@@ -341,7 +330,7 @@ void Workbench::sync_navigation(float width, float height) {
     auto& recent = monitor["recent"_id];
     style_card(recent, fs);
     auto& heading = recent["events"_id]["head"_id];
-    heading["heading"_id].text = data.events == &app.log_lines ? "最近日志" : "任务日志";
+    heading["heading"_id].text = data.events == &prefs.log.log_lines ? "最近日志" : "任务日志";
     apply_button_style(heading["log"_id], style_ghost(p, fs), fs);
     auto& lines = recent["events"_id]["lines"_id];
     const auto& source = *data.events;

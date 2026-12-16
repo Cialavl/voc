@@ -18,7 +18,7 @@ namespace {
 
 constexpr const char* kDevices[] = {"CPU", "CUDA"};
 
-void dataset_folder(voc::App& app, DialogService& dialogs, auto& row, const char* title, std::string& path) {
+void dataset_folder(voc::WorkspaceSettings& app, DialogService& dialogs, auto& row, const char* title, std::string& path) {
     row.label = title;
     row.valueFn = [&path] { return path; };
     row.showOpen = false;
@@ -29,12 +29,17 @@ void dataset_folder(voc::App& app, DialogService& dialogs, auto& row, const char
 
 } // namespace
 
-void GsvPreparePanel::configure(DialogService& dialogs) {
-    auto& app = app_;
+void GsvPreparePanel::load_defaults() {
+    auto& app = prefs_;
     output_ = path_join(app.cfg.root, "training/gsv/datasets");
     models_ = app.cfg.gsv_models;
     frontend_ = app.cfg.gsv_frontend.empty() ? AppConfig::auto_gsv_frontend()
         : app.cfg.gsv_frontend;
+}
+
+void GsvPreparePanel::connect(DialogService& dialogs) {
+    ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { load_defaults(); });
+    auto& app = prefs_;
     auto& form = ui["prepareScroll"_id]["prepareForm"_id];
     form["title"_id].title = gsv_caption("V5 数据集准备", "训练集格式化工具");
     form["title"_id].subtitle = gsv_caption("从标注清单生成音素、BERT、HuBERT、32 kHz 音频和语义 token。");
@@ -57,7 +62,7 @@ void GsvPreparePanel::configure(DialogService& dialogs) {
     auto& output = form["output"_id];
     dataset_folder(app, dialogs, output, gsv_caption("实验输出根目录"), output_);
     output.showOpen = true;
-    output.onOpen = [this] { open_path(app_, output_); };
+    output.onOpen = [this] { open_path(prefs_.log, prefs_.feedback, output_); };
     auto& experiment = form["experiment"_id];
     setStretch(experiment["name"_id], 1.0f);
     dataset_folder(app, dialogs, form["models"_id], gsv_caption("V5 模型目录"), models_);
@@ -81,7 +86,7 @@ void GsvPreparePanel::configure(DialogService& dialogs) {
     dataset.label = gsv_caption("已发布的训练数据集");
     dataset.showBrowse = false;
     dataset.valueFn = [this] { return latest_dataset(); };
-    dataset.onOpen = [this] { open_path(app_, latest_dataset()); };
+    dataset.onOpen = [this] { open_path(prefs_.log, prefs_.feedback, latest_dataset()); };
 }
 
 std::string GsvPreparePanel::latest_dataset() {
@@ -102,14 +107,14 @@ void GsvPreparePanel::start() {
             .audio_root = to_path(audio_root_), .models = to_path(models_), .data = to_path(frontend_),
             .device = device_ == 0 ? "cpu" : "cuda",
             .shard_devices = trim_copy(ui["prepareScroll"_id]["prepareForm"_id]["shards"_id].text),
-            .n_process = workers_, .reuse_existing = true, .cuda_half = app_.cfg.gsv_use_fp16 != "off"};
+            .n_process = workers_, .reuse_existing = true, .cuda_half = prefs_.cfg.gsv_use_fp16 != "off"};
         job_->start(std::move(request));
     } catch (const std::exception& error) { job_->fail(error.what()); }
 }
 
 void GsvPreparePanel::cancel() { job_->cancel(); }
 
-void GsvPreparePanel::draw(const Rect& rect, const std::string& suggested_manifest) {
+void GsvPreparePanel::refresh(const Rect& rect, const std::string& suggested_manifest) {
     const auto state = job_->snapshot();
     if (!state.running && !manual_input_ && input_ != suggested_manifest) {
         input_ = suggested_manifest;
@@ -142,7 +147,7 @@ void GsvPreparePanel::draw(const Rect& rect, const std::string& suggested_manife
     setEnabled(actions["cancel"_id], state.running && !state.cancelling);
     auto& progress = form["progress"_id];
     const float fraction = state.total ? static_cast<float>(state.finished) / static_cast<float>(state.total) : 0;
-    progress.fractionFn = [fraction] { return fraction; };
+    progress.value = fraction;
     progress.overlay = std::format("{} / {}", state.finished, state.total);
     setVisible(progress, state.total != 0);
     auto& status = form["status"_id];
@@ -150,7 +155,6 @@ void GsvPreparePanel::draw(const Rect& rect, const std::string& suggested_manife
     if (!state.last_error.empty()) message += "\n" + state.last_error;
     status.text = std::move(message);
     setVisible(form["dataset"_id], !state.dataset.empty());
-    Mk::wg2::layout(ui.root(), rect);
 }
 
 } // namespace voc::ui

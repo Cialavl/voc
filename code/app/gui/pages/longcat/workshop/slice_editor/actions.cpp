@@ -139,9 +139,9 @@ void SliceWorkbenchPage::poll_sources() {
     rebuild_links();
     center_text_selection = true;
     if (!notify_script) return;
-    if (!script_error.empty()) workflows.toast(script_error);
-    else if (script_blocks.empty()) workflows.toast("未找到原文，请把 TXT 放在音频旁");
-    else workflows.toast(std::format("已读取 {} 段原文", script_blocks.size()));
+    if (!script_error.empty()) workshop.settings.feedback.toast(script_error);
+    else if (script_blocks.empty()) workshop.settings.feedback.toast("未找到原文，请把 TXT 放在音频旁");
+    else workshop.settings.feedback.toast(std::format("已读取 {} 段原文", script_blocks.size()));
 }
 
 void SliceWorkbenchPage::rebuild_links() {
@@ -180,7 +180,7 @@ void SliceWorkbenchPage::select_script(int block) {
     if (block < 0 || block >= static_cast<int>(script_rows.size()) || draft.row >= 0) return;
     const int row = script_rows[block];
     if (row < 0) {
-        workflows.toast(was_analyzing ? "正在对齐，请等待这一句的识别结果" :
+        workshop.settings.feedback.toast(was_analyzing ? "正在对齐，请等待这一句的识别结果" :
             project.cuts.empty() ? "点击「按原文对齐」生成对应区间" : "这句原文还没有对应区间");
         return;
     }
@@ -190,7 +190,7 @@ void SliceWorkbenchPage::select_script(int block) {
 }
 
 void SliceWorkbenchPage::start_analysis() {
-    if (workflows.slice.running || preprocess_running || asr_running || preparing_analysis) return;
+    if (workshop.slice.running || preprocess_running || asr_running || preparing_analysis) return;
     if (draft.row >= 0 || importing || audio_loading || scanning_roles || scanning_presets) return;
     draft_cuts.clear();
     draft_done = 0;
@@ -320,7 +320,7 @@ void SliceWorkbenchPage::apply_analysis_prep(AnalysisPrep prep) {
         last_error = "保存精修快照失败：" + prep.snapshot_error;
         return;
     }
-    if (!prep.snapshot_path.empty()) workflows.toast("已保留精修快照：" + prep.snapshot_path);
+    if (!prep.snapshot_path.empty()) workshop.settings.feedback.toast("已保留精修快照：" + prep.snapshot_path);
     processed_media.clear();
     stop_preview();
     last_error.clear();
@@ -339,18 +339,15 @@ void SliceWorkbenchPage::apply_analysis_prep(AnalysisPrep prep) {
 }
 
 void SliceWorkbenchPage::start_alignment() {
-    workflows.slice_input = raw_dir;
-    workflows.slice_output = output_dir;
-    workflows.cfg.raw_dir = raw_dir;
     was_analyzing = true;
-    if (!workflows.start_slicing({character, project.audio.source_path, preprocess_text_path, project.pcm})) {
+    if (!workshop.start_slicing(raw_dir, output_dir, {character, project.audio.source_path, preprocess_text_path, project.pcm})) {
         was_analyzing = false;
         last_error = "切片线程启动失败";
     }
 }
 
 void SliceWorkbenchPage::refresh_uvr_presets() {
-    const auto& configured = workflows.cfg.gsv_uvr;
+    const auto& configured = workshop.settings.cfg.gsv_uvr;
     if (use_uvr && scanned_uvr_dir != configured) {
         scanned_uvr_dir = configured;
         scanning_presets = true;
@@ -416,8 +413,8 @@ void SliceWorkbenchPage::start_preprocess(const std::string& media, const std::s
         std::max(0, static_cast<int>(uvr_preset_paths.size()) - 1)));
     const std::string uvr_weight = uvr_preset_paths.empty() ? std::string() : utf8_path(uvr_preset_paths[preset_index]);
     const std::string uvr_name = uvr_preset_names.empty() ? std::string("UVR") : uvr_preset_names[preset_index];
-    const std::string uvr_device_value = workflows.cfg.uvr_device == 0 ? "cpu" : (workflows.cfg.uvr_device == 1 ? "cuda" : "auto");
-    const std::string denoise_device_value = workflows.cfg.denoise_device == 0 ? "cpu" : (workflows.cfg.denoise_device == 1 ? "cuda" : "auto");
+    const std::string uvr_device_value = workshop.settings.cfg.uvr_device == 0 ? "cpu" : (workshop.settings.cfg.uvr_device == 1 ? "cuda" : "auto");
+    const std::string denoise_device_value = workshop.settings.cfg.denoise_device == 0 ? "cpu" : (workshop.settings.cfg.denoise_device == 1 ? "cuda" : "auto");
     slice_analysis::PreprocessRequest request{media, role, output_root, denoise_weights, do_uvr, do_denoise,
         uvr_weight, uvr_name, uvr_device_value, denoise_device_value};
     preprocess_job.submit([phase = phase, request = std::move(request)](std::stop_token token) {
@@ -455,15 +452,15 @@ void SliceWorkbenchPage::start_asr_analysis() {
         last_error = "没有可识别的音频";
         return;
     }
-    if (workflows.cfg.whisper_model.empty() || !path_exists(workflows.cfg.whisper_model)) {
+    if (workshop.settings.cfg.whisper_model.empty() || !path_exists(workshop.settings.cfg.whisper_model)) {
         last_error = "未配置可用的 Whisper 模型，无法对无文本音频做 ASR";
         return;
     }
     asr_running = true;
     phase = std::make_shared<Phase>();
     phase->set("ASR 识别中（加载模型）");
-    asr_job.submit([phase = phase, pcm = project.pcm, model = workflows.cfg.whisper_model,
-        use_gpu = workflows.cfg.asr_gpu, vad = workflows.cfg.vad_model,
+    asr_job.submit([phase = phase, pcm = project.pcm, model = workshop.settings.cfg.whisper_model,
+        use_gpu = workshop.settings.cfg.asr_gpu, vad = workshop.settings.cfg.vad_model,
         cache = path_join(output_dir, ".asr-cache")](std::stop_token token) {
         return slice_analysis::transcribe(*pcm, model, use_gpu, token,
             [phase](std::string text) { phase->set(std::move(text)); }, vad, cache);
@@ -550,7 +547,7 @@ void SliceWorkbenchPage::poll_audio_load() {
 }
 
 void SliceWorkbenchPage::import_cuts(const std::string& path) {
-    if (path.empty() || preparing_analysis || audio_loading || asr_running || preprocess_running || workflows.slice.running) return;
+    if (path.empty() || preparing_analysis || audio_loading || asr_running || preprocess_running || workshop.slice.running) return;
     importing = true;
     import_job.submit([path](std::stop_token) {
         SliceProject imported;
@@ -586,8 +583,8 @@ void SliceWorkbenchPage::reset_loaded_audio_state() {
 }
 
 void SliceWorkbenchPage::cancel_analysis() {
-    if (workflows.slice.running) {
-        workflows.cancel_slicing();
+    if (workshop.slice.running) {
+        workshop.cancel_slicing();
         return;
     }
     if (preparing_analysis) prepare_job.cancel();
@@ -667,7 +664,7 @@ int SliceWorkbenchPage::selected_row() const {
 }
 
 void SliceWorkbenchPage::stop_preview() {
-    if (playing) stop_playback();
+    if (playing && playing_file && workshop.voices.player.playing(playing_file->path)) workshop.voices.player.stop();
     playing = false;
     preparing_preview = false;
     preview_job.cancel();

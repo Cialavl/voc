@@ -22,6 +22,7 @@ std::string display_path(const std::filesystem::path &path) { return wide_to_utf
 // stop token and terminal state; this state only keeps the rich TrainingStatus
 // and the event queue that the UI drains.
 struct TrainingJobState {
+    std::move_only_function<void() noexcept> signal;
     mutable std::mutex mutex;
     TrainingStatus status;
     std::deque<TrainingJob::Event> events;
@@ -74,6 +75,7 @@ struct TrainingJob::Impl {
             std::lock_guard lock(shared->mutex);
             shared->status.running = false;
             shared->status.cancelling = false;
+            if (shared->signal) shared->signal();
         });
     }
 };
@@ -110,6 +112,12 @@ TrainingDevices query_training_devices(TrainingModel model, const std::string& h
 
 TrainingJob::TrainingJob() : impl_(std::make_unique<Impl>()) {}
 TrainingJob::~TrainingJob() = default;
+
+void TrainingJob::set_completion_signal(std::move_only_function<void() noexcept> signal) {
+    std::lock_guard lock(impl_->state->mutex);
+    impl_->state->signal = std::move(signal);
+}
+
 
 TrainingStatus TrainingJob::snapshot() const {
     auto& state = *impl_->state;

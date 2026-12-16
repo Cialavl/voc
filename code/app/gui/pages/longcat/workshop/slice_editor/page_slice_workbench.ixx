@@ -1,5 +1,6 @@
 export module voc.gui.pages.longcat.workshop.slice_editor.page_slice_workbench;
 import std;
+export import voc.workflows.workshop;
 import mkui;
 import voc.foundation.file_identity;
 import voc.models.audio_batch;
@@ -174,12 +175,12 @@ inline auto layout() {
 struct SliceWorkbenchPage {
     static constexpr int destination = screen::Slices;
 
-    voc::App& workflows;
+    voc::VoiceWorkshop& workshop;
     DialogService& dialogs;
     const WindowAppearance& appearance;
 
-    explicit SliceWorkbenchPage(voc::App& app, DialogService& files, const WindowAppearance& native)
-        : workflows(app), dialogs(files), appearance(native) {}
+    explicit SliceWorkbenchPage(voc::VoiceWorkshop& app, DialogService& files, const WindowAppearance& native)
+        : workshop(app), dialogs(files), appearance(native) {}
     decltype(auto) operator[](auto key) & { return root[key]; }
 
     struct Summary {
@@ -215,7 +216,6 @@ struct SliceWorkbenchPage {
     int linked_blocks = 0;
     int draft_selected = -1;
     bool show_boundaries = true;
-	bool autorun_started = false;
 	bool force_asr = false;
 	bool use_uvr = false;
 	bool use_denoise = false;
@@ -252,9 +252,6 @@ struct SliceWorkbenchPage {
 	int draft_done = 0;
 	int draft_total = 0;
 	int draft_stage = 0;
-	bool startup_pending = true;
-	bool export_test_done = false;
-	bool export_requested = false;
 
 	// 异步载入音频 + 峰值/频谱（避免点「分析」时 UI 线程解码卡死）
     struct Decoded {
@@ -334,12 +331,14 @@ struct SliceWorkbenchPage {
 	decltype(Mk::ui::part(slice_workbench_ui::layout())) root{slice_workbench_ui::layout()};
 	Mk::wg2::ChromeSlot chromeSlot{};
 
-	void configure();
+	void init();
+    void load_defaults();
     void update();
 	void draw(const Rect& rect);
 	bool check_timeline(const std::string& directory);
 
 private:
+    friend class StartupHooks;
 	void rescan_characters();
     void load_script(const std::string& media = {}, bool notify = false);
     void poll_sources();
@@ -380,9 +379,6 @@ private:
 	int selected_row() const;
 	void select_cut(int index, bool center_texts);
 
-    void run_startup_actions();
-    tasks::Latest<bool> check_export;
-    bool checking_export = false;
 };
 
 } // namespace voc::ui

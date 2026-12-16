@@ -107,19 +107,19 @@ void apply_progress_style(auto& bar, float fs) {
 // ============ ChildRegion 渲染回调（自绘集中在这里）============
 
 void draw_chips(const std::vector<std::string>& chars, std::string& filter);
-void draw_voice_list(voc::App& app, std::span<const int> idx);
-void draw_detail_empty(voc::App& app);
-void draw_detail_head(voc::App& app);
-void draw_detail_wave(voc::App& app);
-void draw_detail_text(voc::App& app);
+void draw_voice_list(voc::VoiceCatalog& app, std::span<const int> idx);
+void draw_detail_empty(voc::VoiceCatalog& app);
+void draw_detail_head(voc::VoiceCatalog& app);
+void draw_detail_wave(voc::VoiceCatalog& app);
+void draw_detail_text(voc::VoiceCatalog& app);
 
 } // namespace
 
 // ============ 构造：一次性搭好静态控件树 + 绑定回调 ============
 
 
-void LibraryPage::configure() {
-	auto& a = workflows;
+void LibraryPage::init() {
+	auto& a = catalog;
 	const int regionFlags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 
 	// —— 外层两列：卡片样式统一走 style_card（内外边距 / 圆角 / 底色）——
@@ -140,7 +140,7 @@ void LibraryPage::configure() {
 	auto& rescan = head["libRescan"_id];
 	rescan.onClick([&a] {
 		a.rescan_library();
-		a.toast("音色库已重新扫描 · " + std::to_string(a.library.voices.size()) + " 个音色");
+		a.settings.feedback.toast("音色库已重新扫描 · " + std::to_string(a.library.voices.size()) + " 个音色");
 	});
 
 	// 搜索行：去掉左侧「搜索」标签，输入框铺满卡片宽度（placeholder 自解释）
@@ -254,15 +254,11 @@ void LibraryPage::configure() {
 		const VoiceProfile* v = a.voice();
 		if (!v) return;
 		const std::string src = path_join(v->dir, "source.wav");
-		const bool playing = a.clip_playing && a.clip_path == src;
+		const bool playing = a.player.playing(src);
 		if (playing) {
-			stop_playback();
-			a.clip_playing = false;
-		} else if (start_playback(src, v->seconds)) {
-			a.clip_playing = true;
-			a.clip_path = src;
-		} else {
-			a.toast("无法播放参考音频");
+			a.player.stop();
+		} else if (!a.player.play(src, v->seconds)) {
+			a.settings.feedback.toast("无法播放参考音频");
 		}
 	});
 
@@ -272,7 +268,7 @@ void LibraryPage::configure() {
 		if (!v) return;
 		a.select_voice(v->dir);
 		onStudio();
-		a.toast("已设为当前音色 · " + v->name);
+		a.settings.feedback.toast("已设为当前音色 · " + v->name);
 	});
 
 	// 台词 / 来源（自绘，高度吃掉详情卡剩余空间）
@@ -298,7 +294,7 @@ void LibraryPage::configure() {
 	openDir.onClick([&a] {
 		const VoiceProfile* v = a.voice();
 		if (!v) return;
-		open_path(a, v->dir);
+		open_path(a.settings.log, a.settings.feedback, v->dir);
 	});
 	setShrinkPriority(bottom["libDirTip"_id], 1);
 }
@@ -306,7 +302,7 @@ void LibraryPage::configure() {
 // ============ 每帧：同步状态 → 布局 ============
 
 void LibraryPage::draw(const Rect& r) {
-	voc::App& a = workflows;
+	voc::VoiceCatalog& a = catalog;
 	const float fs = metrics::fontSize();
 	// —— 逐帧同步：字号相关几何（字体缩放后跟随）；卡片内外边距统一走 style_card ——
 	root.spacing = fs * 0.9f;
@@ -377,7 +373,7 @@ void LibraryPage::draw(const Rect& r) {
 
 	// 试听按钮：文案随播放状态切换；「设为当前音色」在音色不可用时禁用
 	const std::string src = hasVoice ? path_join(v->dir, "source.wav") : std::string();
-	const bool playing = hasVoice && a.clip_playing && a.clip_path == src;
+	const bool playing = hasVoice && a.player.playing(src);
 
 	// —— 试听进度行：播放中显示进度条 + 左右时间；未播放显示时长 / 采样率信息行 ——
 	auto& player = detailCol["libPlayer"_id];
@@ -492,7 +488,7 @@ void draw_chips(const std::vector<std::string>& chars, std::string& filter) {
 
 // ============ 音色列表（自绘行 + ListClipper 裁剪）============
 
-void draw_voice_list(voc::App& app, std::span<const int> idx) {
+void draw_voice_list(voc::VoiceCatalog& app, std::span<const int> idx) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -519,7 +515,7 @@ void draw_voice_list(voc::App& app, std::span<const int> idx) {
 		const bool pressed = hit.pressed;
 		const bool hovered = hit.hovered && mk::metrics::mouseHoveringRect(view);
 
-		const bool selected = v.dir == app.selected_voice;
+		const bool selected = v.dir == app.settings.cfg.selected_voice;
 		const float rounding = fs * 0.5f;
 		if (selected) {
 			dl.rectFilled(tl(row), br(row), rgba(p.accent_soft), rounding);
@@ -562,12 +558,12 @@ void draw_voice_list(voc::App& app, std::span<const int> idx) {
 			fs * 0.72f);
 
 		if (hovered) mk::setCursor(mk::Cursor::Hand);
-		if (pressed && v.dir != app.selected_voice) {
+		if (pressed && v.dir != app.settings.cfg.selected_voice) {
 			if (!app.can_select_voice())
-				app.toast("当前任务结束后才能切换音色");
+				app.settings.feedback.toast("当前任务结束后才能切换音色");
 			else {
 				app.select_voice(v.dir, true);
-				app.dirty_settings = true;
+				app.settings.dirty_settings = true;
 			}
 		}
     });
@@ -575,13 +571,13 @@ void draw_voice_list(voc::App& app, std::span<const int> idx) {
 
 // ============ 详情：空状态 ============
 
-void draw_detail_empty(voc::App&) {
+void draw_detail_empty(voc::VoiceCatalog&) {
 	empty_state(metrics::screenContentRect(), static_cast<int>(Icon::Mic), "选择一个音色", "左侧列表点击任意音色查看详情");
 }
 
 // ============ 详情：头像 + 名称 + 元信息 ============
 
-void draw_detail_head(voc::App& app) {
+void draw_detail_head(voc::VoiceCatalog& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -606,7 +602,7 @@ void draw_detail_head(voc::App& app) {
 
 // ============ 详情：参考音波形 ============
 
-void draw_detail_wave(voc::App& app) {
+void draw_detail_wave(voc::VoiceCatalog& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -618,10 +614,10 @@ void draw_detail_wave(voc::App& app) {
 	dl.rectFilled(tl(box), br(box), rgba(p.card_alt), fs * 0.5f);
 
 	const std::string src = path_join(v->dir, "source.wav");
-	if (!app.clip_playing && app.clip_path != src) app.load_clip(src);   // 进入/切换音色时补齐参考音波形
-	const bool playing = app.clip_playing && app.clip_path == src;
+	if (app.player.wave_path() != src) app.player.load_clip(src);   // 进入/切换音色时补齐参考音波形
+	const bool playing = app.player.playing(src);
 	static const Peaks kNoPeaks;
-	const Peaks& peaks = (app.clip_path == src) ? app.clip_peaks : kNoPeaks;
+	const Peaks& peaks = (app.player.wave_path() == src) ? app.player.peaks() : kNoPeaks;
 	waveform(dl, inset(box, fs * 0.6f, fs * 0.55f), peaks, rgba(p.accent, playing ? 0.95f : 0.75f),
 		playing ? playback_progress() : -1.0f);
 	if (peaks.values.empty()) {
@@ -631,7 +627,7 @@ void draw_detail_wave(voc::App& app) {
 
 // ============ 详情：参考台词 + 来源 ============
 
-void draw_detail_text(voc::App& app) {
+void draw_detail_text(voc::VoiceCatalog& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();

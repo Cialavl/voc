@@ -327,7 +327,7 @@ AppConfig AppConfig::defaults() {
 }
 
 // 注意：本函数会探测默认模型/音色/ASR 目录（目录枚举 + 文件存在性检查），属于可变耗时 I/O。
-// GUI 的 App::init 在后台任务里调用（见 workflows/application.cpp），CLI 可同步调用。
+// GUI 由 WorkspaceSettings 在后台读取，CLI 可同步调用。
 AppConfig AppConfig::load() {
 	AppConfig c = defaults();
 	const AppConfig fallback = c;   // 自动探测结果：设置里的坏路径回退到这里
@@ -716,6 +716,7 @@ AppConfig AppConfig::load() {
 }
 
 bool AppConfig::save() const {
+	if (root.empty()) return false;
 	ensure_directory(path_parent(settings_path()));
 	std::ostringstream out;
 	out << "root=" << escape(root) << '\n'

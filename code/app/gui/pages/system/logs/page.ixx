@@ -1,7 +1,8 @@
 export module voc.gui.pages.system.logs.page;
 import std;
 import mkui;
-import voc.workflows;
+import voc.workflows.app_log;
+import voc.workflows.app_feedback;
 import voc.gui.destinations;
 export import voc.gui.components;
 
@@ -33,6 +34,7 @@ inline auto layout() {
 } // namespace log_ui
 
 struct LogPage {
+    Mk::EventSubscription active_;
     static constexpr int destination = screen::Log;
 
     Mk::View<LogPage> ui;

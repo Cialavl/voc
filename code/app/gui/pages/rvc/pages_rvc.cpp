@@ -1,5 +1,5 @@
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 voc::App::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 voc::RvcConversion::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
@@ -37,13 +37,37 @@ WidgetStyle soft_button_style(float fs, Vec4 fill, Color32 text) {
 } // namespace
 
 
-void RvcPage::configure() {
-	auto& a = workflows;
-	device_index = applied_device_ = a.cfg.rvc_device;
+void RvcPage::load_defaults() {
+	auto& a = *service_;
+	device_index = applied_device_ = a.settings.cfg.rvc_device;
 	batch_mode_ = !a.rvc_inputs.empty() || is_directory(a.rvc_input);
 
 	// —— 外层两列：左参数 / 右状态（1.25 : 1.0）——
-	ui.root().marginX = 0.0f;
+	f0_index = std::clamp(a.settings.cfg.rvc_f0_method, 0, 2);
+	applied_f0_index_ = f0_index;
+	half_mode_index_ = a.settings.cfg.rvc_use_fp16 == "on" ? 1 : (a.settings.cfg.rvc_use_fp16 == "off" ? 2 : 0);
+	applied_half_mode_index_ = half_mode_index_;
+	format_index = std::clamp(a.settings.cfg.rvc_output_format, 0, 5);
+	applied_format_index_ = format_index;
+	separation_models_ = service_->settings.cfg.gsv_uvr.empty() ? std::string{} : path_join(service_->settings.cfg.gsv_uvr, "roformer");
+	if (!is_directory(separation_models_))
+		separation_models_ = path_join(AppConfig::auto_gsv_uvr(), "roformer");
+	if (!is_directory(separation_models_))
+		separation_models_ = path_join(service_->settings.cfg.rvc_root, "assets/pymss_weights");
+	separation_primary_ = path_join(path_join(service_->settings.cfg.output_dir, "rvc"), "separation");
+    refresh_inference_models();
+    faq_->submit([root = a.settings.cfg.rvc_root](std::stop_token) { return faq_text(root); });
+}
+
+void RvcPage::connect(RvcConversion& service, DialogService& files) {
+    service_ = &service;
+    files_ = &files;
+    ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { load_defaults(); });
+    active_ = ui.events().on<ActivePage>([this](const auto& page) {
+        if (page.destination == destination) refresh();
+    });
+    auto& a = *service_;
+    ui.root().marginX = 0.0f;
 	ui.root().marginY = 0.0f;
 	setStretch(ui["rvcParamsCard"_id], 1.0f);
 
@@ -52,17 +76,17 @@ void RvcPage::configure() {
 		auto& card = ui["rvcParamsCard"_id];
 		// —— 左卡切换由顶部导航驱动（转换 / 模型工具 / 音源分离 / 常见问题）——
 		auto& tabs = card["rvcParamsBody"_id]["rvcParamsCol"_id];
+        auto grow = [](auto& tab, auto& wrap) {
+            setStretch(tab, 1.f);
+            setStretch(wrap, 1.f);
+        };
+        grow(tabs["rvcTabConvert"_id], ui.find("rvcConvertTabWrap"_id));
+        grow(tabs["rvcTabTools"_id], ui.find("rvcToolTabWrap"_id));
+        grow(tabs["rvcTabSep"_id], ui.find("rvcSepWrap"_id));
+        grow(tabs["rvcTabFaq"_id], ui.find("rvcFaqWrap"_id));
 		// 页面切换容器只负责显隐，内边距留给外层卡片与滚动区。
 		card["rvcParamsBody"_id].marginX = card["rvcParamsBody"_id].marginY = 0.0f;
 		tabs.marginX = tabs.marginY = 0.0f;
-		tabs["rvcTabFaq"_id]["rvcFaqWrap"_id]["rvcFaqScroll"_id]["rvcFaqText"_id].text = faq_text();
-		// 冒烟/截图钩子：VOC_RVC_START_TAB=1..3 启动时切到对应页面
-		if (const char* start_tab = std::getenv("VOC_RVC_START_TAB"); start_tab != nullptr) {
-			const std::string value(start_tab);
-			if (value == "tools" || value == "1") tab_index = 1;
-			if (value == "separate" || value == "2") tab_index = 2;
-			if (value == "faq" || value == "3") tab_index = 3;
-		}
 		setup_separation();
 		setup_conversion();
 		setup_model_tools();
@@ -73,52 +97,52 @@ void RvcPage::configure() {
 		auto& doneRow = ui["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcDoneRow"_id];
 		doneRow["rvcPlay"_id].onClick([&a] {
 			if (a.rvc.out_path.empty() || !path_exists(a.rvc.out_path)) {
-				a.toast("还没有可试听的结果");
+				a.settings.feedback.toast("还没有可试听的结果");
 				return;
 			}
-			if (start_playback(a.rvc.out_path)) {
-				a.clip_playing = true;
-				a.clip_path = a.rvc.out_path;
-				a.toast("试听 · RVC 结果");
+			if (a.history.player.play(a.rvc.out_path)) {
+				a.settings.feedback.toast("试听 · RVC 结果");
 			} else {
-				a.toast("无法播放结果文件");
+				a.settings.feedback.toast("无法播放结果文件");
 			}
 		});
-		doneRow["rvcOpenDir"_id].onClick([&a] { open_path(a, path_parent(a.rvc.out_path)); });
+		doneRow["rvcOpenDir"_id].onClick([&a] { open_path(a.settings.log, a.settings.feedback, path_parent(a.rvc.out_path)); });
 		setVisible(doneRow, false);
 	}
 }
 
-void RvcPage::refresh(float height) {
-	voc::App& a = workflows;
+void RvcPage::refresh() {
+    if (auto result = faq_->poll(); result && result->first)
+        ui.find("rvcFaqText"_id).text = std::move(*result->first);
+	voc::RvcConversion& a = *service_;
 
 	// —— Combo → cfg（Combo 无 onChange，用 shadow 比较）——
 	if (f0_index != applied_f0_index_) {
-		a.cfg.rvc_f0_method = std::clamp(f0_index, 0, 2);
+		a.settings.cfg.rvc_f0_method = std::clamp(f0_index, 0, 2);
 		applied_f0_index_ = f0_index;
-		a.dirty_settings = true;
+		a.settings.dirty_settings = true;
 	}
 	if (device_index != applied_device_) {
-		a.cfg.rvc_device = device_index;
-		a.dirty_settings = true;
+		a.settings.cfg.rvc_device = device_index;
+		a.settings.dirty_settings = true;
 	}
 	if (format_index != applied_format_index_) {
-		a.cfg.rvc_output_format = std::clamp(format_index, 0, 5);
+		a.settings.cfg.rvc_output_format = std::clamp(format_index, 0, 5);
 		applied_format_index_ = format_index;
-		a.dirty_settings = true;
+		a.settings.dirty_settings = true;
 	}
 	if (half_mode_index_ != applied_half_mode_index_) {
 		const std::string value = half_mode_index_ == 1 ? "on" : (half_mode_index_ == 2 ? "off" : "auto");
-		if (a.cfg.rvc_use_fp16 != value) {
-			a.cfg.rvc_use_fp16 = value;
-			a.dirty_settings = true;
-			a.toast(value == "auto" ? "RVC fp16：auto（官方 GPU 规则自动判定；CPU 恒 fp32）"
+		if (a.settings.cfg.rvc_use_fp16 != value) {
+			a.settings.cfg.rvc_use_fp16 = value;
+			a.settings.dirty_settings = true;
+			a.settings.feedback.toast(value == "auto" ? "RVC fp16：auto（官方 GPU 规则自动判定；CPU 恒 fp32）"
 				: value == "on" ? "RVC fp16：on（强制；CPU/不支持时由 runner 回退并审计）"
 				: "RVC fp16：off（强制 fp32）");
 		}
 		applied_half_mode_index_ = half_mode_index_;
 	}
-	device_index = applied_device_ = a.cfg.rvc_device;
+	device_index = applied_device_ = a.settings.cfg.rvc_device;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
@@ -138,9 +162,10 @@ void RvcPage::refresh(float height) {
 	setVisible(body["rvcToolActions"_id], tab_index == 1);
 	setVisible(body["rvcSepActions"_id], tab_index == 2);
 	{
-		const float scroll_h = std::max(fs * 3.f, height - fs * (tab_index == 3 ? 2.f : 5.f));
+		setStretch(tabs, 1.f);
 		const auto setup_scroll = [&](auto& scroll) {
-			scroll.height = scroll_h;
+			scroll.height = fs * 3.f;
+            setStretch(scroll, 1.f);
 			scroll.border = false;
 			scroll.padding = Mk::wg2::Vec2{fs * 0.10f, fs * 0.10f};
 			scroll.spacing = fs * 0.42f;
@@ -154,25 +179,25 @@ void RvcPage::refresh(float height) {
 	auto& cvt = tabs["rvcTabConvert"_id]["rvcConvertTabWrap"_id]["rvcConvertScroll"_id]["rvcConvertCol"_id];
 	cvt.marginX = cvt.spacing = fs * kFormGapEm;
 
-	if (catalog_root_ != a.cfg.rvc_root || catalog_model_ != a.cfg.rvc_model) refresh_inference_models();
+	if (catalog_root_ != a.settings.cfg.rvc_root || catalog_model_ != a.settings.cfg.rvc_model) refresh_inference_models();
 	poll_inference_models();
     if (!scanning_catalog_ && catalog_index_ != applied_catalog_index_ && !a.rvc_runner.busy()) {
 		a.rvc_runner.unload_model();
-		a.cfg.rvc_model = catalog_paths_[catalog_index_];
-		a.cfg.rvc_index.clear();
-		a.dirty_settings = true;
-		catalog_model_ = a.cfg.rvc_model;
+		a.settings.cfg.rvc_model = catalog_paths_[catalog_index_];
+		a.settings.cfg.rvc_index.clear();
+		a.settings.dirty_settings = true;
+		catalog_model_ = a.settings.cfg.rvc_model;
 		applied_catalog_index_ = catalog_index_;
 	}
 	auto& model_menu = cvt["rvcModelMenu"_id];
 	model_menu.spacing = fs * kFormGapEm;
 	setEnabled(model_menu, !a.rvc_runner.busy());
-	setEnabled(model_menu["rvcModelUnload"_id], !a.cfg.rvc_model.empty());
+	setEnabled(model_menu["rvcModelUnload"_id], !a.settings.cfg.rvc_model.empty());
 	apply_button_style(model_menu["rvcModelRefresh"_id], style_secondary(p, fs), fs);
 	apply_button_style(model_menu["rvcModelUnload"_id], style_secondary(p, fs), fs);
 	auto& mode = cvt["rvcConvertMode"_id];
 	style_action_row(mode, fs);
-	setEnabled(mode, !a.rvc.running && !dialogs.busy());
+	setEnabled(mode, !a.rvc.running && !files_->busy());
 	apply_button_style(mode["rvcSingleMode"_id], batch_mode_ ? style_secondary(p, fs) : style_primary(p, fs), fs);
 	apply_button_style(mode["rvcBatchMode"_id], batch_mode_ ? style_primary(p, fs) : style_secondary(p, fs), fs);
 	cvt["rvcInput"_id].label = batch_mode_ ? "输入音频（可多选）" : "输入音频";
@@ -195,7 +220,7 @@ void RvcPage::refresh(float height) {
 		auto& batch_output = cvt["rvcBatchOutput"_id];
 		setVisible(batch_output, batch_mode_);
 		auto& batch_path = batch_output["rvcBatchOutputPath"_id];
-		if (batch_path.text != a.cfg.rvc_batch_output_dir) batch_path.setText(a.cfg.rvc_batch_output_dir);
+		if (batch_path.text != a.settings.cfg.rvc_batch_output_dir) batch_path.setText(a.settings.cfg.rvc_batch_output_dir);
 		setEnabled(batch_path, !a.rvc.running);
 		auto& batch_browse = batch_output["rvcBatchOutputBrowse"_id];
 		setEnabled(batch_browse, !a.rvc.running);
@@ -208,7 +233,7 @@ void RvcPage::refresh(float height) {
 		style_action_row(actions, fs);
 		auto& run = actions["rvcRun"_id];
 		run.label = a.rvc.running ? "转换中…" : "开始转换";
-		setEnabled(run, !speakers_loading_ && !a.rvc.running && a.rvc_can_run());
+		setEnabled(run, !speakers_loading_ && !a.rvc.running && a.available());
 		apply_button_style(run, style_primary(p, fs), fs);
 
 		auto& cancel = actions["rvcCancel"_id];
@@ -251,7 +276,7 @@ void RvcPage::refresh(float height) {
 		auto& extract_info = extract["rvcToolExtractInfo"_id];
 		if (extract_info.text != tool_extract_info_) extract_info.setText(tool_extract_info_);
 
-		const bool tool_busy = a.rvc_tool.running;
+		const bool tool_busy = a.tools.rvc_tool.running;
 		auto& tool_actions_row = body["rvcToolActions"_id];
 		style_action_row(tool_actions_row, fs);
 		auto& merge_run = tool_actions_row["rvcToolMergeRun"_id];
@@ -294,8 +319,8 @@ void RvcPage::refresh(float height) {
 	}
 
 	// 模型切换只提交读取请求。工作线程返回当前模型的说话人信息。
-	if (a.cfg.rvc_model != speakers_model_path_) {
-		speakers_model_path_ = a.cfg.rvc_model;
+	if (a.settings.cfg.rvc_model != speakers_model_path_) {
+		speakers_model_path_ = a.settings.cfg.rvc_model;
 		speakers_.clear();
 		speaker_items_.clear();
 		speaker_item_ptrs_.clear();
@@ -320,12 +345,12 @@ void RvcPage::refresh(float height) {
 		if (!speakers_.empty()) {
 			int found = -1;
 			for (std::size_t i = 0; i < speakers_.size(); ++i) {
-				if (speakers_[i].id == a.cfg.rvc_sid) found = static_cast<int>(i);
+				if (speakers_[i].id == a.settings.cfg.rvc_sid) found = static_cast<int>(i);
 			}
 			speaker_index = found >= 0 ? found : 0;
-			a.cfg.rvc_sid = speakers_[static_cast<std::size_t>(speaker_index)].id;
+			a.settings.cfg.rvc_sid = speakers_[static_cast<std::size_t>(speaker_index)].id;
 		} else if (speaker_count_ > 0) {
-			a.cfg.rvc_sid = std::clamp(a.cfg.rvc_sid, 0, speaker_count_ - 1);
+			a.settings.cfg.rvc_sid = std::clamp(a.settings.cfg.rvc_sid, 0, speaker_count_ - 1);
 		}
 	}
 
@@ -344,15 +369,15 @@ void RvcPage::refresh(float height) {
 			speakerW.items = speaker_item_ptrs_.data();
 			speakerW.count = static_cast<int>(speaker_item_ptrs_.size());
 			if (speaker_index < 0 || speaker_index >= speakerW.count.get()) speaker_index = 0;
-			a.cfg.rvc_sid = speakers_[static_cast<std::size_t>(speaker_index)].id;
+			a.settings.cfg.rvc_sid = speakers_[static_cast<std::size_t>(speaker_index)].id;
 			setEnabled(speakerW, !a.rvc.running);
 			speakerHead["rvcSpeakerValue"_id].text =
-				"id " + std::to_string(a.cfg.rvc_sid) + " / " + std::to_string(speaker_count_);
+				"id " + std::to_string(a.settings.cfg.rvc_sid) + " / " + std::to_string(speaker_count_);
 		} else {
 			const int max_sid = speaker_count_ > 0 ? speaker_count_ - 1 : 2333;
 			sidW.mn = 0;
 			sidW.mx = max_sid;
-			a.cfg.rvc_sid = std::clamp(a.cfg.rvc_sid, 0, max_sid);
+			a.settings.cfg.rvc_sid = std::clamp(a.settings.cfg.rvc_sid, 0, max_sid);
 			setEnabled(sidW, !speakers_loading_ && !a.rvc.running);
 		}
 	}

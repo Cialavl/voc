@@ -133,7 +133,7 @@ void SliceWorkbenchPage::navigate(const TimelineInput& input) {
 
 SliceWorkbenchPage::Summary SliceWorkbenchPage::summary() {
     const auto& text = root["swSheet"_id]["swControls"_id]["swStatus"_id].text.get();
-    const auto& task = workflows.slice;
+    const auto& task = workshop.slice;
     const bool busy = preprocess_running || asr_running || task.running || audio_loading
         || preparing_analysis;
     const float progress = task.running && task.total > 0 ? task.progress() : -1.f;
@@ -142,19 +142,19 @@ SliceWorkbenchPage::Summary SliceWorkbenchPage::summary() {
 }
 
 void SliceWorkbenchPage::update() {
-    auto& a = workflows;
+    auto& a = workshop;
     if (auto result = export_job.poll()) {
         exporting = false;
         if (result->first) {
             const auto& [refresh_voices, message] = *result->first;
-            if (refresh_voices) a.rescan_library();
-            a.toast(message);
-        } else a.toast("导出失败，请检查目录和磁盘空间");
+            if (refresh_voices) a.voices.rescan_library();
+            a.settings.feedback.toast(message);
+        } else a.settings.feedback.toast("导出失败，请检查目录和磁盘空间");
     }
     if (auto result = preview_job.poll(); result && preparing_preview) {
         preparing_preview = false;
         if (auto& value = result->first; value && value->file &&
-            start_playback(value->file->path, static_cast<float>(value->seconds))) {
+            workshop.voices.player.play(value->file->path, static_cast<float>(value->seconds))) {
             playing_file = std::move(value->file);
             playing = true;
             play_start = playhead = value->start;
@@ -210,10 +210,10 @@ void SliceWorkbenchPage::update() {
             selected = project.cuts.empty() ? -1 : 0;
             load_script();
             if (!project.audio.source_path.empty()) begin_audio_load(project.audio.source_path);
-            workflows.toast("已加载切点文件");
+            workshop.settings.feedback.toast("已加载切点文件");
         } else {
             try { std::rethrow_exception(update->second); }
-            catch (const std::exception& error) { workflows.toast(error.what()); }
+            catch (const std::exception& error) { workshop.settings.feedback.toast(error.what()); }
         }
     }
 
@@ -261,7 +261,7 @@ void SliceWorkbenchPage::update() {
 
     // 播放进度
     if (playing) {
-        if (!playback_active()) {
+        if (!playing_file || !workshop.voices.player.playing(playing_file->path)) {
             playing = false;
             playhead = play_start + play_duration;
         } else {
@@ -271,16 +271,15 @@ void SliceWorkbenchPage::update() {
         }
     }
 
-    run_startup_actions();
     can_edit = !importing && !a.slice.running && !asr_running && !preprocess_running && !audio_loading && !preparing_analysis;
-    if (!can_edit || exporting || preparing_preview || checking_export || scanning_roles ||
+    if (!can_edit || exporting || preparing_preview || scanning_roles ||
         reading_script || scanning_presets) requestFrame();
 }
 
 void SliceWorkbenchPage::draw(const Rect& rect) {
     const float fs = metrics::fontSize();
     const bool compact = rect.w < fs * 46.f;
-    voc::App& a = workflows;
+    voc::VoiceWorkshop& a = workshop;
     root.height = rect.h;
     auto& sheet = root["swSheet"_id];
     auto& card = sheet.root;

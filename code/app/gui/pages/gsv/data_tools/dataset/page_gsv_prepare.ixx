@@ -1,5 +1,6 @@
 export module voc.gui.pages.gsv.data_tools.dataset.page_gsv_prepare;
 import std;
+export import voc.workflows.workspace;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
 export import voc.gui.components;
@@ -56,19 +57,17 @@ inline auto layout() {
 } // namespace gsv_prepare_ui
 
 struct GsvPreparePanel {
-    explicit GsvPreparePanel(voc::App& app) : app_(app) {}
+    explicit GsvPreparePanel(voc::WorkspaceSettings& app) : prefs_(app) {}
     Mk::View<GsvPreparePanel> ui;
     auto layout() { return gsv_prepare_ui::layout(); }
-    void connect(DialogService& dialogs) {
-        ready_ = ui.events().on<WorkspaceReady>([this, &dialogs](const auto&) { configure(dialogs); });
-    }
-    void draw(const Rect& rect, const std::string& suggested_manifest);
+    void connect(DialogService& dialogs);
+    void refresh(const Rect& rect, const std::string& suggested_manifest);
     std::string latest_dataset();
 
 private:
-    void configure(DialogService& dialogs);
+    void load_defaults();
     Mk::EventSubscription ready_;
-    voc::App& app_;
+    voc::WorkspaceSettings& prefs_;
     std::string input_, audio_root_, output_, models_, frontend_;
     bool manual_input_ = false;
     int device_ = 0, workers_ = 2;

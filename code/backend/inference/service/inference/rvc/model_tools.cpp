@@ -256,6 +256,10 @@ RvcModelToolRunner::RvcModelToolRunner() : impl_(std::make_unique<Impl>()) {}
 
 RvcModelToolRunner::~RvcModelToolRunner() = default;
 
+void RvcModelToolRunner::set_completion_signal(std::move_only_function<void() noexcept> signal) {
+	impl_->job.set_completion_signal(std::move(signal));
+}
+
 bool RvcModelToolRunner::start(RvcModelToolOptions options) {
 	std::lock_guard start_lock(impl_->start_mutex);
 	if (impl_->busy()) return false;
