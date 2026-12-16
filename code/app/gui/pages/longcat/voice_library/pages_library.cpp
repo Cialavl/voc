@@ -666,11 +666,12 @@ void draw_detail_text(DesktopApp& app) {
 		rgba(p.text_muted), fs * 0.82f);
 
 	// 台词按实际换行高度推进光标（不留大块空白，最多 6 行）
-	const float used = text_wrapped(dl, detail,
-		v->source_text.empty() ? "（无 source.txt）" : v->source_text, rgba(p.text), fs * 0.88f, 6);
-	reportLayoutPart("reference", {detail.x, detail.y, detail.w, used}, {.requireUnclipped = true});
-	detail.y += used + fs * 0.9f;
-	detail.h = std::max(0.0f, detail.h - used - fs * 0.9f);
+	const std::string_view source = v->source_text.empty() ? "（无 source.txt）" : std::string_view(v->source_text);
+	const auto reference = metrics::wrapText(detail, source, fs * 0.88f, 6);
+	dl.textWrapped(reference, rgba(p.text));
+	reportLayoutPart("reference", {detail.x, detail.y, detail.w, reference.height}, {.requireUnclipped = true});
+	detail.y += reference.height + fs * 0.9f;
+	detail.h = std::max(0.0f, detail.h - reference.height - fs * 0.9f);
 
 	// 来源信息：from.txt 每行一条（源 / 时间 / 情绪 / 场景）
 	if (!v->from_text.empty() && detail.h > fs * 2.4f) {

@@ -301,8 +301,6 @@ void text(Canvas& dl, Vec2 pos, std::string_view s, Color32 color, float size = 
 void text_center(Canvas& dl, const Rect& r, std::string_view s, Color32 color, float size = 0.0f);
 void text_right(Canvas& dl, const Rect& r, std::string_view s, Color32 color, float pad_right = 0.0f, float size = 0.0f);
 void text_clipped(Canvas& dl, const Rect& r, std::string_view s, Color32 color, float size = 0.0f);
-// 自动换行绘制：返回实际占用高度；max_lines 限制行数（超出省略）
-float text_wrapped(Canvas& dl, const Rect& r, std::string_view s, Color32 color, float size = 0.0f, int max_lines = 0);
 
 // —— 图标 ——
 void icon(Canvas& dl, Icon kind, Vec2 center, float size, Color32 color);

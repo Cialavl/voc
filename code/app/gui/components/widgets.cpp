@@ -141,39 +141,6 @@ void text_clipped(Canvas& dl, const Rect& r, std::string_view s, Color32 color, 
 	text(dl, Vec2{r.x, r.y + (r.h - fs) * 0.5f}, shown, color, size);
 }
 
-float text_wrapped(Canvas& dl, const Rect& r, std::string_view s, Color32 color, float size, int max_lines) {
-	if (s.empty() || r.w <= 4.0f) return 0.0f;
-	const float fs = size > 0.0f ? size : default_font_size();
-	const float line_h = fs * 1.45f;
-	// 最后一行在本行内省略，不能另起一行画省略号，或超出子窗可用高度。
-	const int capacity = static_cast<int>(r.h / line_h);
-	const int limit = max_lines > 0 ? std::min(max_lines, capacity) : capacity;
-	int line = 0;
-	while (!s.empty() && line < limit) {
-		const Vec2 pos{r.x, r.y + line * line_h};
-		++line;
-		if (line == limit) {
-			std::string last(s);
-			std::replace(last.begin(), last.end(), '\n', ' ');
-			dl.text(pos, fit_text(last, r.w, fs), color, fs);
-			break;
-		}
-		float width = 0.f;
-		std::size_t end = 0;
-		while (end < s.size() && s[end] != '\n') {
-			auto next = end + 1;
-			while (next < s.size() && (static_cast<unsigned char>(s[next]) & 0xc0) == 0x80) ++next;
-			width += mk::metrics::textSizeAt(fs, s.substr(end, next - end)).x;
-			if (width > r.w && end != 0) break;
-			end = next;
-		}
-		if (end) dl.text(pos, s.substr(0, end), color, fs);
-		s.remove_prefix(end);
-		if (s.starts_with('\n') || s.starts_with(' ')) s.remove_prefix(1);
-	}
-	return line * line_h;
-}
-
 // ============ 图标 ============
 
 void icon(Canvas& dl, Icon kind, Vec2 c, float size, Color32 color) {
