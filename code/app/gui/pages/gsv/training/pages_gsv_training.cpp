@@ -53,6 +53,24 @@ void configure_slider(auto& slider, int min, int max) {
     setStretch(slider, 1.0f);
 }
 
+// 直接测量完整选项，避免上帧已选用缩写时低估所需宽度。
+void fit_device_row(auto& row, float width, std::span<const char* const> devices) {
+    auto& device = row["device"_id];
+    auto& amp = row["amp"_id];
+    const auto widest = [](const auto& combo, std::span<const char* const> items) {
+        float required = 0.f;
+        for (const auto* text : items) required = std::max(required, combo.requiredWidth(text));
+        return required;
+    };
+    const float required = std::max(widest(device, devices), widest(amp, kAmp));
+    LayoutCandidate full;
+    full.setFixedWidth(device, required);
+    full.setFixedWidth(amp, required);
+    const bool abbreviated = full.measureAtWidth(row, width).w > width;
+    device.items = abbreviated ? kDeviceShort : devices.data();
+    amp.items = abbreviated ? kAmpShort : kAmp;
+}
+
 } // namespace
 
 void GsvTrainingPanel::bind(DesktopApp& app) {
@@ -67,7 +85,9 @@ void GsvTrainingPanel::bind(DesktopApp& app) {
         : to_path(app.cfg.gsv_training_base);
     bases_ = {display_path(base_root / "s2Gv5turbo.pth"), display_path(base_root / "s2Gv5dev.pth")};
 
-    auto& form = panel_["trainingScroll"_id]["trainingForm"_id];
+    auto& scroll = panel_["trainingScroll"_id];
+    auto& form = scroll["trainingForm"_id];
+    form.marginX = 0.f;
     auto& mode = form["trainMode"_id];
     configure_combo(mode["kind"_id], kKinds, kind_);
     configure_combo(mode["version"_id], kVersions, version_);
@@ -108,6 +128,13 @@ void GsvTrainingPanel::bind(DesktopApp& app) {
     auto& device = form["trainDevice"_id];
     configure_combo(device["device"_id], kDevicesCpu, device_);
     configure_combo(device["amp"_id], kAmp, amp_);
+    setRequireFullText(device["device"_id]);
+    setRequireFullText(device["amp"_id]);
+    scroll.onContentWidth = [this](float width) {
+        auto& row = panel_["trainingScroll"_id]["trainingForm"_id]["trainDevice"_id];
+        if (gpu_train_available_) fit_device_row(row, width, kDevicesGpu);
+        else fit_device_row(row, width, kDevicesCpu);
+    };
     device["grad"_id].name = gsv_caption("梯度检查点");
     device["grad"_id].checked = &grad_checkpointing_;
     device["dpo"_id].name = gsv_caption("DPO 训练", "是否开启DPO训练选项(实验性)");
@@ -197,7 +224,8 @@ void GsvTrainingPanel::draw(const Rect& rect, const std::string& suggested_datas
     auto& scroll = panel_["trainingScroll"_id];
     scroll.height = std::max(0.0f, rect.h - 2.0f * fs);
     scroll.border = false;   // 外层已有 Card，避免卡片里再套一圈边框
-    scroll.padding = {fs * 0.6f, fs * 0.4f};
+    // 水平留白统一交给滚动区，回调的净宽就是表单各行的实际宽度。
+    scroll.padding = {fs * 0.6f + metrics::windowPadding().x, fs * 0.4f};
     auto& form = scroll["trainingForm"_id];
     app_->probe_gsv_device();
     if (!state.running && app_->gsv_support && app_->gsv_support->train && !gpu_train_available_) {
@@ -243,18 +271,6 @@ void GsvTrainingPanel::draw(const Rect& rect, const std::string& suggested_datas
     };
     if (kind_ == 0) pin_toggle(device["dpo"_id]);
     else pin_toggle(device["grad"_id]);
-    const auto* devices = gpu_train_available_ ? kDevicesGpu : kDevicesCpu;
-    const float comboWidth = metrics::frameHeight() + fs + std::max(
-        metrics::textSize(devices[gpu_train_available_ ? 1 : 0]).x, metrics::textSize(kAmp[1]).x);
-    // 卡片、滚动区和表单左右内边距之外，再为纵向滚动条保留一字宽。
-    const float rowWidth = std::max(0.f, rect.w - fs -
-        2 * (panel_.paddingX.get() + scroll.padding.get().x + metrics::windowPadding().x));
-    LayoutCandidate wide;
-    wide.setSizeOverrides(device["device"_id], {.fixedW = comboWidth});
-    wide.setSizeOverrides(device["amp"_id], {.fixedW = comboWidth});
-    const bool abbreviated = wide.measureAtWidth(device, rowWidth).w > rowWidth;
-    device["device"_id].items = abbreviated ? kDeviceShort : devices;
-    device["amp"_id].items = abbreviated ? kAmpShort : kAmp;
     auto& save = form["trainSave"_id];
     save.spacing = fs * 0.55f;
     save["resume"_id].checked = &params.resume;

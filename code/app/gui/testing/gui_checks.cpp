@@ -299,6 +299,11 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
             }
             if (name.ends_with("-gsv-training")) {
                 verify_actions({"/trainDevice/dpo", "/trainDevice/device", "/trainDevice/amp"}, name);
+                for (auto id : {"/trainDevice/device", "/trainDevice/amp"}) {
+                    const auto* combo = find(id);
+                    if (!combo || !combo->previewFits.value_or(false))
+                        fail(std::format("{} 下拉框预览缺失或被截断 {}", name, id));
+                }
                 for (auto id : {"/kindLabel", "/versionLabel", "/epochsLabel", "/batchLabel", "/saveLabel",
                                 "/deviceLabel", "/ampLabel"}) {
                     if (auto* label = find(id)) verify_record(*label, name);
@@ -488,6 +493,8 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
     checks.action([&] { rvc_tools[4].open(app); });
     animate(1600, 960, "grow on RVC training");
     shot_and_verify("resize-1600x960-rvc-training", 1600, 960);
+    checks.action([&] { gsv_tools[2].open(app); });
+    shot_and_verify("resize-1600x960-gsv-training", 1600, 960);
     checks.action([&] { output_tools[0].open(app); });
     checks.until("resize restored output preview", 15, [&] {
         return app.result() && app.clip_path == app.selected_result && app.clip.valid();
