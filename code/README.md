@@ -32,7 +32,7 @@ cmake --build --preset checks
 ctest --preset default
 ~~~
 
-`ctest --preset default` 排除需要桌面会话的 `deployment.gui`。`ctest --preset full` 运行全部已注册用例，含窗口捕获。二者共享 `code/out/build/default` 和 `code/out/artifacts/default`。应用预设已开启 `VOC_TEST_GUI`，直接对该构建树运行未筛选的 CTest 也会启动桌面应用。
+`ctest --preset default` 排除需要桌面会话的 `deployment.gui`。`ctest --preset full` 运行全部已注册用例，含窗口捕获。二者共享 `code/out/build/default` 和 `code/out/artifacts/default`。应用预设已开启 `VOC_TEST_GUI`，直接对该构建树运行未筛选的 CTest 也会启动桌面应用。`deployment.gui` 除三种启动尺寸的页面截图外，还会在独立进程中逐帧实时缩放主窗口（`VOC_GUI_RESIZE_CHECK=1`），覆盖中间尺寸、紧凑断点、字号稳定和恢复尺寸。
 
 验证或发布时可以在 `code/` 运行以下任一工作流，也可以在 CMake Tools 的 Workflow 中选择同名入口。
 

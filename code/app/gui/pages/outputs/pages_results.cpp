@@ -511,6 +511,12 @@ void ResultsPage::draw(const Rect& r) {
 	listHead["resListTitle"_id].subtitle = subtitle;
 	apply_secondary_style(listHead["resOpenDir"_id], fs);
 	apply_secondary_style(listHead["resRefresh"_id], fs);
+	// 操作按钮按文案固定宽度，空间不足时只压缩左侧标题，绝不让两个按钮重叠。
+	const auto pin_header_button = [fs](auto& button) {
+		mk::setSizeOverrides(button, {.fixedW = mk::metrics::textSize(button.label.get()).x + fs * 0.76f});
+	};
+	pin_header_button(listHead["resOpenDir"_id]);
+	pin_header_button(listHead["resRefresh"_id]);
 
 	auto& previewCard = root["resPreviewCard"_id];
 	style_card(previewCard, fs);
@@ -518,9 +524,9 @@ void ResultsPage::draw(const Rect& r) {
 	previewCol.spacing = fs * 0.55f;
 	auto& previewBody = previewCol["resPreviewBody"_id];
 	previewBody.spacing = fs * 0.55f;
-	// 窄窗上下分栏时预览卡只有约半屏高：保留文件名、元信息、波形、试听与操作，
-	// 收起次要详情行并压缩波形高度，避免内容溢出卡片盖住底部状态栏。
-	const bool stacked = r.w < fs * 39.f;
+	// 窄窗或矮窗改用上下分栏的紧凑预览：保留文件名、元信息、波形、试听与操作，
+	// 收起次要详情行并压缩波形高度，避免中等窗口的横向布局挤压标题按钮或详情行。
+	const bool stacked = r.w < fs * 39.f || r.h < fs * 28.f;
 	mk::setVisible(previewBody["resEngine"_id], !stacked);
 	mk::setVisible(previewBody["resRate"_id], !stacked);
 	mk::setVisible(previewBody["resWhere"_id], !stacked);

@@ -49,6 +49,18 @@ public:
         });
     }
 
+    // 每帧调用一次 step；step 返回 true 表示本段完成。用于逐帧驱动窗口尺寸变化。
+    void each(const char* name, int maxFrames, Step step) {
+        steps_.emplace_back([this, name, maxFrames, step = std::move(step), frames = 0]() mutable {
+            if (step()) return true;
+            if (++frames >= maxFrames) {
+                std::cerr << "[voc] GUI check timed out: " << name << '\n';
+                main_.close();
+            }
+            return false;
+        });
+    }
+
     void shot(const std::string& name, std::function<std::uintptr_t()> target = {}) {
         // 等待切页、换肤和异步呈现，避免在设置界面的同一帧截取上一页。
         steps_.emplace_back([this, target = std::move(target), path = voc::path_join(directory_, name + ".bmp"), frames = 0]() mutable {
@@ -67,7 +79,7 @@ public:
         auto* w = main_.getWindow();
         if (!w) return false;
         w->setContinuousRendering(true);
-        w->setFrameLimit(30.0f);
+        w->setFrameLimit(std::getenv("VOC_GUI_RESIZE_CHECK") ? 60.0f : 30.0f);
         w->onFrame([this] {
             if (!main_) return;
             if (steps_.empty()) {
@@ -82,6 +94,181 @@ public:
         return finished_;
     }
 };
+
+bool bitmap_matches(const std::string& path, int width, int height) {
+    std::ifstream stream(voc::to_path(path), std::ios::binary);
+    BITMAPFILEHEADER file{};
+    BITMAPINFOHEADER info{};
+    if (!stream.read(reinterpret_cast<char*>(&file), sizeof(file)) ||
+        !stream.read(reinterpret_cast<char*>(&info), sizeof(info))) return false;
+    const std::size_t stride = (static_cast<std::size_t>(width) * 3 + 3) & ~std::size_t{3};
+    std::error_code error;
+    const auto bytes = std::filesystem::file_size(voc::to_path(path), error);
+    return !error && file.bfType == 0x4d42 && info.biWidth == width && info.biHeight == height &&
+           info.biBitCount == 24 && bytes == sizeof(file) + sizeof(info) + stride * static_cast<std::size_t>(height);
+}
+
+bool resize_client(HWND hwnd, int width, int height) {
+    RECT window{}, client{};
+    if (!GetWindowRect(hwnd, &window) || !GetClientRect(hwnd, &client)) return false;
+    const int frame_w = (window.right - window.left) - (client.right - client.left);
+    const int frame_h = (window.bottom - window.top) - (client.bottom - client.top);
+    return SetWindowPos(hwnd, nullptr, 0, 0, width + frame_w, height + frame_h,
+               SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER) != FALSE;
+}
+
+bool client_is(HWND hwnd, int width, int height) {
+    RECT client{};
+    return hwnd && GetClientRect(hwnd, &client) && client.right - client.left == width &&
+           client.bottom - client.top == height;
+}
+
+// 在同一进程内逐帧拖动窗口边框，验证实时重排、紧凑断点、字体稳定和渲染尺寸恢复，
+// 不再只验证三个独立启动的静态窗口。由 VOC_GUI_RESIZE_CHECK 单独启用，
+// 不改变常规截图用例的帧数与预期数量。
+bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, DesktopApp& app,
+    const std::string& directory, bool passed) {
+    using Clock = std::chrono::steady_clock;
+    struct Sweep {
+        HWND hwnd{};
+        int width{}, height{}, start_w{}, start_h{};
+        float base_font{}, min_font{}, max_font{};
+        double max_gap_ms{};
+        int animation_frames{};
+        bool failed{};
+    } sweep;
+    const auto fail = [&](const std::string& message) {
+        std::cerr << "[voc] resize check: " << message << '\n';
+        sweep.failed = true;
+    };
+    const auto note_font = [&] {
+        if (!main || !main.getWindow()) return;
+        const float value = main.getWindow()->fontSize();
+        if (sweep.base_font <= 0.0f) sweep.base_font = sweep.min_font = sweep.max_font = value;
+        sweep.min_font = std::min(sweep.min_font, value);
+        sweep.max_font = std::max(sweep.max_font, value);
+        if (std::abs(value - sweep.base_font) > 0.05f)
+            fail(std::format("窗口尺寸变化改变了字号：{:.2f} -> {:.2f} px", sweep.base_font, value));
+    };
+    const auto shot_and_verify = [&](const std::string& name, int width, int height) {
+        checks.shot(name);
+        checks.action([&, name, width, height] {
+            const auto path = voc::path_join(directory, name + ".bmp");
+            if (!bitmap_matches(path, width, height))
+                fail(std::format("{} 不是完整的 {}x{} 客户区截图", name, width, height));
+        });
+    };
+    // 每次回调推进一步：按 16×8 像素/帧连续缩小或放大，直至到达 target；width/height 为当前客户区尺寸。
+    const auto animate = [&](int target_w, int target_h, const char* label) {
+        checks.each(label, 500,
+            [&, target_w, target_h, last = Clock::time_point{}]() mutable {
+                const auto now = Clock::now();
+                if (last != Clock::time_point{}) {
+                    const double gap = std::chrono::duration<double, std::milli>(now - last).count();
+                    sweep.max_gap_ms = std::max(sweep.max_gap_ms, gap);
+                }
+                last = now;
+                if (!IsWindow(sweep.hwnd)) {
+                    fail("缩放过程中窗口句柄失效");
+                    return true;
+                }
+                int next_w = sweep.width, next_h = sweep.height;
+                if (next_w < target_w) next_w = std::min(target_w, next_w + 16);
+                else if (next_w > target_w) next_w = std::max(target_w, next_w - 16);
+                if (next_h < target_h) next_h = std::min(target_h, next_h + 8);
+                else if (next_h > target_h) next_h = std::max(target_h, next_h - 8);
+                if (next_w == sweep.width && next_h == sweep.height) return true;
+                if (!resize_client(sweep.hwnd, next_w, next_h)) {
+                    fail(std::format("SetWindowPos 失败：{}x{}（错误 {}）", next_w, next_h, GetLastError()));
+                    return true;
+                }
+                sweep.width = next_w;
+                sweep.height = next_h;
+                if (!client_is(sweep.hwnd, next_w, next_h)) {
+                    fail(std::format("客户区未到达目标尺寸：期望 {}x{}", next_w, next_h));
+                    return true;
+                }
+                ++sweep.animation_frames;
+                note_font();
+                return next_w == target_w && next_h == target_h;
+            });
+    };
+
+    checks.action([&] {
+        auto* raw = main.getWindow();
+        sweep.hwnd = raw ? reinterpret_cast<HWND>(raw->nativeWindowHandle()) : nullptr;
+        RECT client{};
+        if (!sweep.hwnd || !GetClientRect(sweep.hwnd, &client)) {
+            fail("无法读取主窗口客户区");
+            return;
+        }
+        sweep.width = sweep.start_w = client.right - client.left;
+        sweep.height = sweep.start_h = client.bottom - client.top;
+        if (sweep.width != 1600 || sweep.height != 960)
+            fail(std::format("测试夹具初始客户区应为 1600x960，实际 {}x{}", sweep.width, sweep.height));
+        note_font();
+        output_tools[0].open(app);
+    });
+    checks.until("resize output preview", 15, [&] {
+        return app.result() && app.clip_path == app.selected_result && app.clip.valid();
+    });
+
+    // 1) 输出页从宽屏逐帧平滑缩到 800×720，跨过上下分栏断点并逐级截图。
+    shot_and_verify("resize-1600x960-output", 1600, 960);
+    const std::pair<int, int> shrink_points[] = {
+        {1400, 900}, {1240, 850}, {1100, 800}, {1000, 760}, {960, 740},
+        {940, 734}, {920, 728}, {900, 724}, {800, 720}
+    };
+    for (const auto& [width, height] : shrink_points) {
+        animate(width, height, "shrink on output page");
+        shot_and_verify(std::format("resize-{}x{}-output", width, height), width, height);
+    }
+
+    // 2) 800×720 的切片工作台编辑态下逐帧放大，再切到 GSV 训练逐帧缩回窄窗。
+    checks.action([&] { app.page = screen::Slices; });
+    checks.until("resize slice editor", 15, [&] {
+        auto& editor = main.get()->pages().editor;
+        return editor.can_edit && editor.project.valid() && !editor.project.cuts.empty();
+    });
+    shot_and_verify("resize-800x720-slice", 800, 720);
+    animate(1000, 760, "grow on slice editor");
+    shot_and_verify("resize-1000x760-slice", 1000, 760);
+
+    checks.action([&] { gsv_tools[2].open(app); });
+    shot_and_verify("resize-1000x760-gsv-training", 1000, 760);
+    animate(900, 724, "shrink on GSV training");
+    shot_and_verify("resize-900x724-gsv-training", 900, 724);
+    animate(800, 720, "shrink GSV training to narrow");
+    shot_and_verify("resize-800x720-gsv-training", 800, 720);
+
+    // 3) 窄窗的 RVC 训练页逐帧放大回初始尺寸，再切回输出页确认预览与布局恢复。
+    checks.action([&] { rvc_tools[4].open(app); });
+    animate(1600, 960, "grow on RVC training");
+    shot_and_verify("resize-1600x960-rvc-training", 1600, 960);
+    checks.action([&] { output_tools[0].open(app); });
+    checks.until("resize restored output preview", 15, [&] {
+        return app.result() && app.clip_path == app.selected_result && app.clip.valid();
+    });
+    shot_and_verify("resize-1600x960-restored", 1600, 960);
+
+    checks.action([&] {
+        note_font();
+        const double font_drift = std::max(std::abs(sweep.max_font - sweep.base_font),
+            std::abs(sweep.min_font - sweep.base_font));
+        if (font_drift > 0.05)
+            fail(std::format("缩放全过程字号发生漂移：{:.2f}..{:.2f} px（基准 {:.2f}）",
+                sweep.min_font, sweep.max_font, sweep.base_font));
+        if (sweep.max_gap_ms > 1500.0)
+            fail(std::format("逐帧缩放出现长时间停顿：最大帧间隔 {:.1f} ms", sweep.max_gap_ms));
+        if (sweep.animation_frames != 132)
+            fail(std::format("逐帧动画步数异常：期望 132，实际 {}", sweep.animation_frames));
+        if (!client_is(sweep.hwnd, sweep.start_w, sweep.start_h))
+            fail(std::format("缩放结束后未恢复初始客户区 {}x{}", sweep.start_w, sweep.start_h));
+        std::println("[voc] resize smoothness: {} animated frames, max frame gap {:.2f} ms, font {:.2f}..{:.2f} px",
+            sweep.animation_frames, sweep.max_gap_ms, sweep.min_font, sweep.max_font);
+    });
+    return checks.run() && passed && !sweep.failed;
+}
 
 } // namespace
 
@@ -99,6 +286,8 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
         auto* window = main.get();
         return app.catalog_ready() && window && window->ready();
     });
+    if (std::getenv("VOC_GUI_RESIZE_CHECK"))
+        return run_resize_checks(checks, main, app, directory, passed);
     const float original_scale = app.cfg.font_scale;
     const float base_font = kDesignFontSize * original_scale * Mk::wg2::dpiScale();
     const float probe_scale = original_scale <= 1.2f ? original_scale * 1.25f : original_scale * 0.8f;

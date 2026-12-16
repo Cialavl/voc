@@ -308,7 +308,8 @@ void LibraryPage::draw(const Rect& r) {
 	if (!app) return;
 	DesktopApp& a = *app;
 	const float fs = metrics::fontSize();
-	const bool stacked = r.w < fs * 39.f;   // 与下方上下分栏条件一致，窄窗详情只保留核心内容
+	// 与下方上下分栏条件一致：窄窗或矮窗的横向并排也会挤压详情，改用上下分栏紧凑布局。
+	const bool stacked = r.w < fs * 39.f || r.h < fs * 28.f;
 
 	// —— 逐帧同步：字号相关几何（字体缩放后跟随）；卡片内外边距统一走 style_card ——
 	root.spacing = fs * 0.9f;
@@ -338,6 +339,8 @@ void LibraryPage::draw(const Rect& r) {
 	std::string lib_subtitle = std::to_string(a.library.voices.size()) + " 个音色 · 可用 " + std::to_string(usable);
 	listCol["libHead"_id]["libTitle"_id].subtitle = lib_subtitle;
 	apply_secondary_style(listCol["libHead"_id]["libRescan"_id], fs);
+	mk::setSizeOverrides(listCol["libHead"_id]["libRescan"_id],
+		{.fixedW = mk::metrics::textSize(listCol["libHead"_id]["libRescan"_id].label.get()).x + fs * 0.76f});
 
 	// —— 搜索框：控件编辑已由 onChange 写回 app.search_buf；这里只把外部改动反向灌回控件 ——
 	{
