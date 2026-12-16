@@ -21,6 +21,7 @@ public:
     void forget(const std::string& path);
     bool play_result(const ResultItem& item, std::string& error);
     bool playing(std::string_view path) const { return !path.empty() && source_ == path; }
+    float progress() const { return playback_.progress(); }
     bool active() const { return !source_.empty(); }
     const std::string& source() const { return source_; }
     const std::string& wave_path() const { return wave_path_; }
@@ -31,6 +32,7 @@ public:
 
 private:
     WorkspaceSettings& settings_;
+    audio::Playback playback_;
     std::string source_;
     AudioClip clip_;
     Peaks peaks_;
@@ -46,14 +48,11 @@ struct OutputHistory {
     PreviewPlayer& player;
     OutputHistory(WorkspaceSettings& prefs, PreviewPlayer& audio) : settings(prefs), player(audio) {}
 
-    std::string selected_result;
     std::size_t results_revision = 0;
     std::vector<ResultItem> results;
     void register_results(const std::vector<std::string>& paths, std::string_view module, std::string_view origin);
     void rescan_results();
-    void select_result(const std::string& path);
-    const ResultItem* result() const;
-    bool start_result_playback(std::string& error);
+    const ResultItem* find(std::string_view path) const;
     bool initial_results_loading() const { return initial_result_scan_; }
     void poll();
     void remove(std::string path);
@@ -79,6 +78,10 @@ struct VoiceCatalog {
     WorkspaceSettings& settings;
     PreviewPlayer& player;
     VoiceCatalog(WorkspaceSettings& prefs, PreviewPlayer& audio) : settings(prefs), player(audio) {}
+    // 切片和制包共用处理流水线，只有制包会写入音色库。
+    enum class Operation { Idle, Slicing, Packaging };
+    Operation operation = Operation::Idle;
+    bool packaging() const { return operation == Operation::Packaging; }
     VoiceLibrary library;
     std::size_t library_revision = 0;
     std::function<bool()> can_select_voice;

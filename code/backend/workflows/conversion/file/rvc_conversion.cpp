@@ -199,9 +199,6 @@ void RvcConversion::poll_rvc() {
         rvc.batch_failures = outcome.failures;
         rvc.out_path = outcome.out_path;
         rvc.audio_seconds = outcome.audio_seconds;
-        if (!rvc.out_path.empty()) {
-            history.select_result(rvc.out_path);
-        }
         if (outcome.cancelled) {
             rvc.phase = "已取消";
             rvc.summary = "RVC 转换已取消";

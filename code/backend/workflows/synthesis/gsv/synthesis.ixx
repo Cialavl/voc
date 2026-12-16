@@ -66,7 +66,7 @@ struct GsvSynthesis {
 private:
     void poll_gsv_cpu();
     void poll_gsv_gpu();
-    voc::compute::gsv::Request make_gsv_request() const;
+    AppConfig submitted_;  // 前端准备、设备探测和推理使用同一次提交的参数。
     TrainingJob training_job;
     inference::GsvSynthesisSession gsv_session_;
     voc::compute::gsv::Request gsv_req_;
@@ -76,7 +76,7 @@ private:
     bool probing_gpu_ = false, waiting_gsv_start_ = false;
     bool gsv_weight_reload_pending_ = false;
     struct GsvFrontendResult {
-        std::string models, frontend, warning;
+        std::string error, warning;
         bool preload = false;
     };
     tasks::Latest<GsvFrontendResult> gsv_frontend_job_;

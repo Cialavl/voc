@@ -3,7 +3,6 @@ import std;
 export import voc.workflows.conversion;
 import mkui;
 export import voc.gui.components;
-export import voc.gui.shared_page_layout_templates.form_with_results;
 export import voc.workflows.conversion.speaker_manifest;
 
 export extern "C++" {
@@ -22,7 +21,6 @@ namespace train_ui {
 using namespace Mk::ui;
 using Mk::ui::button;
 using Mk::ui::card;
-using forms::formWithResults;
 
 inline auto epochHeadUI() {
     return row("trainEpochHead"_id).children(
@@ -242,7 +240,7 @@ inline auto paramsColUI() {
 }
 
 inline auto paramsBodyUI() {
-    return formWithResults("trainParamsBody"_id, "trainParamsScroll"_id, paramsColUI(), actionsUI());
+    return column("trainParamsBody"_id).children(scroll("trainParamsScroll"_id, paramsColUI()), actionsUI());
 }
 
 inline auto layout() {
@@ -253,14 +251,11 @@ inline auto layout() {
 
 struct TrainPage {
     static constexpr int destination = screen::Training;
+    PageStatus status();
+    Monitor monitor() const;
 
 
 	std::function<void()> onConversion;
-	int device_index = 0;
-	int applied_device_index_ = -1;
-	int applied_f0_method_ = 0;
-	int dataset_mode_index = 0;
-	int applied_dataset_mode_index_ = -1;
 	int amp_mode_index = 0;              // AMP：0=自动（官方规则）/ 1=强制开 / 2=强制关
 	int applied_amp_mode_index_ = -1;
 	int stage_index = 0;
@@ -272,13 +267,19 @@ struct TrainPage {
 
     Mk::View<TrainPage> ui;
     auto layout() { return train_ui::layout(); }
-    void connect(RvcTraining& service, DialogService& files);
+    void connect(WorkspaceSettings& prefs, DialogService& files);
     void refresh();
+    void notify(const auto& signal) { service_->notify(signal); }
+    void poll(bool completed) {
+        if (completed || service_->rvc_train.running) service_->poll_rvc_train();
+    }
+    RvcTraining& service() { return *service_; }
 
 private:
-    RvcTraining* service_{};
+    std::unique_ptr<RvcTraining> service_;
+    mk::Motion progress_;
     DialogService* files_{};
-    Mk::EventSubscription ready_, active_;
+    Mk::EventSubscription ready_;
     std::unique_ptr<SpeakerManifestJob> speaker_manifest_ = std::make_unique<SpeakerManifestJob>();
     void load_defaults();
 

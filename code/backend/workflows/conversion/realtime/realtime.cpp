@@ -106,6 +106,8 @@ void RealtimeConversion::stop_realtime() {
 }
 
 void RealtimeConversion::poll_realtime() {
+    // 输入校验和设备命令共用唤醒端点，空闲时不能用设备快照覆盖上一条操作结果。
+    if (!realtime.running && !realtime_transitioning() && !realtime_host.busy()) return;
     if (starting_realtime_) {
         auto done = realtime_command_.poll();
         if (!done)

@@ -129,13 +129,13 @@
   </g>
   <g class="code purple">
     <text x="28" y="678">"sampleText"_id</text>
-    <text x="376" y="678">a.script = kSampleScript</text>
-    <text x="756" y="678">editor.setText(a.script)</text>
+    <text x="376" y="678">set_script(kSampleScript)</text>
+    <text x="756" y="678">editor.setText(script)</text>
   </g>
   <path d="M277 671H344L336 664M344 671L336 678 M670 671H724L716 664M724 671L716 678" fill="none" stroke="#6341a2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
   <g class="note">
-    <text x="28" y="711">page_studio.ixx · 第 50 行</text>
-    <text x="376" y="711">pages_studio.cpp · 第 457 行</text>
-    <text x="756" y="711">pages_studio.cpp · 第 856 行</text>
+    <text x="28" y="711">page_studio.ixx · 第 24 行</text>
+    <text x="376" y="711">pages_studio.cpp · 第 426 行</text>
+    <text x="756" y="711">pages_studio.cpp · 第 835 行</text>
   </g>
 </svg>

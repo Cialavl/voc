@@ -14,6 +14,37 @@ import voc.audio.devices;
 import voc.foundation.paths;
 
 namespace voc::ui {
+
+PageStatus RealtimePage::status() {
+    const auto& p = pal();
+    PageStatus s;
+    const RealtimeState& rt = service_->realtime;
+    if (rt.running) {
+        s.busy = true;
+        s.dot = rgba(p.accent);
+        s.text = rt.loading ? "实时变声加载中" : "实时变声运行中 · " + rt.phase;
+    } else if (rt.failed) {
+        s.dot = rgba(p.danger);
+        s.text = "实时变声失败";
+        if (!rt.error.empty()) s.text += " · " + rt.error.substr(0, rt.error.find('\n'));
+    } else if (rt.ready) {
+        s.dot = rgba(p.success);
+        s.text = "实时变声就绪";
+    } else {
+        s.text = "实时变声 · 选择设备后开始";
+    }
+    return s;
+}
+
+Monitor RealtimePage::monitor() const {
+    const auto& rt = service_->realtime;
+    return {"实时监听", rt.phase, {{
+        {"采样率", rt.sample_rate ? std::format("{} Hz", rt.sample_rate) : "待连接"},
+        {"平均推理", std::format("{:.1f} ms", rt.avg_infer_ms)},
+        {"输出延迟", std::format("{:.1f} ms", rt.output_latency_ms)}
+    }}, &service_->settings.log.log_lines, &rvc_tools[0]};
+}
+
 using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;
@@ -68,13 +99,10 @@ void RealtimePage::load_defaults() {
     applied_mode_ = mode_index_;
 }
 
-void RealtimePage::connect(RealtimeConversion& service, DialogService& files) {
-    service_ = &service;
+void RealtimePage::connect(WorkspaceSettings& prefs, DialogService& files) {
+    service_ = std::make_unique<RealtimeConversion>(prefs);
     files_ = &files;
     ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { load_defaults(); });
-    active_ = ui.events().on<ActivePage>([this](const auto& page) {
-        if (page.destination == destination) refresh();
-    });
     auto& a = *service_;
     ui.root().marginX = 0.0f;
 	ui.root().marginY = 0.0f;

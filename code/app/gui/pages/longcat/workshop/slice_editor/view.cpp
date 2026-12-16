@@ -131,14 +131,16 @@ void SliceWorkbenchPage::navigate(const TimelineInput& input) {
     }
 }
 
-SliceWorkbenchPage::Summary SliceWorkbenchPage::summary() {
-    const auto& text = root["swSheet"_id]["swControls"_id]["swStatus"_id].text.get();
+PageStatus SliceWorkbenchPage::status() {
     const auto& task = workshop.slice;
-    const bool busy = preprocess_running || asr_running || task.running || audio_loading
-        || preparing_analysis;
-    const float progress = task.running && task.total > 0 ? task.progress() : -1.f;
-    const int level = !last_error.empty() ? 3 : busy ? 0 : project.valid() && !project.cuts.empty() ? 1 : 2;
-    return {text, busy, progress, level};
+    PageStatus state;
+    state.text = root["swSheet"_id]["swControls"_id]["swStatus"_id].text.get();
+    if (state.text.empty()) state.text = "切片编辑 · 选择角色素材后开始分析";
+    state.busy = preprocess_running || asr_running || task.running || audio_loading || preparing_analysis || exporting;
+    if (task.running && task.total > 0) state.progress = task.progress();
+    state.dot = rgba(!last_error.empty() ? pal().danger :
+        project.valid() && !project.cuts.empty() ? pal().success : pal().warning);
+    return state;
 }
 
 void SliceWorkbenchPage::update() {
@@ -265,7 +267,7 @@ void SliceWorkbenchPage::update() {
             playing = false;
             playhead = play_start + play_duration;
         } else {
-            const float progress = std::clamp(playback_progress(), 0.0f, 1.0f);
+            const float progress = std::clamp(workshop.voices.player.progress(), 0.0f, 1.0f);
             playhead = play_start + play_duration * static_cast<double>(progress);
             requestFrame();
         }
@@ -279,7 +281,7 @@ void SliceWorkbenchPage::update() {
 void SliceWorkbenchPage::draw(const Rect& rect) {
     const float fs = metrics::fontSize();
     const bool compact = rect.w < fs * 46.f;
-    voc::VoiceWorkshop& a = workshop;
+    auto& a = workshop;
     root.height = rect.h;
     auto& sheet = root["swSheet"_id];
     auto& card = sheet.root;

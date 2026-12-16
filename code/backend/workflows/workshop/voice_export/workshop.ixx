@@ -31,28 +31,33 @@ struct FactoryState {
     float progress() const { return total > 0 ? static_cast<float>(done) / static_cast<float>(total) : 0.0f; }
 };
 
-
-struct VoiceWorkshop {
+struct VoiceBatch {
     WorkspaceSettings& settings;
     VoiceCatalog& voices;
     FactoryRunner factory_runner;
     FactoryState factory;
-    // 语音切片（龙猫模块）：与音色工厂共用 vocsp 流水线，slice_only 模式只输出切片
-    FactoryRunner slice_runner;
-    FactoryState slice;
     bool start_factory();
     void cancel_factory();
     void poll_factory();
+    void notify(const auto& signal) { factory_runner.set_completion_signal(signal); }
+    ~VoiceBatch() {
+        factory_runner.cancel();
+        if (factory.running) voices.operation = VoiceCatalog::Operation::Idle;
+    }
+};
+
+struct VoiceSlicing {
+    WorkspaceSettings& settings;
+    VoiceCatalog& voices;
+    FactoryRunner slice_runner;
+    FactoryState slice;
     bool start_slicing(const std::string& input, const std::string& output, vocsp::EditorInput editor);
     void cancel_slicing();
     void poll_slicing();
-    void notify(const auto& signal) {
-        factory_runner.set_completion_signal(signal);
-        slice_runner.set_completion_signal(signal);
-    }
-    ~VoiceWorkshop() {
-        factory_runner.cancel();
+    void notify(const auto& signal) { slice_runner.set_completion_signal(signal); }
+    ~VoiceSlicing() {
         slice_runner.cancel();
+        if (slice.running) voices.operation = VoiceCatalog::Operation::Idle;
     }
 };
 

@@ -88,12 +88,15 @@ void WorkspaceSettings::refresh_models() {
 }
 
 void WorkspaceSettings::poll_models(bool refresh_model_catalog) {
-    const std::string key = std::format("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-        cfg.models_dir, cfg.encoder, cfg.gsv_models, cfg.gsv_version, cfg.gsv_frontend,
-        cfg.gsv_uvr, cfg.gsv_root, cfg.rvc_root, cfg.rvc_model, cfg.whisper_model, cfg.vad_model, cfg.ctc_model,
-        cfg.gsv_training_base, cfg.rvc_index, cfg.ctc_vocab);
-    if (key != model_key_) {
-        model_key_ = key;
+    // 每帧只比较路径视图。仅在扫描输入改变时保存一份路径副本。
+    const std::array<std::string_view, 14> paths{
+        cfg.models_dir, cfg.gsv_models, cfg.gsv_frontend, cfg.gsv_uvr, cfg.gsv_root, cfg.rvc_root,
+        cfg.rvc_model, cfg.whisper_model, cfg.vad_model, cfg.ctc_model, cfg.gsv_training_base,
+        cfg.rvc_index, cfg.ctc_vocab, cfg.gsv_ref_wav};
+    if (encoder_ != cfg.encoder || gsv_version_ != cfg.gsv_version || !std::ranges::equal(paths, model_paths_)) {
+        std::ranges::copy(paths, model_paths_.begin());
+        encoder_ = cfg.encoder;
+        gsv_version_ = cfg.gsv_version;
         models = {};
         refresh_models();
     }

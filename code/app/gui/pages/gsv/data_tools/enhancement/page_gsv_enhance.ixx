@@ -6,7 +6,6 @@ import voc.gui.pages.gsv.gsv_i18n;
 import voc.tasks.tasks;
 export import gsv;
 export import voc.gui.components;
-export import voc.gui.shared_page_layout_templates.form_with_results;
 export import voc.workflows.workshop.data_job;
 
 export extern "C++" {
@@ -17,7 +16,6 @@ namespace gsv_enhance_ui {
 using namespace Mk::ui;
 using Mk::ui::button;
 using Mk::ui::card;
-using forms::formCard;
 
 inline auto modelsUI() {
     return row("enhanceModels"_id).children(
@@ -73,7 +71,7 @@ inline auto formUI() {
 }
 
 inline auto layout() {
-    return formCard("enhanceCard"_id, "enhanceScroll"_id, formUI());
+    return card("enhanceCard"_id).child(scroll("enhanceScroll"_id, formUI()));
 }
 
 } // namespace gsv_enhance_ui

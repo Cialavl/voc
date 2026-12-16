@@ -10,6 +10,25 @@ import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc::ui {
+
+PageStatus SettingsPage::status() {
+    const auto& p = pal();
+    PageStatus s;
+    s.dot = prefs.dirty_settings ? rgba(p.warning) : rgba(p.success);
+    s.text = prefs.dirty_settings ? "设置已修改 · 点击「保存设置」写入"
+        : prefs.saving() ? "正在保存设置" : "设置已保存";
+    return s;
+}
+
+Monitor SettingsPage::monitor() const {
+    const auto& cfg = prefs.cfg;
+    return {"工作区", prefs.dirty_settings ? "有未保存的更改" : prefs.saving() ? "正在保存" : "设置已保存", {{
+        {"界面缩放", std::format("{:.0f}%", cfg.font_scale * 100.f)},
+        {"龙猫模型", prefs.models.longcat.ready ? "就绪" : "待配置"},
+        {"GSV 模型", prefs.models.gsv_ready ? "就绪" : "待配置"}
+    }}, &prefs.log.log_lines, &output_tools[0]};
+}
+
 using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;
@@ -69,14 +88,15 @@ std::string model_path_text(const std::string& current, const std::string& auto_
 // ============================ 构造：静态绑定（文案 / 回调 / 指针） ============================
 
 
-void SettingsPage::init() {
-	auto& a = synthesis;
+void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
+    studio_ = &studio;
+    gsv_ = &gsv;
 	// 数值镜像初始化（cfg 是 double，控件要 float/int）
-	scale_percent = a.settings.cfg.font_scale * 100.0f;
-	min_conf = static_cast<float>(a.settings.cfg.min_confidence * 100.0);
-	vad_pad = static_cast<float>(a.settings.cfg.vad_padding);
-	vad_gap = static_cast<float>(a.settings.cfg.vad_min_gap);
-	vad_min = static_cast<float>(a.settings.cfg.vad_min_speech);
+	scale_percent = prefs.cfg.font_scale * 100.0f;
+	min_conf = static_cast<float>(prefs.cfg.min_confidence * 100.0);
+	vad_pad = static_cast<float>(prefs.cfg.vad_padding);
+	vad_gap = static_cast<float>(prefs.cfg.vad_min_gap);
+	vad_min = static_cast<float>(prefs.cfg.vad_min_speech);
 
 	root.marginX = 0.0f;
 	root.marginY = 0.0f;
@@ -88,8 +108,8 @@ void SettingsPage::init() {
 	auto& save = tabs["save"_id];
 	save.title = "保存设置";
 	save.flags = tabitemflags::Trailing;
-	save.onClick = [&a] {
-		a.settings.save_settings(true);
+	save.onClick = [this] {
+		prefs.save_settings(true);
 	};
 	tabs["tabSlice"_id].title = "声音切片";
 	tabs["tabLook"_id].title = "外观";
@@ -107,66 +127,66 @@ void SettingsPage::init() {
 		auto& rowRoot = col["rowRoot"_id];
 		rowRoot.label = "工作区";
 		rowRoot.compact = true;
-		rowRoot.valueFn = [&a] { return a.settings.cfg.root.empty() ? std::string("（未设置）") : a.settings.cfg.root; };
-		rowRoot.onOpen = [&a] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.root); };
-		rowRoot.onBrowse = [this, &a] {
-			dialogs.pick_folder([&a](const std::string& path) {
+		rowRoot.valueFn = [this] { return prefs.cfg.root.empty() ? std::string("（未设置）") : prefs.cfg.root; };
+		rowRoot.onOpen = [this] { open_path(prefs.log, prefs.feedback, prefs.cfg.root); };
+		rowRoot.onBrowse = [this] {
+			dialogs.pick_folder([this](const std::string& path) {
 				if (path.empty()) return;
-				a.settings.cfg.root = path;
-				a.settings.dirty_settings = true;
-				a.settings.feedback.toast("工作区已更新");
+				prefs.cfg.root = path;
+				prefs.dirty_settings = true;
+				prefs.feedback.toast("工作区已更新");
 			}, "选择工作区根目录");
 		};
 
 		auto& rowVoices = col["rowVoices"_id];
 		rowVoices.label = "音色库";
 		rowVoices.compact = true;
-		rowVoices.valueFn = [&a] {
-			return a.settings.cfg.voices_dir.empty() ? std::string("（未设置）") : a.settings.cfg.voices_dir;
+		rowVoices.valueFn = [this] {
+			return prefs.cfg.voices_dir.empty() ? std::string("（未设置）") : prefs.cfg.voices_dir;
 		};
-		rowVoices.onOpen = [&a] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.voices_dir); };
-		rowVoices.onBrowse = [this, &a] {
-			dialogs.pick_folder([&a](const std::string& path) {
+		rowVoices.onOpen = [this] { open_path(prefs.log, prefs.feedback, prefs.cfg.voices_dir); };
+		rowVoices.onBrowse = [this] {
+			dialogs.pick_folder([this](const std::string& path) {
 				if (path.empty()) return;
-				a.settings.cfg.voices_dir = path;
-				a.settings.dirty_settings = true;
-				a.settings.feedback.toast("音色库已更新");
-				a.voices.rescan_library();
+				prefs.cfg.voices_dir = path;
+				prefs.dirty_settings = true;
+				prefs.feedback.toast("音色库已更新");
+				voices.rescan_library();
 			}, "选择音色库目录");
 		};
 
 		auto& rowOut = col["rowOut"_id];
 		rowOut.label = "生成结果目录";
 		rowOut.compact = true;
-		rowOut.valueFn = [&a] {
-			return a.settings.cfg.output_dir.empty() ? std::string("（未设置）") : a.settings.cfg.output_dir;
+		rowOut.valueFn = [this] {
+			return prefs.cfg.output_dir.empty() ? std::string("（未设置）") : prefs.cfg.output_dir;
 		};
-		rowOut.onOpen = [&a] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.output_dir); };
-		rowOut.onBrowse = [this, &a] {
-			dialogs.pick_folder([&a](const std::string& path) {
+		rowOut.onOpen = [this] { open_path(prefs.log, prefs.feedback, prefs.cfg.output_dir); };
+		rowOut.onBrowse = [this] {
+			dialogs.pick_folder([this](const std::string& path) {
 				if (path.empty()) return;
-				a.settings.cfg.output_dir = path;
-				a.settings.dirty_settings = true;
-				a.settings.feedback.toast("生成结果目录已更新");
-				a.history.rescan_results();
+				prefs.cfg.output_dir = path;
+				prefs.dirty_settings = true;
+				prefs.feedback.toast("生成结果目录已更新");
+				history.rescan_results();
 			}, "选择生成结果目录");
 		};
 
 		auto& rowCfg = col["rowCfg"_id];
 		rowCfg.label = "设置文件";
 		rowCfg.compact = true;
-		rowCfg.valueFn = [&a] { return a.settings.cfg.settings_path(); };
-		rowCfg.onOpen = [&a] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.settings_path()); };
+		rowCfg.valueFn = [this] { return prefs.cfg.settings_path(); };
+		rowCfg.onOpen = [this] { open_path(prefs.log, prefs.feedback, prefs.cfg.settings_path()); };
 		rowCfg.showBrowse = false;
 
 		setStretch(col["pathsFill"_id], 1.0f);
 		setStretch(col["pathsActions"_id]["actionsGrow"_id], 1.0f);
 
 		auto& rescan = col["pathsActions"_id]["rescan"_id];
-		rescan.onClick([&a] {
-			a.voices.rescan_library();
-			a.history.rescan_results();
-			a.settings.feedback.toast("音色库与生成记录已重新扫描");
+		rescan.onClick([this] {
+			voices.rescan_library();
+			history.rescan_results();
+			prefs.feedback.toast("音色库与生成记录已重新扫描");
 		});
 
 		auto& tip = col["pathsTip"_id];
@@ -199,72 +219,74 @@ void SettingsPage::init() {
 		setStretch(title["heading"_id], 1.f);
 		setVisible(title["titleGrow"_id], false);
 		auto& restore = title["restore"_id];
-		restore.onClick([this, &a] {
-			auto& c = a.settings.cfg;
+		restore.onClick([this] {
+			auto& c = prefs.cfg;
+            const auto& automatic = prefs.models.automatic;
+            if (automatic.root.empty() || automatic.gsv_version != c.gsv_version) return;
 			switch (business) {
 			case Clone:
-				if (a.editing_locked()) return;
-				if (const auto dir = AppConfig::auto_models_dir(); dir != c.models_dir) {
+				if (studio_->editing_locked()) return;
+				if (const auto dir = automatic.models_dir; dir != c.models_dir) {
 					c.models_dir = dir;
-					a.invalidate_engine("模型目录已恢复自动");
+					studio_->invalidate_engine("模型目录已恢复自动");
 				}
 				break;
 			case Synthesis:
-				c.gsv_models = AppConfig::auto_gsv_models(c.gsv_version);
-				c.gsv_frontend = AppConfig::auto_gsv_frontend();
-				c.gsv_training_base = AppConfig::auto_gsv_training_base();
+				c.gsv_models = automatic.gsv_models;
+				c.gsv_frontend = automatic.gsv_frontend;
+				c.gsv_training_base = automatic.gsv_training_base;
 				break;
 			case Conversion:
-				c.rvc_root = AppConfig::auto_rvc_root();
-				c.rvc_model = AppConfig::auto_rvc_model();
-				c.rvc_index = AppConfig::auto_rvc_index();
+				c.rvc_root = automatic.rvc_root;
+				c.rvc_model = automatic.rvc_model;
+				c.rvc_index = automatic.rvc_index;
 				break;
 			case Recognition:
-				c.whisper_model = AppConfig::auto_whisper_model();
-				c.vad_model = AppConfig::auto_vad_model();
-				c.ctc_model = AppConfig::auto_ctc_model();
-				c.ctc_vocab = AppConfig::auto_ctc_vocab();
+				c.whisper_model = automatic.whisper_model;
+				c.vad_model = automatic.vad_model;
+				c.ctc_model = automatic.ctc_model;
+				c.ctc_vocab = automatic.ctc_vocab;
 				break;
-			case Enhancement: c.gsv_uvr = AppConfig::auto_gsv_uvr(); break;
+			case Enhancement: c.gsv_uvr = automatic.gsv_uvr; break;
 			default: return;
 			}
-			a.settings.dirty_settings = true;
-			a.settings.feedback.toast(std::string(kBusinesses[business]) + "的模型路径已恢复自动查找");
+			prefs.dirty_settings = true;
+			prefs.feedback.toast(std::string(kBusinesses[business]) + "的模型路径已恢复自动查找");
 		});
 		auto& summary = col["summary"_id];
 		setStretch(summary["statusGrow"_id], 1.f);
 		summary["details"_id].onClick([this] { expanded[business] = !expanded[business]; });
-		col["modelsBar"_id].fractionFn = [&a] { return a.engine.progress; };
+		col["modelsBar"_id].fractionFn = [this] { return studio_->engine.progress; };
 		auto& actions = col["modelsActions"_id];
 		setStretch(actions["actionGrow"_id], 1.f);
 		auto& rescan = actions["modelRescan"_id];
-		rescan.onClick([&a] { a.settings.refresh_models(); a.settings.feedback.toast("正在扫描模型目录"); });
-		actions["modelLoad"_id].onClick([&a] {
-			if (!a.can_load()) return;
-			if (a.engine.ready()) a.reload_engine();
-			else a.load_engine();
+		rescan.onClick([this] { prefs.refresh_models(); prefs.feedback.toast("正在扫描模型目录"); });
+		actions["modelLoad"_id].onClick([this] {
+			if (!studio_->can_load()) return;
+			if (studio_->engine.ready()) studio_->reload_engine();
+			else studio_->load_engine();
 		});
 		auto& unload = actions["modelUnload"_id];
-		unload.onClick([&a] { a.unload_engine(); });
+		unload.onClick([this] { studio_->unload_engine(); });
 
-		const auto bind_folder = [this, &a](auto& row, const char* label, std::string AppConfig::*field,
+		const auto bind_folder = [this](auto& row, const char* label, std::string AppConfig::*field,
 			const char* toast_text, bool reload_engine) {
 			row.label = label;
 			row.compact = true;
-			row.valueFn = [&a, field] { return model_path_text(a.settings.cfg.*field, a.settings.models.automatic.*field); };
-			row.onOpen = [&a, field] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.*field); };
-			row.onBrowse = [this, &a, field, toast_text, reload_engine, label] {
-				dialogs.pick_folder([&a, field, toast_text, reload_engine](const std::string& path) {
+			row.valueFn = [this, field] { return model_path_text(prefs.cfg.*field, prefs.models.automatic.*field); };
+			row.onOpen = [this, field] { open_path(prefs.log, prefs.feedback, prefs.cfg.*field); };
+			row.onBrowse = [this, field, toast_text, reload_engine, label] {
+				dialogs.pick_folder([this, field, toast_text, reload_engine](const std::string& path) {
 					if (path.empty()) return;
-					if (reload_engine && a.editing_locked()) {
-						a.settings.feedback.toast("请等当前任务结束后再修改模型目录");
+					if (reload_engine && studio_->editing_locked()) {
+						prefs.feedback.toast("请等当前任务结束后再修改模型目录");
 						return;
 					}
-					if (a.settings.cfg.*field == path) return;
-					a.settings.cfg.*field = path;
-					a.settings.dirty_settings = true;
-					if (reload_engine) a.invalidate_engine("模型路径已修改");
-					a.settings.feedback.toast(std::string(toast_text) + "；记得保存设置");
+					if (prefs.cfg.*field == path) return;
+					prefs.cfg.*field = path;
+					prefs.dirty_settings = true;
+					if (reload_engine) studio_->invalidate_engine("模型路径已修改");
+					prefs.feedback.toast(std::string(toast_text) + "；记得保存设置");
 				}, label);
 			};
 		};
@@ -281,18 +303,18 @@ void SettingsPage::init() {
 		bind_folder(col["mlRowRvcRoot"_id], "RVC 包根目录（assets）", &AppConfig::rvc_root,
 			"RVC 包根目录已更新", false);
 
-		const auto bind_file = [this, &a](auto& row, const char* label, std::string AppConfig::*field,
+		const auto bind_file = [this](auto& row, const char* label, std::string AppConfig::*field,
 			const char* filter, const char* toast_text) {
 			row.label = label;
 			row.compact = true;
-			row.valueFn = [&a, field] { return model_path_text(a.settings.cfg.*field, a.settings.models.automatic.*field); };
-			row.onOpen = [&a, field] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.*field); };
-			row.onBrowse = [this, &a, field, filter, toast_text, label] {
-				dialogs.pick_file([&a, field, toast_text](const std::string& path) {
+			row.valueFn = [this, field] { return model_path_text(prefs.cfg.*field, prefs.models.automatic.*field); };
+			row.onOpen = [this, field] { open_path(prefs.log, prefs.feedback, prefs.cfg.*field); };
+			row.onBrowse = [this, field, filter, toast_text, label] {
+				dialogs.pick_file([this, field, toast_text](const std::string& path) {
 					if (path.empty()) return;
-					a.settings.cfg.*field = path;
-					a.settings.dirty_settings = true;
-					a.settings.feedback.toast(std::string(toast_text) + "；记得保存设置");
+					prefs.cfg.*field = path;
+					prefs.dirty_settings = true;
+					prefs.feedback.toast(std::string(toast_text) + "；记得保存设置");
 				}, label, {{"模型文件", filter}, {"所有文件", "*.*"}});
 			};
 		};
@@ -303,55 +325,55 @@ void SettingsPage::init() {
 
 		auto& denoise = col["denoise"_id];
 		denoise.label = "FRCRN 降噪权重（自动）";
-		denoise.valueFn = [&a] { return a.settings.models.denoise.empty() ? std::string("未找到") : a.settings.models.denoise; };
+		denoise.valueFn = [this] { return prefs.models.denoise.empty() ? std::string("未找到") : prefs.models.denoise; };
 		denoise.showBrowse = false;
-		denoise.onOpen = [&a] { open_path(a.settings.log, a.settings.feedback, a.settings.models.denoise); };
+		denoise.onOpen = [this] { open_path(prefs.log, prefs.feedback, prefs.models.denoise); };
 		auto& whisper = col["sliceWhisper"_id];
 		whisper.label = "语音识别模型（ggml-*.bin）";
 		whisper.compact = true;
-		whisper.valueFn = [&a] {
-			return a.settings.cfg.whisper_model.empty() ? std::string("（未设置：用启发式切分）") : a.settings.cfg.whisper_model;
+		whisper.valueFn = [this] {
+			return prefs.cfg.whisper_model.empty() ? std::string("（未设置：用启发式切分）") : prefs.cfg.whisper_model;
 		};
-		whisper.onOpen = [&a] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.whisper_model); };
-		whisper.onBrowse = [this, &a] {
-			dialogs.pick_file([&a](const std::string& path) {
+		whisper.onOpen = [this] { open_path(prefs.log, prefs.feedback, prefs.cfg.whisper_model); };
+		whisper.onBrowse = [this] {
+			dialogs.pick_file([this](const std::string& path) {
 				if (path.empty()) return;
-				a.settings.cfg.whisper_model = path;
-				a.settings.dirty_settings = true;
-				a.settings.feedback.toast("语音识别模型已更新");
+				prefs.cfg.whisper_model = path;
+				prefs.dirty_settings = true;
+				prefs.feedback.toast("语音识别模型已更新");
 			}, "选择 whisper 模型", {{"whisper 模型", "*.bin"}, {"所有文件", "*.*"}});
 		};
 
 		auto& vad = col["sliceVad"_id];
 		vad.label = "人声检测模型（silero_vad.jit）";
 		vad.compact = true;
-		vad.valueFn = [&a] {
-			return a.settings.cfg.vad_model.empty() ? std::string("（未设置：用能量法）") : a.settings.cfg.vad_model;
+		vad.valueFn = [this] {
+			return prefs.cfg.vad_model.empty() ? std::string("（未设置：用能量法）") : prefs.cfg.vad_model;
 		};
-		vad.onOpen = [&a] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.vad_model); };
-		vad.onBrowse = [this, &a] {
-			dialogs.pick_file([&a](const std::string& path) {
+		vad.onOpen = [this] { open_path(prefs.log, prefs.feedback, prefs.cfg.vad_model); };
+		vad.onBrowse = [this] {
+			dialogs.pick_file([this](const std::string& path) {
 				if (path.empty()) return;
-				a.settings.cfg.vad_model = path;
-				a.settings.dirty_settings = true;
-				a.settings.feedback.toast("人声检测模型已更新");
+				prefs.cfg.vad_model = path;
+				prefs.dirty_settings = true;
+				prefs.feedback.toast("人声检测模型已更新");
 			}, "选择 Silero VAD 模型", {{"Silero VAD 模型", "*.jit"}, {"所有文件", "*.*"}});
 		};
 
 		auto& ctc = col["sliceCtc"_id];
 		ctc.label = "边界精修模型（wav2vec2 *.pt）";
 		ctc.compact = true;
-		ctc.valueFn = [&a] {
-			return a.settings.cfg.ctc_model.empty() ? std::string("（未设置：不精修切点）") : a.settings.cfg.ctc_model;
+		ctc.valueFn = [this] {
+			return prefs.cfg.ctc_model.empty() ? std::string("（未设置：不精修切点）") : prefs.cfg.ctc_model;
 		};
-		ctc.onOpen = [&a] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.ctc_model); };
-		ctc.onBrowse = [this, &a] {
-			dialogs.pick_file([&a](const std::string& path) {
+		ctc.onOpen = [this] { open_path(prefs.log, prefs.feedback, prefs.cfg.ctc_model); };
+		ctc.onBrowse = [this] {
+			dialogs.pick_file([this](const std::string& path) {
 				if (path.empty()) return;
-				a.settings.cfg.ctc_model = path;
-				a.settings.dirty_settings = true;
-				a.settings.cfg.ctc_vocab = path_join(path_parent(path), "vocab.json");
-				a.settings.feedback.toast(path_exists(a.settings.cfg.ctc_vocab) ? "边界精修模型已更新" : "已选模型，但同目录没有 vocab.json");
+				prefs.cfg.ctc_model = path;
+				prefs.dirty_settings = true;
+				prefs.cfg.ctc_vocab = path_join(path_parent(path), "vocab.json");
+				prefs.feedback.toast(path_exists(prefs.cfg.ctc_vocab) ? "边界精修模型已更新" : "已选模型，但同目录没有 vocab.json");
 			}, "选择 CTC 对齐模型", {{"TorchScript 模型", "*.pt"}, {"所有文件", "*.*"}});
 		};
 
@@ -373,10 +395,10 @@ void SettingsPage::init() {
 		auto& presetRow = col["slicePresetRow"_id];
 		presetRow["slicePresetLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		setStretch(presetRow["slicePresetGrow"_id], 1.0f);
-		auto apply = [&a](const char* preset) {
-			AppConfig::apply_slice_preset(a.settings.cfg, preset);
-			a.settings.dirty_settings = true;
-			a.settings.feedback.toast(std::string("切片预设：") + AppConfig::slice_preset_label(a.settings.cfg.slice_preset));
+		auto apply = [this](const char* preset) {
+			AppConfig::apply_slice_preset(prefs.cfg, preset);
+			prefs.dirty_settings = true;
+			prefs.feedback.toast(std::string("切片预设：") + AppConfig::slice_preset_label(prefs.cfg.slice_preset));
 		};
 		presetRow["sliceQuick"_id].onClick([apply] { apply("quick"); });
 		presetRow["sliceStd"_id].onClick([apply] { apply("standard"); });
@@ -401,11 +423,11 @@ void SettingsPage::init() {
 		conf.mn = 0.0f;
 		conf.mx = 100.0f;
 		conf.format = "%.0f%%";
-		conf.onChange = [this, &a](float v) {
+		conf.onChange = [this](float v) {
 			min_conf = v;
-			a.settings.cfg.min_confidence = static_cast<double>(v) / 100.0;
-			a.settings.cfg.slice_preset = "custom";
-			a.settings.dirty_settings = true;
+			prefs.cfg.min_confidence = static_cast<double>(v) / 100.0;
+			prefs.cfg.slice_preset = "custom";
+			prefs.dirty_settings = true;
 		};
 		col["confHint"_id].text =
 			"低于门槛的片段进「待复核」、不会直接入库；调低会多收但可能夹带杂音（推荐 30%）。";
@@ -415,30 +437,30 @@ void SettingsPage::init() {
 		setStretch(toggles["sliceToggleGrow"_id], 1.0f);
 		auto& segAsr = toggles["segAsr"_id];
 		segAsr.name = "逐段识别台词";
-		segAsr.checked = &a.settings.cfg.segment_asr;
-		segAsr.onChange = [&a](bool v) {
-			a.settings.cfg.segment_asr = v;
-			a.settings.cfg.slice_preset = "custom";
-			a.settings.dirty_settings = true;
-			a.settings.feedback.toast(v ? "文本证据：逐段识别（更准、稍慢）" : "文本证据：整段切片（更快、较差）");
+		segAsr.checked = &prefs.cfg.segment_asr;
+		segAsr.onChange = [this](bool v) {
+			prefs.cfg.segment_asr = v;
+			prefs.cfg.slice_preset = "custom";
+			prefs.dirty_settings = true;
+			prefs.feedback.toast(v ? "文本证据：逐段识别（更准、稍慢）" : "文本证据：整段切片（更快、较差）");
 		};
 		auto& recover = toggles["recover"_id];
 		recover.name = "自动找回漏句";
-		recover.checked = &a.settings.cfg.recover_missed;
-		recover.onChange = [&a](bool v) {
-			a.settings.cfg.recover_missed = v;
-			a.settings.cfg.slice_preset = "custom";
-			a.settings.dirty_settings = true;
-			a.settings.feedback.toast(v ? "已开启：把漏掉的台词找回来" : "已关闭：不找回漏句");
+		recover.checked = &prefs.cfg.recover_missed;
+		recover.onChange = [this](bool v) {
+			prefs.cfg.recover_missed = v;
+			prefs.cfg.slice_preset = "custom";
+			prefs.dirty_settings = true;
+			prefs.feedback.toast(v ? "已开启：把漏掉的台词找回来" : "已关闭：不找回漏句");
 		};
 		auto& strict = toggles["strict"_id];
 		strict.name = "只保留高置信片段";
-		strict.checked = &a.settings.cfg.strict_quality;
-		strict.onChange = [&a](bool v) {
-			a.settings.cfg.strict_quality = v;
-			a.settings.cfg.slice_preset = "custom";
-			a.settings.dirty_settings = true;
-			a.settings.feedback.toast(v ? "开启：只收高置信片段（数量会减少）" : "关闭：待复核片段也保留");
+		strict.checked = &prefs.cfg.strict_quality;
+		strict.onChange = [this](bool v) {
+			prefs.cfg.strict_quality = v;
+			prefs.cfg.slice_preset = "custom";
+			prefs.dirty_settings = true;
+			prefs.feedback.toast(v ? "开启：只收高置信片段（数量会减少）" : "关闭：待复核片段也保留");
 		};
 		col["toggleHint"_id].text =
 			"逐段识别更准但更慢；找回漏句能补回漏掉的台词；严格模式只收最可靠的片段。";
@@ -452,10 +474,10 @@ void SettingsPage::init() {
 		auto& vadPresetRow = advCol["vadPresetRow"_id];
 		vadPresetRow["vadPresetLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		setStretch(vadPresetRow["vadPresetGrow"_id], 1.0f);
-		auto apply_vad = [&a](const char* preset) {
-			AppConfig::apply_vad_preset(a.settings.cfg, preset);
-			a.settings.dirty_settings = true;
-			a.settings.feedback.toast(std::string("语音段预设：") + AppConfig::vad_preset_label(a.settings.cfg.vad_preset));
+		auto apply_vad = [this](const char* preset) {
+			AppConfig::apply_vad_preset(prefs.cfg, preset);
+			prefs.dirty_settings = true;
+			prefs.feedback.toast(std::string("语音段预设：") + AppConfig::vad_preset_label(prefs.cfg.vad_preset));
 		};
 		vadPresetRow["vadPresetLoose"_id].onClick([apply_vad] { apply_vad("loose"); });
 		vadPresetRow["vadPresetStd"_id].onClick([apply_vad] { apply_vad("standard"); });
@@ -470,11 +492,11 @@ void SettingsPage::init() {
 		pad.mn = 0.0f;
 		pad.mx = 0.20f;
 		pad.format = "留白 %.2f";
-		pad.onChange = [this, &a](float v) {
+		pad.onChange = [this](float v) {
 			vad_pad = v;
-			a.settings.cfg.vad_padding = v;
-			a.settings.cfg.vad_preset = "custom";
-			a.settings.dirty_settings = true;
+			prefs.cfg.vad_padding = v;
+			prefs.cfg.vad_preset = "custom";
+			prefs.dirty_settings = true;
 		};
 		auto& gap = vadRow["vadGap"_id];
 		gap.value = &vad_gap;
@@ -482,11 +504,11 @@ void SettingsPage::init() {
 		gap.mn = 0.0f;
 		gap.mx = 1.0f;
 		gap.format = "合并 %.2f";
-		gap.onChange = [this, &a](float v) {
+		gap.onChange = [this](float v) {
 			vad_gap = v;
-			a.settings.cfg.vad_min_gap = v;
-			a.settings.cfg.vad_preset = "custom";
-			a.settings.dirty_settings = true;
+			prefs.cfg.vad_min_gap = v;
+			prefs.cfg.vad_preset = "custom";
+			prefs.dirty_settings = true;
 		};
 		auto& minSpeech = vadRow["vadMin"_id];
 		minSpeech.value = &vad_min;
@@ -494,11 +516,11 @@ void SettingsPage::init() {
 		minSpeech.mn = 0.05f;
 		minSpeech.mx = 1.0f;
 		minSpeech.format = "最短 %.2f";
-		minSpeech.onChange = [this, &a](float v) {
+		minSpeech.onChange = [this](float v) {
 			vad_min = v;
-			a.settings.cfg.vad_min_speech = v;
-			a.settings.cfg.vad_preset = "custom";
-			a.settings.dirty_settings = true;
+			prefs.cfg.vad_min_speech = v;
+			prefs.cfg.vad_preset = "custom";
+			prefs.dirty_settings = true;
 		};
 		advCol["vadHint"_id].text =
 			"留白：每句两端多留一点气声；合并：短于此的停顿算同一句；最短：太短的片段丢弃。";
@@ -508,16 +530,16 @@ void SettingsPage::init() {
 		auto& engineRow = advCol["engineRow"_id];
 		setStretch(engineRow["engineGrow"_id], 1.0f);
 		auto& engineStd = engineRow["engineStd"_id];
-		engineStd.onClick([&a] {
-			a.settings.cfg.aligner = "v5";
-			a.settings.dirty_settings = true;
-			a.settings.feedback.toast("切片引擎：标准");
+		engineStd.onClick([this] {
+			prefs.cfg.aligner = "v5";
+			prefs.dirty_settings = true;
+			prefs.feedback.toast("切片引擎：标准");
 		});
 		auto& engineCompat = engineRow["engineCompat"_id];
-		engineCompat.onClick([&a] {
-			a.settings.cfg.aligner = "v4";
-			a.settings.dirty_settings = true;
-			a.settings.feedback.toast("切片引擎：兼容旧版");
+		engineCompat.onClick([this] {
+			prefs.cfg.aligner = "v4";
+			prefs.dirty_settings = true;
+			prefs.feedback.toast("切片引擎：兼容旧版");
 		});
 		advCol["engineHint"_id].textColor = mk::ColorSlot::TextDisabled;
 
@@ -538,14 +560,18 @@ void SettingsPage::init() {
 		auto& themeRow = col["themeRow"_id];
 		setStretch(themeRow["themeGrow"_id], 1.0f);
 		auto& dark = themeRow["themeDark"_id];
-		dark.onClick([&a] {
-			a.settings.cfg.light_theme = false;
-			a.settings.feedback.toast("已切换到暗夜主题");
+		dark.onClick([this] {
+			if (!prefs.cfg.light_theme) return;
+            prefs.cfg.light_theme = false;
+            prefs.dirty_settings = true;
+			prefs.feedback.toast("已切换到暗夜主题");
 		});
 		auto& light = themeRow["themeLight"_id];
-		light.onClick([&a] {
-			a.settings.cfg.light_theme = true;
-			a.settings.feedback.toast("已切换到晨光主题");
+		light.onClick([this] {
+			if (prefs.cfg.light_theme) return;
+            prefs.cfg.light_theme = true;
+            prefs.dirty_settings = true;
+			prefs.feedback.toast("已切换到晨光主题");
 		});
 
 		col["scaleInfo"_id].key = "界面缩放";
@@ -555,9 +581,10 @@ void SettingsPage::init() {
 		slider.mx = 130.0f;
 		slider.format = "%.0f%%";
 		slider.hideValue = true;
-		slider.onChange = [this, &a](float percent) {
+		slider.onChange = [this](float percent) {
 			scale_percent = percent;
-			a.settings.cfg.font_scale = percent / 100.0f;
+			prefs.cfg.font_scale = percent / 100.0f;
+            prefs.dirty_settings = true;
 		};
 		col["scaleHint"_id].textColor = mk::ColorSlot::TextDisabled;
 		setStretch(col["lookFill"_id], 1.0f);
@@ -586,8 +613,8 @@ void SettingsPage::init() {
 		auto& cfgRow = col["abCfg"_id];
 		cfgRow.label = "设置文件";
 		cfgRow.compact = true;
-		cfgRow.valueFn = [&a] { return a.settings.cfg.settings_path(); };
-		cfgRow.onOpen = [&a] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.settings_path()); };
+		cfgRow.valueFn = [this] { return prefs.cfg.settings_path(); };
+		cfgRow.onOpen = [this] { open_path(prefs.log, prefs.feedback, prefs.cfg.settings_path()); };
 		cfgRow.showBrowse = false;
 		setStretch(col["aboutFill"_id], 1.0f);
 
@@ -595,49 +622,54 @@ void SettingsPage::init() {
 		setStretch(col["aboutBtns2"_id]["aboutGrow2"_id], 1.0f);
 
 		auto& docs = col["aboutBtns1"_id]["docs"_id];
-		docs.onClick([&a] { open_path(a.settings.log, a.settings.feedback, path_join(a.settings.cfg.root, "docs")); });
+		docs.onClick([this] { open_path(prefs.log, prefs.feedback, path_join(prefs.cfg.root, "docs")); });
 		auto& rootDir = col["aboutBtns1"_id]["rootDir"_id];
-		rootDir.onClick([&a] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.root); });
+		rootDir.onClick([this] { open_path(prefs.log, prefs.feedback, prefs.cfg.root); });
 
 		auto& reset = col["aboutBtns2"_id]["reset"_id];
-		reset.onClick([&a] {
-			const AppConfig d = AppConfig::defaults();
-			a.settings.cfg.root = d.root;
-			a.settings.cfg.models_dir = d.models_dir;
-			a.settings.cfg.voices_dir = d.voices_dir;
-			a.settings.cfg.output_dir = d.output_dir;
-			a.settings.cfg.gsv_models = d.gsv_models;
-			a.settings.cfg.gsv_frontend = d.gsv_frontend;
-			a.settings.cfg.gsv_uvr = d.gsv_uvr;
-			a.settings.cfg.gsv_training_base = d.gsv_training_base;
-			a.settings.cfg.rvc_root = d.rvc_root;
-			a.settings.cfg.rvc_model = d.rvc_model;
-			a.settings.cfg.rvc_index = d.rvc_index;
-			a.settings.cfg.whisper_model = d.whisper_model;
-			a.settings.cfg.vad_model = d.vad_model;
-			a.settings.cfg.ctc_model = d.ctc_model;
-			a.settings.cfg.ctc_vocab = d.ctc_vocab;
-			a.settings.cfg.steps = d.steps;
-			a.settings.cfg.guidance = d.guidance;
-			a.settings.cfg.method = d.method;
-			AppConfig::apply_slice_preset(a.settings.cfg, "standard");
-			AppConfig::apply_gen_preset(a.settings.cfg, "standard");
-			a.voices.rescan_library();
-			a.history.rescan_results();
-			a.settings.feedback.toast("已恢复默认路径与参数");
+		reset.onClick([this] {
+			const auto& d = prefs.models.automatic;
+            if (d.root.empty() || d.gsv_version != prefs.cfg.gsv_version) {
+                prefs.feedback.toast("正在查找默认路径，请稍后重试");
+                return;
+            }
+            if (studio_->editing_locked() || studio_->engine.loading() || gsv_->active()) {
+                prefs.feedback.toast("请等待当前任务结束后再恢复默认设置");
+                return;
+            }
+            const bool changed = prefs.cfg.models_dir != d.models_dir;
+			prefs.cfg.root = d.root;
+			prefs.cfg.models_dir = d.models_dir;
+			prefs.cfg.voices_dir = d.voices_dir;
+			prefs.cfg.output_dir = d.output_dir;
+			prefs.cfg.gsv_models = d.gsv_models;
+			prefs.cfg.gsv_frontend = d.gsv_frontend;
+			prefs.cfg.gsv_uvr = d.gsv_uvr;
+			prefs.cfg.gsv_training_base = d.gsv_training_base;
+			prefs.cfg.rvc_root = d.rvc_root;
+			prefs.cfg.rvc_model = d.rvc_model;
+			prefs.cfg.rvc_index = d.rvc_index;
+			prefs.cfg.whisper_model = d.whisper_model;
+			prefs.cfg.vad_model = d.vad_model;
+			prefs.cfg.ctc_model = d.ctc_model;
+			prefs.cfg.ctc_vocab = d.ctc_vocab;
+			AppConfig::apply_slice_preset(prefs.cfg, "standard");
+			AppConfig::apply_gen_preset(prefs.cfg, "standard");
+            prefs.dirty_settings = true;
+            if (changed) studio_->invalidate_engine("已恢复默认模型路径");
+			voices.rescan_library();
+			history.rescan_results();
+			prefs.feedback.toast("已恢复默认路径与参数");
 		});
 		auto& quit = col["aboutBtns2"_id]["quit"_id];
 		quit.onClick([this] { onQuit(); });
 	}
-
-	// 保留原有冒烟入口，按可见页签编号定位。
 
 }
 
 // ============================ 绘制（逐帧同步 + 布局） ============================
 
 void SettingsPage::draw(const Rect& r) {
-	voc::LongCat& a = synthesis;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
@@ -705,13 +737,13 @@ void SettingsPage::draw(const Rect& r) {
 
 	const int group = business;
 	auto& col = modelLoadCard["modelLoadCol"_id];
-	const auto& catalog = a.settings.models;
+	const auto& catalog = prefs.models;
 	const auto& model = catalog.longcat;
-	const auto& cfg = a.settings.cfg;
+	const auto& cfg = prefs.cfg;
 	const bool clone = group == Clone, gsv = group == Synthesis, rvc = group == Conversion;
 	const bool asr = group == Recognition, enhance = group == Enhancement;
-	const bool busy = a.editing_locked() || a.engine.loading();
-	const bool can_edit = clone ? !busy : gsv ? !gsv_state.active() : true;
+	const bool busy = studio_->editing_locked() || studio_->engine.loading();
+	const bool can_edit = clone ? !busy : gsv ? !gsv_->active() : true;
 	auto& title = col["modelTitle"_id];
 	auto& head = title["heading"_id];
 	constexpr const char* titles[] = {"龙猫 LongCat 3.5B", "GPT-SoVITS", "RVC 变声", "识别与切片", "音频增强"};
@@ -719,7 +751,7 @@ void SettingsPage::draw(const Rect& r) {
 		"切片工作台 · 语音识别、人声检测与边界精修", "切片预处理 · 分离与降噪分别选择设备"};
 	head.title = titles[group];
 	head.subtitle = subtitles[group];
-	setEnabled(title["restore"_id], can_edit);
+	setEnabled(title["restore"_id], can_edit && !prefs.models.automatic.root.empty());
 	auto path = [&](auto& row, bool show) {
 		setVisible(row, show);
 		row.compact = r.w >= fs * 55.f;
@@ -835,27 +867,27 @@ void SettingsPage::draw(const Rect& r) {
 	auto& hint = col["hint"_id];
 	set_text_color(hint, p.text_muted);
 	if (clone) {
-		const auto* voice = a.voices.voice();
-		if (a.engine.loading()) hint.text = "正在加载 · " + a.engine.stage_text;
-		else if (a.engine.failed()) hint.text = "加载失败 · " + a.engine.error;
+		const auto* voice = voices.voice();
+		if (studio_->engine.loading()) hint.text = "正在加载 · " + studio_->engine.stage_text;
+		else if (studio_->engine.failed()) hint.text = "加载失败 · " + studio_->engine.error;
 		else if (!model.issues.empty()) hint.text = model.issues.front();
 		else if (!voice || !voice->usable()) hint.text = "请在声音克隆页选择可用音色";
-		else hint.text = std::string(a.engine_loaded_current() ? "已加载" : "未加载") + "  ·  当前音色  " + voice->name;
-		if (a.engine.failed() || !model.issues.empty()) set_text_color(hint, p.danger);
+		else hint.text = std::string(studio_->engine_loaded_current() ? "已加载" : "未加载") + "  ·  当前音色  " + voice->name;
+		if (studio_->engine.failed() || !model.issues.empty()) set_text_color(hint, p.danger);
 	} else if (gsv) hint.text = "微调底模 · " + state(cfg.gsv_training_base) + "    文本前端 · " + state(cfg.gsv_frontend);
 	else if (rvc) hint.text = cfg.rvc_device == 3 ? "DirectML 部分环节需要配套 ONNX 文件" :
 		"检索索引（可选） · " + state(cfg.rvc_index);
 	else if (asr) hint.text = "CTC 词表 vocab.json · " + state(cfg.ctc_vocab);
 	else hint.text = "自动模式优先使用 GPU，失败时回退 CPU。";
-	setVisible(col["modelsBar"_id], clone && a.engine.loading());
+	setVisible(col["modelsBar"_id], clone && studio_->engine.loading());
 	auto& actions = col["modelsActions"_id];
 	auto& load = actions["modelLoad"_id];
 	auto& unload = actions["modelUnload"_id];
 	setVisible(load, clone);
 	setVisible(unload, clone);
-	setEnabled(load, a.can_load());
-	setEnabled(unload, a.can_unload());
-	load.label = a.engine.ready() ? "重新加载" : "加载模型";
+	setEnabled(load, studio_->can_load());
+	setEnabled(unload, studio_->can_unload());
+	load.label = studio_->engine.ready() ? "重新加载" : "加载模型";
 	apply_button_style(load, style_primary(p, fs), fs);
 	apply_button_style(unload, style_secondary(p, fs), fs);
 	apply_button_style(actions["modelRescan"_id], style_secondary(p, fs), fs);
@@ -867,43 +899,43 @@ void SettingsPage::draw(const Rect& r) {
 		const auto style_preset = [&](auto& btn, bool active) {
 			apply_button_style(btn, style_toggle(p, fs, active), fs);
 		};
-		style_preset(presetRow["sliceQuick"_id], a.settings.cfg.slice_preset == "quick");
-		style_preset(presetRow["sliceStd"_id], a.settings.cfg.slice_preset == "standard");
-		style_preset(presetRow["sliceHigh"_id], a.settings.cfg.slice_preset == "high");
+		style_preset(presetRow["sliceQuick"_id], prefs.cfg.slice_preset == "quick");
+		style_preset(presetRow["sliceStd"_id], prefs.cfg.slice_preset == "standard");
+		style_preset(presetRow["sliceHigh"_id], prefs.cfg.slice_preset == "high");
 		sliceCol["slicePresetHint"_id].text = std::string("当前：")
-			+ (a.settings.cfg.slice_preset == "custom" ? "自定义" : AppConfig::slice_preset_label(a.settings.cfg.slice_preset));
+			+ (prefs.cfg.slice_preset == "custom" ? "自定义" : AppConfig::slice_preset_label(prefs.cfg.slice_preset));
 
-		min_conf = static_cast<float>(a.settings.cfg.min_confidence * 100.0);
+		min_conf = static_cast<float>(prefs.cfg.min_confidence * 100.0);
 		auto& confHead = sliceCol["confHead"_id];
 		confHead["confValue"_id].text = std::to_string(static_cast<int>(min_conf + 0.5f)) + "%";
 		set_text_color(confHead["confValue"_id], p.accent);
 
-		vad_pad = static_cast<float>(a.settings.cfg.vad_padding);
-		vad_gap = static_cast<float>(a.settings.cfg.vad_min_gap);
-		vad_min = static_cast<float>(a.settings.cfg.vad_min_speech);
+		vad_pad = static_cast<float>(prefs.cfg.vad_padding);
+		vad_gap = static_cast<float>(prefs.cfg.vad_min_gap);
+		vad_min = static_cast<float>(prefs.cfg.vad_min_speech);
 		sliceCol["sliceToggles"_id].spacing = fs * 0.9f;
 		auto& advCol = sliceCol["sliceAdvanced"_id]["sliceAdvancedCol"_id];
 		advCol.spacing = fs * kFormGapEm;
 		auto& vadPresetRow = advCol["vadPresetRow"_id];
-		style_preset(vadPresetRow["vadPresetLoose"_id], a.settings.cfg.vad_preset == "loose");
-		style_preset(vadPresetRow["vadPresetStd"_id], a.settings.cfg.vad_preset == "standard");
-		style_preset(vadPresetRow["vadPresetStrict"_id], a.settings.cfg.vad_preset == "strict");
+		style_preset(vadPresetRow["vadPresetLoose"_id], prefs.cfg.vad_preset == "loose");
+		style_preset(vadPresetRow["vadPresetStd"_id], prefs.cfg.vad_preset == "standard");
+		style_preset(vadPresetRow["vadPresetStrict"_id], prefs.cfg.vad_preset == "strict");
 		advCol["vadPresetHint"_id].text = std::string("当前：")
-			+ (a.settings.cfg.vad_preset == "custom" ? "自定义" : AppConfig::vad_preset_label(a.settings.cfg.vad_preset))
+			+ (prefs.cfg.vad_preset == "custom" ? "自定义" : AppConfig::vad_preset_label(prefs.cfg.vad_preset))
 			+ " · 松散 = 多收短句；标准 = 推荐；严格 = 只留长而干净的句子";
 		auto& engineRow = advCol["engineRow"_id];
-		apply_button_style(engineRow["engineStd"_id], style_toggle(p, fs, a.settings.cfg.aligner != "v4"), fs);
-		apply_button_style(engineRow["engineCompat"_id], style_toggle(p, fs, a.settings.cfg.aligner == "v4"), fs);
+		apply_button_style(engineRow["engineStd"_id], style_toggle(p, fs, prefs.cfg.aligner != "v4"), fs);
+		apply_button_style(engineRow["engineCompat"_id], style_toggle(p, fs, prefs.cfg.aligner == "v4"), fs);
 	}
 
 	// —— 外观：主题高亮 + 缩放同步 ——
 	{
 		auto& lookCol = lookCard["lookCol"_id];
 		auto& themeRow = lookCol["themeRow"_id];
-		apply_button_style(themeRow["themeDark"_id], style_toggle(p, fs, !a.settings.cfg.light_theme), fs);
-		apply_button_style(themeRow["themeLight"_id], style_toggle(p, fs, a.settings.cfg.light_theme), fs);
+		apply_button_style(themeRow["themeDark"_id], style_toggle(p, fs, !prefs.cfg.light_theme), fs);
+		apply_button_style(themeRow["themeLight"_id], style_toggle(p, fs, prefs.cfg.light_theme), fs);
 
-		scale_percent = a.settings.cfg.font_scale * 100.0f;
+		scale_percent = prefs.cfg.font_scale * 100.0f;
 		char buf[32];
 		std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(scale_percent + 0.5f));
 		lookCol["scaleInfo"_id].value = buf;
@@ -914,16 +946,16 @@ void SettingsPage::draw(const Rect& r) {
 	// Combo 将选择写入绑定值。只在用户改变选择时回写，避免跨页覆盖。
 	if (business != group) return;
 	if (primary_device != before) {
-		if (gsv) a.settings.cfg.gsv_device = primary_device;
-		else if (rvc) a.settings.cfg.rvc_device = primary_device;
-		else if (asr) a.settings.cfg.asr_gpu = primary_device != 0;
-		else if (enhance) a.settings.cfg.uvr_device = primary_device;
-		a.settings.dirty_settings = true;
+		if (gsv) prefs.cfg.gsv_device = primary_device;
+		else if (rvc) prefs.cfg.rvc_device = primary_device;
+		else if (asr) prefs.cfg.asr_gpu = primary_device != 0;
+		else if (enhance) prefs.cfg.uvr_device = primary_device;
+		prefs.dirty_settings = true;
 	}
 	if (secondary_device != extra_before) {
-		if (rvc) a.settings.cfg.rvc_train_device = secondary_device;
-		else if (enhance) a.settings.cfg.denoise_device = secondary_device;
-		a.settings.dirty_settings = true;
+		if (rvc) prefs.cfg.rvc_train_device = secondary_device;
+		else if (enhance) prefs.cfg.denoise_device = secondary_device;
+		prefs.dirty_settings = true;
 	}
 }
 

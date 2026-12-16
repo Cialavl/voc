@@ -4,7 +4,6 @@ export import voc.workflows.workspace;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
 export import voc.gui.components;
-export import voc.gui.shared_page_layout_templates.form_with_results;
 export import voc.workflows.workshop.data_job;
 
 export extern "C++" {
@@ -15,7 +14,6 @@ namespace gsv_prepare_ui {
 using namespace Mk::ui;
 using Mk::ui::button;
 using Mk::ui::card;
-using forms::formCard;
 
 inline auto parametersUI() {
     return row("prepareParameters"_id).children(
@@ -51,7 +49,7 @@ inline auto formUI() {
 }
 
 inline auto layout() {
-    return formCard("prepareCard"_id, "prepareScroll"_id, formUI());
+    return card("prepareCard"_id).child(scroll("prepareScroll"_id, formUI()));
 }
 
 } // namespace gsv_prepare_ui

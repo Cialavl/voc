@@ -186,7 +186,7 @@ void RvcPage::setup_conversion() {
 	f0Head["rvcF0Label"_id].textColor = mk::ColorSlot::TextDisabled;
 	auto& f0 = col["rvcF0"_id];
 	f0.name = "";
-	f0.current = &f0_index;
+	f0.current = &a.settings.cfg.rvc_f0_method;
 	f0.items = kF0Items;
 	f0.count = 3;
 
@@ -274,7 +274,7 @@ void RvcPage::setup_conversion() {
 	formatHead["rvcFormatLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 	auto& format = col["rvcFormat"_id];
 	format.name = "";
-	format.current = &format_index;
+	format.current = &a.settings.cfg.rvc_output_format;
 	format.items = kFormatItems;
 	format.count = 6;
 
@@ -356,7 +356,7 @@ void RvcPage::setup_conversion() {
 	deviceHead["rvcDeviceLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 	auto& device = col["rvcDevice"_id];
 	device.name = "";
-	device.current = &device_index;
+	device.current = &a.settings.cfg.rvc_device;
 	device.items = kDeviceItems;
 	device.count = static_cast<int>(std::size(kDeviceItems));
 

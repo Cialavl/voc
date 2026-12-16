@@ -10,6 +10,30 @@ import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc::ui {
+
+PageStatus FactoryPage::status() {
+    const auto& p = pal();
+    PageStatus s;
+    const auto& task = batch_->factory;
+    s.busy = task.active();
+    s.dot = rgba(task.failed ? p.danger : p.text_dim);
+    s.text = task.phase;
+    if (task.total > 0) {
+        s.progress = task.progress();
+        s.text += std::format("   {}/{}   已生成 {} 个音色", task.done, task.total, task.voices);
+    }
+    return s;
+}
+
+Monitor FactoryPage::monitor() const {
+    const auto& f = batch_->factory;
+    return {"制包进度", f.phase, {{
+        {"处理进度", std::format("{} / {}", f.done, f.total)},
+        {"已生成", std::format("{} 个音色", f.voices)},
+        {"失败", std::to_string(f.failed)}
+    }}, &f.lines, &longcat_tools[1]};
+}
+
 using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;   // 本 TU 内直接用 mkui 短名（Id / metrics / setStretch / ...）
@@ -33,10 +57,9 @@ WidgetStyle soft_button_style(float fs, Vec4 fill, Color32 text) {
 } // namespace
 
 
-void FactoryPage::connect(voc::VoiceWorkshop& a, DialogService& dialogs) {
-    active_ = ui.events().on<ActivePage>([this, &a](const auto& page) {
-        if (page.destination == destination) refresh(a.factory, a.settings.cfg);
-    });
+void FactoryPage::connect(WorkspaceSettings& prefs, VoiceCatalog& voices, DialogService& dialogs) {
+    batch_ = std::make_unique<VoiceBatch>(prefs, voices);
+    auto& a = *batch_;
 	auto& root = ui.root();
 
 	// —— 制包表单——
@@ -80,6 +103,7 @@ void FactoryPage::connect(voc::VoiceWorkshop& a, DialogService& dialogs) {
 			dialogs.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.settings.cfg.voices_dir = path;
+				a.voices.rescan_library();
 				a.settings.dirty_settings = true;
 				a.settings.feedback.toast("输出音色库已更新");
 			}, "选择输出目录");
@@ -114,7 +138,9 @@ void FactoryPage::connect(voc::VoiceWorkshop& a, DialogService& dialogs) {
 	}
 }
 
-void FactoryPage::refresh(const FactoryState& st, const AppConfig& config) {
+void FactoryPage::refresh() {
+    const auto& st = batch_->factory;
+    const auto& config = batch_->settings.cfg;
 	auto& root = ui.root();
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();

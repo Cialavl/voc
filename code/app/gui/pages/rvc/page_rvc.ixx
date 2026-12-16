@@ -417,19 +417,13 @@ inline auto layout() {
 
 struct RvcPage {
     static constexpr int destination = screen::Conversion;
+    PageStatus status();
+    Monitor monitor() const;
 
     using CatalogScan = tasks::Latest<std::vector<std::string>>;
 
 	int tab_index = 0;
 
-	int device_index = 0;
-    int applied_device_ = 0;
-	// f0 提取方法下拉：0 = rmvpe（默认）, 1 = pm（Praat AC 移植）
-	int f0_index = 0;
-	int applied_f0_index_ = -1;
-	// 输出格式下拉：0=WAV16（默认）/1=WAV24/2=WAV32f/3=FLAC/4=MP3/5=M4A（映射到 cfg.rvc_output_format）
-	int format_index = 0;
-	int applied_format_index_ = -1;
 	// 半精度三态下拉：0=auto / 1=on / 2=off（映射 cfg.rvc_use_fp16 字符串）
 	int half_mode_index_ = 0;
 	int applied_half_mode_index_ = -1;
@@ -469,13 +463,20 @@ struct RvcPage {
 
     Mk::View<RvcPage> ui;
     auto layout() { return rvc_ui::layout(); }
-    void connect(RvcConversion& service, DialogService& files);
+    void connect(WorkspaceSettings& prefs, OutputHistory& history, DialogService& files);
     void refresh();
+    void notify(const auto& signal) { service_->notify(signal); }
+    void poll(bool completed) {
+        if (completed || service_->rvc.running) service_->poll_rvc();
+        if (service_->tools.rvc_tool.active()) service_->tools.poll_rvc_model_tool();
+    }
+    RvcConversion& service() { return *service_; }
 
 private:
-    RvcConversion* service_{};
+    std::unique_ptr<RvcConversion> service_;
+    mk::Motion progress_, tools_progress_;
     DialogService* files_{};
-    Mk::EventSubscription ready_, active_;
+    Mk::EventSubscription ready_;
     std::unique_ptr<CatalogScan> catalog_scan_ = std::make_unique<CatalogScan>();
     void load_defaults();
 

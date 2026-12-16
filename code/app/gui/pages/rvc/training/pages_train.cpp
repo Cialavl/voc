@@ -9,6 +9,40 @@ import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc::ui {
+
+PageStatus TrainPage::status() {
+    const auto& p = pal();
+    PageStatus s;
+    const RvcTrainState& train = service_->rvc_train;
+    if (train.active()) {
+        s.busy = true;
+        s.dot = rgba(p.accent);
+        s.progress = animate_progress(progress_, train.progress);
+        s.text = "训练中 · " + train.phase;
+        if (train.epochs > 0) s.text += " · 第 " + std::to_string(train.epoch) + " / " + std::to_string(train.epochs) + " 轮";
+    } else if (train.failed) {
+        s.dot = rgba(p.danger);
+        s.text = "训练失败";
+        if (!train.error.empty()) s.text += " · " + train.error.substr(0, train.error.find('\n'));
+    } else if (train.done) {
+        s.dot = rgba(p.success);
+        s.text = "RVC 训练完成";
+    } else {
+        s.text = "RVC 训练 · 选择素材与底模后开始";
+    }
+    return s;
+}
+
+Monitor TrainPage::monitor() const {
+    const auto& cfg = service_->settings.cfg;
+    const auto& t = service_->rvc_train;
+    return {"训练进度", t.phase, {{
+        {"轮次", std::format("{} / {}", t.epoch, t.epochs ? t.epochs : cfg.rvc_train_epochs)},
+        {"样本片段", std::to_string(t.segments)},
+        {"耗时", std::format("{:.1f} 秒", t.elapsed_seconds)}
+    }}, &t.lines, &rvc_tools[0]};
+}
+
 using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;
@@ -146,21 +180,14 @@ void draw_train_diagnostics(const RvcTrainDiagnostics& data) {
 
 void TrainPage::load_defaults() {
 	auto& a = *service_;
-	device_index = applied_device_index_ = std::clamp(a.settings.cfg.rvc_train_device, 0, 2);
-	applied_f0_method_ = a.settings.cfg.rvc_train_f0_method;
-	dataset_mode_index = std::clamp(a.settings.cfg.rvc_train_dataset_mode, 0, 3);
-	applied_dataset_mode_index_ = dataset_mode_index;
 	amp_mode_index = std::clamp(a.settings.cfg.rvc_train_amp_mode, 0, 2);
 	applied_amp_mode_index_ = amp_mode_index;
 }
 
-void TrainPage::connect(RvcTraining& service, DialogService& files) {
-    service_ = &service;
+void TrainPage::connect(WorkspaceSettings& prefs, DialogService& files) {
+    service_ = std::make_unique<RvcTraining>(prefs);
     files_ = &files;
     ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { load_defaults(); });
-    active_ = ui.events().on<ActivePage>([this](const auto& page) {
-        if (page.destination == destination) refresh();
-    });
     auto& a = *service_;
     ui.root().marginX = 0.0f;
 	ui.root().marginY = 0.0f;
@@ -211,7 +238,7 @@ void TrainPage::connect(RvcTraining& service, DialogService& files) {
 		setStretch(datasetModeHead["trainDatasetModeGrow"_id], 1.0f);
 		auto& datasetMode = col["trainDatasetMode"_id];
 		datasetMode.name = "";
-		datasetMode.current = &dataset_mode_index;
+		datasetMode.current = &a.settings.cfg.rvc_train_dataset_mode;
 		datasetMode.items = kDatasetModeItems;
 		datasetMode.count = static_cast<int>(std::size(kDatasetModeItems));
 		auto& single_id = col["trainSingleSpeakerId"_id];
@@ -509,7 +536,7 @@ void TrainPage::connect(RvcTraining& service, DialogService& files) {
 		deviceHead["trainDeviceLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		auto& device = col["trainDevice"_id];
 		device.name = "";
-		device.current = &device_index;
+		device.current = &a.settings.cfg.rvc_train_device;
 		device.items = kTrainDeviceItems;
 		device.count = static_cast<int>(std::size(kTrainDeviceItems));
 		col["trainDeviceInfo"_id].text = rvc_train_device_info();
@@ -635,21 +662,8 @@ void TrainPage::draw_speaker_editor(float fs) {
 void TrainPage::refresh() {
 	voc::RvcTraining& a = *service_;
 
-	if (device_index != applied_device_index_) {
-		a.settings.cfg.rvc_train_device = device_index;
-		applied_device_index_ = device_index;
-		a.settings.dirty_settings = true;
-	}
-	if (a.settings.cfg.rvc_train_f0_method != applied_f0_method_) {
-		applied_f0_method_ = a.settings.cfg.rvc_train_f0_method;
-		a.settings.dirty_settings = true;
-	}
-	// 训练集类型（单说话人目录 / 多说话人根 / 自动）→ cfg + runner
-	if (dataset_mode_index != applied_dataset_mode_index_) {
-		a.settings.cfg.rvc_train_dataset_mode = std::clamp(dataset_mode_index, 0, 3);
-		applied_dataset_mode_index_ = dataset_mode_index;
-		a.settings.dirty_settings = true;
-	}
+    if (wasEdited(ui.find("trainDevice"_id)) || wasEdited(ui.find("trainF0Method"_id)) ||
+        wasEdited(ui.find("trainDatasetMode"_id))) a.settings.dirty_settings = true;
 	// AMP 三态 → cfg（旧 bool 字段同步镜像，兼容既有存档/runner 回退路径）
 	if (amp_mode_index != applied_amp_mode_index_) {
 		a.settings.cfg.rvc_train_amp_mode = std::clamp(amp_mode_index, 0, 2);
@@ -657,7 +671,6 @@ void TrainPage::refresh() {
 		applied_amp_mode_index_ = amp_mode_index;
 		a.settings.dirty_settings = true;
 	}
-	device_index = applied_device_index_ = a.settings.cfg.rvc_train_device;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
@@ -677,7 +690,7 @@ void TrainPage::refresh() {
 	}
 	auto& params = params_scroll["trainParamsCol"_id];
 	params.spacing = fs * 0.42f;
-	const bool edit_speakers = dataset_mode_index == 3;
+	const bool edit_speakers = a.settings.cfg.rvc_train_dataset_mode == 3;
 	setVisible(params["trainMedia"_id], !edit_speakers);
 	setVisible(params["trainMediaDirRow"_id], !edit_speakers);
 	auto& speaker_editor = params["trainSpeakerEditor"_id];
@@ -787,7 +800,7 @@ void TrainPage::refresh() {
 
 		// —— P1-8 训练性能（AMP / GPU 数据缓存）：仅 CUDA 训练可启用；CPU 或 CPU-only 构建置灰 ——
 		const bool train_cuda_ok = rvc_train_cuda_available();
-		const bool perf_available = train_cuda_ok && device_index != 0;
+		const bool perf_available = train_cuda_ok && a.settings.cfg.rvc_train_device != 0;
 		const std::string perf_suffix = !train_cuda_ok
 			? std::string("（CPU-only 构建：不可用）")
 			: (!perf_available ? std::string("（设备选 CUDA 后可用）") : std::string());

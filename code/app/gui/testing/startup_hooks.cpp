@@ -93,15 +93,15 @@ void StartupHooks::apply(Workbench& app) {
 
     // RVC 变声页的自动化钩子（与 VOC_GUI_AUTORUN 同思路，便于无人工 GUI 冒烟）
     if (const std::string input = env_utf8("VOC_RVC_INPUT"); !input.empty())
-        app.conversion.rvc_input = input;
+        app.panel<RvcPage>().service().rvc_input = input;
     if (const std::string files = env_utf8("VOC_RVC_INPUTS"); !files.empty()) {
         std::istringstream lines(files);
         for (std::string path; std::getline(lines, path);) {
             if (!path.empty())
-                app.conversion.rvc_inputs.push_back(std::move(path));
+                app.panel<RvcPage>().service().rvc_inputs.push_back(std::move(path));
         }
-        if (!app.conversion.rvc_inputs.empty())
-            app.conversion.rvc_input.clear();
+        if (!app.panel<RvcPage>().service().rvc_inputs.empty())
+            app.panel<RvcPage>().service().rvc_input.clear();
     }
     if (!env_utf8("VOC_RVC_AUTORUN").empty()) {
         pending_rvc_autorun = true;
@@ -109,9 +109,9 @@ void StartupHooks::apply(Workbench& app) {
     }
     // 目录批量冒烟钩子：VOC_RVC_INPUT 指向目录时走批量（VOC_RVC_RECURSIVE / VOC_RVC_OVERWRITE 控制选项）
     if (!env_utf8("VOC_RVC_RECURSIVE").empty())
-        app.conversion.rvc_batch_recursive = true;
+        app.panel<RvcPage>().service().rvc_batch_recursive = true;
     if (const auto overwrite = env_utf8("VOC_RVC_OVERWRITE"); !overwrite.empty())
-        app.conversion.rvc_batch_overwrite = overwrite != "0";
+        app.panel<RvcPage>().service().rvc_batch_overwrite = overwrite != "0";
     // 推理进阶参数冒烟钩子（仅测试用；正常使用走 settings.ini 持久化值）
     if (const std::string value = env_utf8("VOC_RVC_SEED"); !value.empty())
         app.prefs.cfg.rvc_seed = std::atoi(value.c_str());
@@ -252,6 +252,7 @@ void StartupHooks::apply(Workbench& app) {
 void StartupHooks::poll(Workbench& app, std::string_view results_filter) {
     if (run_initial_result_checks_ && !app.history.initial_results_loading()) {
         run_initial_result_checks_ = false;
+        auto& output = app.panel<ResultsPage>();
         // 冒烟钩子：VOC_GUI_SELECT_RESULT=1 选中第一条输出；也可填文件名片段，选中匹配项
         if (const std::string pick = env_utf8("VOC_GUI_SELECT_RESULT"); !pick.empty()) {
             const auto matches_filter = [&](const ResultItem &item) {
@@ -273,45 +274,53 @@ void StartupHooks::poll(Workbench& app, std::string_view results_filter) {
                     }
             }
             if (target != nullptr)
-                app.history.select_result(target->path);
+                output.select(target->path);
         }
         // 冒烟钩子：VOC_GUI_PLAY_RESULT=1 时对当前选中的结果走一次「试听」路径（校验非 WAV 解码 + 临时
         // WAV）
-        if (!env_utf8("VOC_GUI_PLAY_RESULT").empty() && !app.history.selected_result.empty()) {
-            std::string play_error;
-            if (app.history.start_result_playback(play_error)) {
-                app.prefs.log.log_ui("试听启动：" + path_filename(app.player.source()), 0);
-            } else {
-                app.prefs.log.log_ui("试听失败：" + play_error, 3);
+        if (!env_utf8("VOC_GUI_PLAY_RESULT").empty()) {
+            output.sync_list(true);
+            if (const auto* item = output.selected()) {
+                std::string play_error;
+                if (app.player.play_result(*item, play_error)) {
+                    app.prefs.log.log_ui("试听启动：" + path_filename(app.player.source()), 0);
+                } else {
+                    app.prefs.log.log_ui("试听失败：" + play_error, 3);
+                }
             }
         }
     }
-    if (app.studio.engine.failed()) pending_autorun = false;
-    if (app.training.rvc_train.failed || app.training.rvc_train.cancelled) rvc_train_autorun_stages.clear();
+    auto& studio = app.panel<StudioPage>().synthesis;
+    auto& conversion = app.panel<RvcPage>().service();
+    auto& live = app.panel<RealtimePage>().service();
+    auto& training = app.panel<TrainPage>().service();
+    auto& synthesis = app.panel<GsvPage>().synthesis;
+    if (studio.engine.failed()) pending_autorun = false;
+    if (training.rvc_train.failed || training.rvc_train.cancelled) rvc_train_autorun_stages.clear();
     // 冒烟钩子：模型加载完成后自动开始一次生成
-    if (pending_autorun && !app.voices.initial_voices_loading() && !app.prefs.model_catalog_scanning() && !app.studio.engine.loading() && !app.studio.engine.ready()) {
-        if (!app.studio.load_engine())
+    if (pending_autorun && !app.voices.initial_voices_loading() && !app.prefs.model_catalog_scanning() && !studio.engine.loading() && !studio.engine.ready()) {
+        if (!studio.load_engine())
             pending_autorun = false;
     }
-    if (pending_autorun && app.studio.engine.ready() && !app.studio.run.active()) {
+    if (pending_autorun && studio.engine.ready() && !studio.run.active()) {
         pending_autorun = false;
-        app.studio.start_run();
+        studio.start_run();
     }
     // 冒烟钩子：RVC 参数齐备后自动转换一次
-    if (pending_rvc_autorun && !app.conversion.rvc.running && app.conversion.rvc_can_run()) {
+    if (pending_rvc_autorun && !conversion.rvc.running && conversion.rvc_can_run()) {
         pending_rvc_autorun = false;
-        app.conversion.start_rvc();
-    } else if (pending_rvc_autorun && !app.conversion.rvc.running) {
+        conversion.start_rvc();
+    } else if (pending_rvc_autorun && !conversion.rvc.running) {
         pending_rvc_autorun = false;
         app.prefs.log.log_ui("RVC 冒烟钩子：参数不齐，未启动转换", 4);
-        app.prefs.log.log_ui("  input=" + app.conversion.rvc_input + " exists=" + (path_exists(app.conversion.rvc_input) ? "1" : "0"), 4);
+        app.prefs.log.log_ui("  input=" + conversion.rvc_input + " exists=" + (path_exists(conversion.rvc_input) ? "1" : "0"), 4);
         app.prefs.log.log_ui("  root=" + app.prefs.cfg.rvc_root + " dir=" + (is_directory(app.prefs.cfg.rvc_root) ? "1" : "0"), 4);
         app.prefs.log.log_ui("  model=" + app.prefs.cfg.rvc_model + " exists=" + (path_exists(app.prefs.cfg.rvc_model) ? "1" : "0"), 4);
         app.prefs.log.log_ui("  index=" + app.prefs.cfg.rvc_index + " rate=" + std::to_string(app.prefs.cfg.rvc_index_rate), 4);
         app.prefs.feedback.toast("RVC 冒烟钩子：参数不齐，未启动转换");
     }
     // 冒烟钩子：RVC 模型工具（merge / extract-small）——仅供自动化验证，正常使用不设置
-    if (!pending_rvc_tool_autorun.empty() && !app.conversion.tools.runner.busy()) {
+    if (!pending_rvc_tool_autorun.empty() && !conversion.tools.runner.busy()) {
         const std::string tool = pending_rvc_tool_autorun;
         pending_rvc_tool_autorun.clear();
         RvcModelToolOptions options;
@@ -332,45 +341,45 @@ void StartupHooks::poll(Workbench& app, std::string_view results_filter) {
             options.f0 = std::atoi(f0.c_str());
         options.force = !env_utf8("VOC_RVC_TOOL_FORCE").empty();
         app.prefs.log.log_ui("RVC 模型工具冒烟钩子：kind=" + tool, 1);
-        if (!app.conversion.tools.start_rvc_model_tool(std::move(options))) {
+        if (!conversion.tools.start_rvc_model_tool(std::move(options))) {
             app.prefs.log.log_ui("RVC 模型工具冒烟钩子：未启动（参数不齐或输出已存在）", 4);
         }
     }
     // 冒烟钩子：GPT-SoVITS 参数齐备后自动生成（可连续 N 次，验证热会话复用）
-    if (!app.prefs.model_catalog_scanning() && pending_gsv_autorun && !app.synthesis.gsv.active()) {
+    if (!app.prefs.model_catalog_scanning() && pending_gsv_autorun && !synthesis.gsv.active()) {
         pending_gsv_autorun = false;
         --gsv_autorun_remaining;
-        if (app.synthesis.gsv_can_run()) {
-            app.synthesis.start_gsv();
+        if (synthesis.gsv_can_run()) {
+            synthesis.start_gsv();
         } else {
             app.prefs.log.log_ui("GPT-SoVITS 冒烟钩子：参数不齐，未启动生成", 4);
-            app.prefs.log.log_ui("  models=" + app.prefs.cfg.gsv_models + " ready=" + (app.synthesis.gsv_models_ready() ? "1" : "0"), 4);
+            app.prefs.log.log_ui("  models=" + app.prefs.cfg.gsv_models + " ready=" + (synthesis.gsv_models_ready() ? "1" : "0"), 4);
             app.prefs.log.log_ui("  ref=" + app.prefs.cfg.gsv_ref_wav + " exists=" + (path_exists(app.prefs.cfg.gsv_ref_wav) ? "1" : "0"), 4);
             app.prefs.feedback.toast("GPT-SoVITS 冒烟钩子：参数不齐");
         }
     }
     // 冒烟钩子：连续生成时，上一轮结束后继续下一轮（模型/参考音应命中热会话快速路径）
-    if (!pending_gsv_autorun && gsv_autorun_remaining > 0 && !app.synthesis.gsv.active() && app.synthesis.gsv.done) {
+    if (!pending_gsv_autorun && gsv_autorun_remaining > 0 && !synthesis.gsv.active() && synthesis.gsv.done) {
         --gsv_autorun_remaining;
-        if (app.synthesis.gsv_can_run()) {
+        if (synthesis.gsv_can_run()) {
             app.prefs.log.log_ui("GPT-SoVITS 冒烟钩子：继续下一轮生成（热会话）", 1);
-            app.synthesis.start_gsv();
+            synthesis.start_gsv();
         }
     }
     // 冒烟钩子：实时变声参数齐备后自动启动（GUI 接线验证；主机线程自行加载/运行）
-    if (pending_realtime_autorun && !app.live.realtime_transitioning() && !app.live.realtime_host.busy()) {
+    if (pending_realtime_autorun && !live.realtime_transitioning() && !live.realtime_host.busy()) {
         pending_realtime_autorun = false;
-        if (app.live.realtime_can_run()) {
-            app.live.start_realtime();
+        if (live.realtime_can_run()) {
+            live.start_realtime();
         } else {
             app.prefs.log.log_ui("RVC 实时变声冒烟钩子：参数不齐，未启动", 4);
         }
     }
     // 冒烟钩子：RVC 训练参数齐备后自动训练一次
-    if (!rvc_train_autorun_stages.empty() && !app.training.rvc_train.running) {
+    if (!rvc_train_autorun_stages.empty() && !training.rvc_train.running) {
         const auto stage = rvc_train_autorun_stages.front();
         rvc_train_autorun_stages.pop_front();
-        if (!app.training.rvc_train_can_run(stage) || !app.training.start_rvc_train(stage)) {
+        if (!training.rvc_train_can_run(stage) || !training.start_rvc_train(stage)) {
             rvc_train_autorun_stages.clear();
             app.prefs.log.log_ui("RVC 训练冒烟钩子：参数不齐，未启动训练", 4);
             app.prefs.log.log_ui("  media=" + app.prefs.cfg.rvc_train_media +

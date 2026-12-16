@@ -179,18 +179,15 @@ void GsvSynthesis::poll_gsv_gpu() {
     settings.feedback.toast(inference::gsv_caption("GPT-SoVITS 合成完成"));
     settings.feedback.set_status(inference::gsv_caption("GPT-SoVITS：完成"));
     history.rescan_results();
-    if (!gsv.out_path.empty())
-        history.select_result(gsv.out_path);
 }
 
 bool GsvSynthesis::gsv_models_ready() const { return settings.models.gsv_ready; }
 
 bool GsvSynthesis::gsv_can_run() const {
-    return gsv_models_ready() && workflows::gsv_plan::inputs_ready(settings.cfg);
-}
-
-compute::gsv::Request GsvSynthesis::make_gsv_request() const {
-    return workflows::gsv_plan::make_request(settings.cfg, std::time(nullptr));
+    const auto& cfg = settings.cfg;
+    const auto has_text = [](std::string_view text) { return text.find_first_not_of(" \r\n\t\v\f") != text.npos; };
+    return gsv_models_ready() && settings.models.gsv_reference_exists &&
+        has_text(cfg.gsv_ref_text) && has_text(cfg.gsv_text);
 }
 
 void GsvSynthesis::log_gsv_cpu_mode(GsvCpuMode mode) {
@@ -204,7 +201,7 @@ void GsvSynthesis::probe_gsv_device() {
     if (gsv_support || probing_gpu_)
         return;
     probing_gpu_ = true;
-    gpu_probe_.submit([hint = path_join(path_join(settings.cfg.gsv_root, "out"), "bin")](std::stop_token) {
+    gpu_probe_.submit([hint = path_join(path_join(waiting_gsv_start_ ? submitted_.gsv_root : settings.cfg.gsv_root, "out"), "bin")](std::stop_token) {
         GpuSupport support;
         support.infer = inference::GsvSynthesisSession::probe(hint, support.error);
         support.train = query_training_devices(TrainingModel::Gsv, hint).cuda;
@@ -221,14 +218,30 @@ bool GsvSynthesis::start_gsv() {
     }
     if (gsv.active() || gsv_session_.busy())
         return false;
+    if (!gsv_models_ready()) {
+        settings.feedback.toast(inference::gsv_caption("GPT-SoVITS 模型目录不完整：") + settings.cfg.gsv_models);
+        return false;
+    }
     prepare_gsv_frontend(false);
     return true;
 }
 
 void GsvSynthesis::prepare_gsv_frontend(bool preload) {
     gsv_weight_reload_pending_ = false;
-    gsv_frontend_job_.submit([models = settings.cfg.gsv_models, data = settings.cfg.gsv_frontend, preload](std::stop_token stop) {
-        GsvFrontendResult result{.models = models, .frontend = data, .preload = preload};
+    submitted_ = settings.cfg;
+    gsv_req_ = workflows::gsv_plan::make_request(submitted_, std::time(nullptr));
+    gsv_frontend_job_.submit([cfg = submitted_, preload](std::stop_token stop) {
+        GsvFrontendResult result{.preload = preload};
+        if (!preload && !workflows::gsv_plan::inputs_ready(cfg)) {
+            result.error = path_exists(cfg.gsv_ref_wav) ? inference::gsv_caption("参考文本与待合成文本不能为空")
+                : inference::gsv_caption("参考音频不存在：") + cfg.gsv_ref_wav;
+            return result;
+        }
+        result.error = gsv_weight_path_error(workflows::gsv_plan::configured_weights(cfg));
+        if (!result.error.empty()) return result;
+        if (!preload) ensure_directory(path_join(cfg.output_dir, "gsv"));
+        const auto& models = cfg.gsv_models;
+        const auto& data = cfg.gsv_frontend;
         try {
             const auto frontend = is_directory(data) ? to_path(data) : to_path(models).parent_path() / "frontend";
             vocsp::prepare_g2pw_frontend(frontend, stop);
@@ -278,9 +291,9 @@ void GsvSynthesis::report_gsv_fallback(const inference::GsvStart& started) {
 }
 
 bool GsvSynthesis::start_prepared_gsv() {
-    if (settings.cfg.gsv_device == 1 && !gsv_support) {
-        probe_gsv_device();
+    if (submitted_.gsv_device == 1 && !gsv_support) {
         waiting_gsv_start_ = true;
+        probe_gsv_device();
         gsv = GsvState{};
         gsv.running = true;
         gsv.phase = GsvState::Phase::Loading;
@@ -288,29 +301,11 @@ bool GsvSynthesis::start_prepared_gsv() {
         return true;
     }
     if (gsv_busy()) return false;
-    if (!gsv_models_ready()) {
-        settings.feedback.toast(inference::gsv_caption("GPT-SoVITS 模型目录不完整：") + settings.cfg.gsv_models);
-        return false;
-    }
-    if (!path_exists(settings.cfg.gsv_ref_wav)) {
-        settings.feedback.toast(inference::gsv_caption("参考音频不存在：") + settings.cfg.gsv_ref_wav);
-        return false;
-    }
-    if (trim_copy(settings.cfg.gsv_ref_text).empty() || trim_copy(settings.cfg.gsv_text).empty()) {
-        settings.feedback.toast(inference::gsv_caption("参考文本与待合成文本不能为空"));
-        return false;
-    }
-    const auto weights = workflows::gsv_plan::configured_weights(settings.cfg);
-    if (const auto error = gsv_weight_path_error(weights); !error.empty()) {
-        settings.feedback.toast(error);
-        return false;
-    }
-    ensure_directory(path_join(settings.cfg.output_dir, "gsv"));
-    gsv_req_ = make_gsv_request();
-    const auto mode = settings.cfg.gsv_semantic_streaming ? GsvCpuMode::Semantic :
-                      settings.cfg.gsv_return_fragment ? GsvCpuMode::Fragment : GsvCpuMode::Complete;
+    const auto weights = workflows::gsv_plan::configured_weights(submitted_);
+    const auto mode = submitted_.gsv_semantic_streaming ? GsvCpuMode::Semantic :
+                      submitted_.gsv_return_fragment ? GsvCpuMode::Fragment : GsvCpuMode::Complete;
     const auto started = gsv_session_.submit(gsv_req_, weights, mode,
-                                              path_join(path_join(settings.cfg.gsv_root, "out"), "bin"));
+                                              path_join(path_join(submitted_.gsv_root, "out"), "bin"));
     report_gsv_fallback(started);
     gsv = GsvState{};
     if (!started.started) {
@@ -335,7 +330,7 @@ bool GsvSynthesis::start_prepared_gsv() {
         if (started.advanced) {
             settings.log.append_audit(std::format("GSV CUDA ABI v4：batch={} threshold={:.2f} split_bucket={} "
                                      "return_fragment={} cache_dit={} flash_attention={} cuda_graph={}",
-                                     gsv_req_.batch_size, gsv_req_.batch_threshold, gsv_req_.split_bucket, settings.cfg.gsv_return_fragment,
+                                     gsv_req_.batch_size, gsv_req_.batch_threshold, gsv_req_.split_bucket, submitted_.gsv_return_fragment,
                                      gsv_req_.cache_dit.mode, gsv_req_.use_flash_attention,
                                      gsv_req_.use_cuda_graph));
         } else if (gsv_req_.use_cuda_graph) {
@@ -345,7 +340,7 @@ bool GsvSynthesis::start_prepared_gsv() {
         if (started.extended) {
             settings.log.append_audit_once("gsv_gpu_abi_v2", "GSV GPU 路径：已将采样参数与 fp16 设置传给 GPU 引擎");
         } else {
-            const std::string ignored = workflows::gsv_plan::gpu_ignored_params(settings.cfg);
+            const std::string ignored = workflows::gsv_plan::gpu_ignored_params(submitted_);
             if (!ignored.empty()) {
                 settings.log.append_log("旧版 voc_torch_gpu.dll 对以下设置使用默认值：" + ignored, 3);
             }
@@ -387,7 +382,7 @@ bool GsvSynthesis::start_prepared_gsv() {
                       "cache_dit=%s(fn=%lld thr=%.3f "
                       "warmup=%lld ds=%lld) use_flash_attention=%s use_cuda_graph=%s",
                       static_cast<long long>(gsv_req_.batch_size), gsv_req_.batch_threshold,
-                      gsv_req_.split_bucket ? "开" : "关", settings.cfg.gsv_return_fragment ? "开" : "关",
+                      gsv_req_.split_bucket ? "开" : "关", submitted_.gsv_return_fragment ? "开" : "关",
                       gsv_req_.cache_dit.mode.c_str(),
                       static_cast<long long>(gsv_req_.cache_dit.front_blocks.value_or(-1)),
                       gsv_req_.cache_dit.threshold, static_cast<long long>(gsv_req_.cache_dit.warmup),
@@ -397,11 +392,11 @@ bool GsvSynthesis::start_prepared_gsv() {
     }
     settings.log.append_log("输出：" + gsv_req_.out_wav, 0);
     const std::string fp16_audit_key =
-        "gsv_fp16:" + settings.cfg.gsv_use_fp16 + ":" + (gsv_req_.use_cuda ? "cuda" : "cpu");
+        "gsv_fp16:" + submitted_.gsv_use_fp16 + ":" + (gsv_req_.use_cuda ? "cuda" : "cpu");
     const std::string fp16_audit_text =
-        "GSV fp16=" + settings.cfg.gsv_use_fp16 + "（引擎三态 " +
-        std::string(settings.cfg.gsv_use_fp16 == "auto" ? "Auto：CUDA 满足官方 device_config 才开"
-                    : settings.cfg.gsv_use_fp16 == "on" ? "On：强制 CUDA half（CPU 会被引擎降级并告警）"
+        "GSV fp16=" + submitted_.gsv_use_fp16 + "（引擎三态 " +
+        std::string(submitted_.gsv_use_fp16 == "auto" ? "Auto：CUDA 满足官方 device_config 才开"
+                    : submitted_.gsv_use_fp16 == "on" ? "On：强制 CUDA half（CPU 会被引擎降级并告警）"
                                                : "Off：强制 fp32") +
         "；模块表见引擎 FP16 日志）";
     if (gsv_req_.use_cuda)
@@ -456,18 +451,17 @@ void GsvSynthesis::finish_gsv_preload() {
 
 void GsvSynthesis::preload_gsv_weights() {
     gsv_weight_reload_pending_ = false;
-    gsv_req_ = make_gsv_request();
-    const auto weights = workflows::gsv_plan::configured_weights(settings.cfg);
+    const auto weights = workflows::gsv_plan::configured_weights(submitted_);
     gsv = GsvState{};
     gsv.phase = GsvState::Phase::Loading;
     gsv.phase_text = inference::gsv_caption("加载权重");
     gsv.started_at = GsvState::now_seconds();
-    auto error = gsv_weight_path_error(weights);
+    std::string error;
     if (error.empty() && !gsv_models_ready())
-        error = inference::gsv_caption("模型目录不完整：") + settings.cfg.gsv_models;
+        error = inference::gsv_caption("模型目录不完整：") + submitted_.gsv_models;
     if (error.empty()) {
         const auto started = gsv_session_.preload(gsv_req_, weights,
-                                                   path_join(path_join(settings.cfg.gsv_root, "out"), "bin"));
+                                                   path_join(path_join(submitted_.gsv_root, "out"), "bin"));
         report_gsv_fallback(started);
         if (started.started) {
             gsv_preloading_ = gsv.running = true;
@@ -489,12 +483,14 @@ void GsvSynthesis::poll_gsv() {
         preparing_gsv_frontend_ = false;
         gsv.running = false;
         gsv.phase = GsvState::Phase::Idle;
-        if (!update->first) {
+        if (!update->first || !update->first->error.empty()) {
             gsv.failed = true;
             gsv.phase = GsvState::Phase::Failed;
-            gsv.phase_text = "文本前端准备失败";
+            gsv.phase_text = update->first ? update->first->error : "文本前端准备失败";
+            gsv.error = gsv.phase_text;
+            settings.feedback.toast(gsv.phase_text);
             settings.log.append_log(gsv.phase_text, 4);
-        } else if (auto& prepared = *update->first; prepared.models == settings.cfg.gsv_models && prepared.frontend == settings.cfg.gsv_frontend) {
+        } else if (auto& prepared = *update->first; !prepared.preload || (submitted_.gsv_models == settings.cfg.gsv_models && submitted_.gsv_frontend == settings.cfg.gsv_frontend)) {
             if (!prepared.warning.empty())
                 settings.log.append_log("G2PW 权重准备失败，使用词典模式：" + prepared.warning, 3);
             if (prepared.preload) preload_gsv_weights();
@@ -684,8 +680,6 @@ void GsvSynthesis::poll_gsv_cpu() {
             settings.feedback.toast(inference::gsv_caption("GPT-SoVITS 合成完成"));
             settings.feedback.set_status(inference::gsv_caption("GPT-SoVITS：完成"));
             history.rescan_results();
-            if (!gsv.out_path.empty())
-                history.select_result(gsv.out_path);
             break;
         }
         default:

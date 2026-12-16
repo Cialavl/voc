@@ -54,6 +54,7 @@ struct ModelCatalog {
     std::map<std::string, std::string> path_state;
     std::string denoise;
     bool gsv_ready = false;
+    bool gsv_reference_exists = false;
 };
 
 ModelCatalog scan_models(const AppConfig &config);

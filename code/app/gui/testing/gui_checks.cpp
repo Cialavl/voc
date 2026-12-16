@@ -426,7 +426,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, Workben
         main.get()->open(output_tools[0]);
     });
     checks.until("resize output preview", 15, [&] {
-        return app.history.result() && app.player.wave_path() == app.history.selected_result && app.player.clip().valid();
+        return app.panel<ResultsPage>().selected() && app.player.wave_path() == app.panel<ResultsPage>().current->selection && app.player.clip().valid();
     });
 
     // 依据实际布局结果二分定位切换点，避免在自检里再实现一遍分栏和高度公式。
@@ -451,7 +451,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, Workben
         checks.each(name, 120, [&, library, height, name, lo = 0, hi = 0, next = 0,
             wait = 0, step = -1, selection = std::string{}]() mutable {
             static constexpr int offsets[] = {-1, 0, 1, 0, -1, 0};
-            const auto& selected = library ? app.prefs.cfg.selected_voice : app.history.selected_result;
+            const auto& selected = library ? app.prefs.cfg.selected_voice : app.panel<ResultsPage>().current->selection;
             if (!hi) {
                 selection = selected;
                 const auto limits = main.getWindow()->clientSizeLimits();
@@ -543,7 +543,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, Workben
     shot_and_verify("resize-1600x960-gsv-training", 1600, 960);
     checks.action([&] { main.get()->open(output_tools[0]); });
     checks.until("resize restored output preview", 15, [&] {
-        return app.history.result() && app.player.wave_path() == app.history.selected_result && app.player.clip().valid();
+        return app.panel<ResultsPage>().selected() && app.player.wave_path() == app.panel<ResultsPage>().current->selection && app.player.clip().valid();
     });
     shot_and_verify("resize-1600x960-restored", 1600, 960);
 
@@ -755,16 +755,16 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
         });
     }
     if (!env_utf8("VOC_GSV_AUTORUN").empty()) {
-        checks.until("GSV", 150, [&] { return app.synthesis.gsv.done || app.synthesis.gsv.failed; });
-        checks.action([&] { passed = passed && app.synthesis.gsv.done; });
+        checks.until("GSV", 150, [&] { return app.panel<GsvPage>().synthesis.gsv.done || app.panel<GsvPage>().synthesis.gsv.failed; });
+        checks.action([&] { passed = passed && app.panel<GsvPage>().synthesis.gsv.done; });
     }
     if (!env_utf8("VOC_RVC_AUTORUN").empty()) {
-        checks.until("RVC", 120, [&] { return app.conversion.rvc.done || app.conversion.rvc.failed; });
-        checks.action([&] { passed = passed && app.conversion.rvc.done; });
+        checks.until("RVC", 120, [&] { return app.panel<RvcPage>().service().rvc.done || app.panel<RvcPage>().service().rvc.failed; });
+        checks.action([&] { passed = passed && app.panel<RvcPage>().service().rvc.done; });
     }
     if (!env_utf8("VOC_REALTIME_AUTORUN").empty()) {
-        checks.until("realtime", 60, [&] { return app.live.realtime.ready || app.live.realtime.failed; });
-        checks.action([&] { passed = passed && app.live.realtime.ready; });
+        checks.until("realtime", 60, [&] { return app.panel<RealtimePage>().service().realtime.ready || app.panel<RealtimePage>().service().realtime.failed; });
+        checks.action([&] { passed = passed && app.panel<RealtimePage>().service().realtime.ready; });
     }
     const auto open_editor = [&] { main.get()->select_page(screen::Slices); };
     if (!env_utf8("VOC_SLICE_WORKBENCH_CHECK").empty()) {
@@ -803,7 +803,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
         checks.action([&, page] { main.get()->select_page(page); });
         if (page == screen::Results && !env_utf8("VOC_GUI_SELECT_RESULT").empty()) {
             checks.until("output preview", 10, [&] {
-                return app.history.result() && app.player.wave_path() == app.history.selected_result && app.player.clip().valid();
+                return app.panel<ResultsPage>().selected() && app.player.wave_path() == app.panel<ResultsPage>().current->selection && app.player.clip().valid();
             });
         }
         checks.shot("page" + std::to_string(page));
@@ -857,7 +857,19 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
         });
         checks.shot("settings-" + std::to_string(tab));
     }
-    checks.action([&] { main.get()->panel<SettingsPage>()["setTabs"_id].select(0); });
+    checks.action([&] {
+        auto& theme = main.get()->window["toolbar"_id]["theme"_id];
+        const bool saved = app.prefs.cfg.light_theme;
+        const bool dirty = std::exchange(app.prefs.dirty_settings, true);
+        theme.onClick();
+        if (saved == app.prefs.cfg.light_theme || !app.prefs.dirty_settings) {
+            std::cerr << "[voc] changing the theme discarded the dirty marker\n";
+            passed = false;
+        }
+        theme.onClick();
+        app.prefs.dirty_settings = dirty;
+        main.get()->panel<SettingsPage>()["setTabs"_id].select(0);
+    });
     // 使用工作台的真实导航目标，覆盖共享同一个页面编号的工具。
     for (int index : {2, 3, 5}) {
         checks.action([&, index] { main.get()->open(rvc_tools[index]); });
@@ -886,7 +898,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
                 book.nav().selected.get() != book.current.get() || !tools.current.get() || *tools.current.get() != tool ||
                 tools.count.get() != tool + 1 || !output.current;
             const bool bad_list = !env_utf8("VOC_GUI_OUTPUT_FIXTURE").empty() &&
-                (!app.history.result() || app.history.result()->module != route.filter ||
+                (!output.selected() || output.selected()->module != route.filter ||
                  !title.subtitle.starts_with(std::to_string(count) + " 个文件") ||
                  !main.get()->window["status"_id]["totals"_id].text.get().ends_with("输出 " + std::to_string(count)));
             if (bad_route || bad_list) {
@@ -912,7 +924,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
     };
     checks.action([&] {
         saved_script = app.prefs.cfg.script;
-        while (large_script.size() < studio_ui::script_capacity) large_script += "中文台词。";
+        while (large_script.size() < std::max<std::size_t>(studio_ui::script_capacity, gsv_ui::text_capacity)) large_script += "中文台词。";
         app.prefs.cfg.script = large_script;
     });
     checks.until("full script preview", 5, [&] {
@@ -948,7 +960,13 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
             remembered = clip->path;
             const auto previous = app.player.wave_path();
             PlaybackFixture::show(app.player);
-            app.history.select_result(remembered);
+            const auto* workspace = app.panel<ResultsPage>().current;
+            const auto workspace_selection = workspace ? workspace->selection : std::string{};
+            output.select(remembered);
+            if (!workspace || workspace == output.current || workspace->selection != workspace_selection) {
+                std::cerr << "[voc] module selection changed the workspace output list\n";
+                passed = false;
+            }
             if (previous.empty() || app.player.source() != previous || app.player.wave_path() != remembered ||
                 (previous != remembered && app.player.playing(remembered))) {
                 std::cerr << "[voc] changing selection changed the playing file\n";
@@ -959,7 +977,33 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
             output.current->restore_scroll = true;
         });
     }
-    checks.action([&] { main.get()->open(gsv_tools[0]); });
+    std::string saved_gsv;
+    auto gsv_editor = [&]() -> auto& {
+        return app.panel<GsvPage>().text_editor_["gsvTextEditorCol"_id];
+    };
+    checks.action([&] {
+        main.get()->open(gsv_tools[0]);
+        app.panel<GsvPage>().synth_tab_ = 1;
+        saved_gsv = std::exchange(app.prefs.cfg.gsv_text, large_script);
+    });
+    checks.until("GSV full text preview", 5, [&] {
+        auto& col = gsv_editor();
+        return app.prefs.cfg.gsv_text == large_script &&
+            Mk::wg2::widgetChrome(col["fullText"_id]).shown() &&
+            !Mk::wg2::widgetChrome(col["gsvTextEditorInput"_id]).shown() &&
+            col["fullText"_id]["textContent"_id].text.get() == large_script;
+    });
+    checks.action([&] { app.prefs.cfg.gsv_text = "恢复编辑"; });
+    checks.until("GSV editing restored", 5, [&] {
+        auto& col = gsv_editor();
+        return !Mk::wg2::widgetChrome(col["fullText"_id]).shown() &&
+            Mk::wg2::widgetChrome(col["gsvTextEditorInput"_id]).shown() &&
+            std::string_view(col["gsvTextEditorInput"_id].c_str()) == "恢复编辑";
+    });
+    checks.action([&] {
+        app.prefs.cfg.gsv_text = std::move(saved_gsv);
+        app.panel<GsvPage>().synth_tab_ = 0;
+    });
     checks.action([&] { main.get()->window["toolbar"_id]["fourth"_id].onClick(); });
     checks.shot("module-gsv");
     check_output(gsv_output, screen::Gsv, "语音工作台", 3, 1);
@@ -971,7 +1015,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
         if (remembered.empty()) return true;
         // 等列表提交恢复请求，再等一帧读回 MKUI 已应用的位置。
         if (!state || state->restore_scroll || !std::exchange(submitted, true)) return false;
-        return state->scroll == 64.f && app.history.selected_result == remembered;
+        return state->scroll == 64.f && state->selection == remembered;
     });
     checks.action([&] { content()["book"_id].select(workspace_output); });
     checks.until("workspace output from sidebar", 5, [&] {

@@ -5,7 +5,6 @@ import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
 export import voc.gui.annotation_window;
 export import voc.gui.components;
-export import voc.gui.shared_page_layout_templates.form_with_results;
 
 export extern "C++" {
 
@@ -15,7 +14,6 @@ namespace gsv_annotation_ui {
 using namespace Mk::ui;
 using Mk::ui::button;
 using Mk::ui::card;
-using forms::formCard;
 
 inline auto formUI() {
     return column("annotationForm"_id).children(
@@ -29,7 +27,7 @@ inline auto formUI() {
 }
 
 inline auto layout() {
-    return formCard("annotationCard"_id, "annotationScroll"_id, formUI());
+    return card("annotationCard"_id).child(scroll("annotationScroll"_id, formUI()));
 }
 
 } // namespace gsv_annotation_ui

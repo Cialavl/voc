@@ -5,7 +5,6 @@ import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
 export import gsv;
 export import voc.gui.components;
-export import voc.gui.shared_page_layout_templates.form_with_results;
 export import voc.workflows.workshop.data_job;
 
 export extern "C++" {
@@ -16,7 +15,6 @@ namespace gsv_slice_ui {
 using namespace Mk::ui;
 using Mk::ui::button;
 using Mk::ui::card;
-using forms::formCard;
 
 inline auto workersRowUI() {
     return row("workers"_id).children(label("label"_id, ""), sliderInt("value"_id));
@@ -45,7 +43,7 @@ inline auto formUI() {
 }
 
 inline auto layout() {
-    return formCard("sliceCard"_id, "sliceScroll"_id, formUI());
+    return card("sliceCard"_id).child(scroll("sliceScroll"_id, formUI()));
 }
 
 } // namespace gsv_slice_ui

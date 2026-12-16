@@ -207,13 +207,23 @@ inline auto layout(const voc::LongCat& app, const float& progress) {
 
 struct StudioPage {
     static constexpr int destination = screen::Studio;
+    PageStatus status();
 
-    voc::LongCat& synthesis;
+    voc::LongCat synthesis;
     DialogService& dialogs;
 
-    const float& progress;
-    StudioPage(voc::LongCat& app, DialogService& files, const float& shown)
-        : synthesis(app), dialogs(files), progress(shown) {}
+    mk::Motion progress;
+    StudioPage(WorkspaceSettings& prefs, VoiceCatalog& voices, OutputHistory& history, DialogService& files)
+        : synthesis(prefs, voices, history), dialogs(files) {}
+
+    void notify(const auto& signal) { synthesis.notify(signal); }
+    void poll(bool completed) {
+        if (!completed && !synthesis.engine.loading() && !synthesis.run.active() && !synthesis.runner.busy()) return;
+        const float load = synthesis.engine.progress;
+        synthesis.poll();
+        invalidate_progress(load, progress.value);
+    }
+    void load_defaults() { synthesis.out_name = synthesis.suggested_out_name(); }
     decltype(auto) operator[](auto key) & { return root[key]; }
 
 	std::function<void()> onLibrary, onResults;
@@ -228,14 +238,14 @@ struct StudioPage {
     std::function<void()> onModelSettings;
     int compact_view = 0;
 
-	decltype(Mk::ui::part(studio_ui::layout(synthesis, progress))) root{studio_ui::layout(synthesis, progress)};
+	decltype(Mk::ui::part(studio_ui::layout(synthesis, progress.value))) root{studio_ui::layout(synthesis, progress.value)};
 	Mk::wg2::ChromeSlot chromeSlot{};
 
     void init();
     void invalidate_progress(float previous_load, float previous_run) {
         auto& run = root["studioRight"_id]["runCard"_id]["runCol"_id];
         if (synthesis.engine.progress != previous_load) run["loadBar"_id].invalidate();
-        if (progress != previous_run) run["runBar"_id].invalidate();
+        if (progress.value != previous_run) run["runBar"_id].invalidate();
     }
     void draw(const Rect& r);
 

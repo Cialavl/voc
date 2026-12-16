@@ -1,6 +1,6 @@
 export module voc.workflows.longcat;
 import std;
-export import voc.workflows.workshop;
+export import voc.workflows.catalog;
 export import voc.inference.longcat;
 export import voc.workflows.synthesis.longcat.plan;
 
@@ -57,8 +57,7 @@ struct LongCat {
     WorkspaceSettings& settings;
     VoiceCatalog& voices;
     OutputHistory& history;
-    const FactoryState& factory;
-    LongCat(WorkspaceSettings& prefs, VoiceCatalog& catalog, OutputHistory& output, const FactoryState& batch);
+    LongCat(WorkspaceSettings& prefs, VoiceCatalog& catalog, OutputHistory& output);
     ~LongCat();
     inference::longcat::LongCatSession runner;   // LongCat 服务会话：后台任务/事件队列由服务拥有，宿主线程 drain
     RunState run;
@@ -83,7 +82,7 @@ struct LongCat {
     std::string suggested_out_name() const;
     std::string text_trimmed() const;
     bool can_run() const;
-    bool editing_locked() const { return runner.busy() || run.active() || factory.active(); }
+    bool editing_locked() const { return runner.busy() || run.active() || voices.packaging(); }
     bool can_select_voice() const { return !editing_locked() && !engine.loading(); }
     void poll();
     void notify(const auto& signal) {

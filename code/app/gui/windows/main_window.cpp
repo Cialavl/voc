@@ -24,10 +24,11 @@ Workbench::~Workbench() {
 void Workbench::attach(Mk::Window<Workbench>& owner) {
     annotation.bind_main(owner);
     // 队列已满时保留未送达的种类，下一帧仍可从业务任务取回结果。
+    static_assert(screen::Count < std::numeric_limits<unsigned>::digits);
     auto missed = std::make_shared<std::atomic<unsigned>>(0u);
     auto signal = [sender = owner.endpoint<TaskCompleted>(), missed](TaskCompleted event) {
         return [sender, missed, event]() noexcept {
-            if (!sender.post(event)) missed->fetch_or(1u << static_cast<unsigned>(event));
+            if (!sender.post(event)) missed->fetch_or(1u << event.page);
         };
     };
     window.onFrame([this, missed, id = owner.id()] {
@@ -35,20 +36,18 @@ void Workbench::attach(Mk::Window<Workbench>& owner) {
             const auto task = std::countr_zero(pending);
             std::cerr << "[voc] MKUI window " << id.slot << ':' << id.generation
                       << " could not enqueue task " << task << " completion, collecting on frame\n";
-            onMessage(static_cast<TaskCompleted>(task));
+            onMessage(TaskCompleted{task});
         }
         refresh();
     });
-    prefs.notify(signal(TaskCompleted::Settings));
-    player.notify(signal(TaskCompleted::Preview));
-    voices.notify(signal(TaskCompleted::Voices));
-    history.notify(signal(TaskCompleted::History));
-    studio.notify(signal(TaskCompleted::Studio));
-    synthesis.notify(signal(TaskCompleted::Gsv));
-    conversion.notify(signal(TaskCompleted::Conversion));
-    workshop.notify(signal(TaskCompleted::Workshop));
-    live.notify(signal(TaskCompleted::Live));
-    training.notify(signal(TaskCompleted::Training));
+    const auto shared = signal({});
+    prefs.notify(shared);
+    player.notify(shared);
+    voices.notify(shared);
+    history.notify(shared);
+    catalog_ui::each(window.find("book"_id), [&](auto& page) {
+        if constexpr (requires { page.notify(shared); }) page.notify(signal({page.destination}));
+    });
     prefs.load();
 }
 
@@ -89,13 +88,13 @@ void Workbench::init() {
     appearance.apply_theme(prefs.cfg.light_theme);
 
     font_scale_ = prefs.cfg.font_scale;
-    order_ = catalog_ui::destinations(window.find("book"_id));
-    panel<SliceWorkbenchPage>().init();
-    panel<GsvPage>().init();
-    panel<StudioPage>().init();
-    panel<LibraryPage>().init();
-    panel<ResultsPage>().init();
-    panel<SettingsPage>().init();
+    int index = 0;
+    catalog_ui::each(window.find("book"_id), [&](auto& page) {
+        order_.at(index++) = page.destination;
+        // component 的 init 由 MKUI 调用。自定义控件在子树装配后绑定交互。
+        if constexpr (!requires { page.ui; } && requires { page.init(); }) page.init();
+    });
+    panel<SettingsPage>().connect(panel<StudioPage>().synthesis, panel<GsvPage>().synthesis.gsv);
     module_output().init();
     panel<StudioPage>().onLibrary = [this] { select_page(screen::Library); };
     panel<StudioPage>().onResults = [this] { open(longcat_output); };
@@ -122,10 +121,10 @@ void Workbench::workspace_ready() {
         startup.apply(*this);
         voices.rescan_library();
         history.rescan_results();
-        studio.out_name = studio.suggested_out_name();
         prefs.poll_models();
-        panel<SliceWorkbenchPage>().load_defaults();
-        panel<GsvPage>().load_defaults();
+        catalog_ui::each(window.find("book"_id), [](auto& page) {
+            if constexpr (requires { page.load_defaults(); }) page.load_defaults();
+        });
         window.events().emit(WorkspaceReady{});
         bind_actions();
         startup.select_start_page(*this);
@@ -144,57 +143,25 @@ void Workbench::workspace_ready() {
 // 在 UI 线程提取对应任务的结果，隐藏窗口也能收到完成消息。
 void Workbench::onMessage(TaskCompleted event) {
     if (closing_ || !window.valid()) return;
-    const float previous_load = studio.engine.progress;
-    switch (event) {
-    case TaskCompleted::Settings:
+    if (event.page == screen::Count) {
         if (prefs.poll_config()) workspace_ready();
         if (ready_) {
             prefs.poll_save();
             prefs.poll_models();
+            player.poll();
+            voices.poll();
+            history.poll();
         }
-        break;
-    case TaskCompleted::Preview: player.poll(); break;
-    case TaskCompleted::Voices: voices.poll(); break;
-    case TaskCompleted::History: history.poll(); break;
-    case TaskCompleted::Studio: studio.poll(); break;
-    case TaskCompleted::Workshop: workshop.poll_factory(); workshop.poll_slicing(); break;
-    case TaskCompleted::Conversion:
-        conversion.poll_rvc();
-        if (conversion.tools.rvc_tool.active()) conversion.tools.poll_rvc_model_tool();
-        break;
-    case TaskCompleted::Training: training.poll_rvc_train(); break;
-    case TaskCompleted::Live:
-        if (live.realtime.running || live.realtime_transitioning() || live.realtime_host.busy()) live.poll_realtime();
-        break;
-    case TaskCompleted::Gsv: synthesis.poll_training(); synthesis.poll_gsv(); break;
+    } else {
+        catalog_ui::visit(window.find("book"_id), event.page, [](auto& page) {
+            if constexpr (requires { page.poll(true); }) page.poll(true);
+        });
     }
-    if (ready_) panel<StudioPage>().invalidate_progress(previous_load, progress.synthesis);
     window.requestFrame();
-}
-
-void Workbench::update_active_tasks() {
-    if (!ready_) return;
-    const int current = current_page();
-    prefs.poll_models(current == screen::Studio || current == screen::Settings || current == screen::Gsv);
-    // 渲染期间只读取活动任务的中间进度、设备统计和播放位置。
-    if (player.active()) player.poll();
-    if (studio.engine.loading() || studio.run.active() || studio.runner.busy()) studio.poll();
-    if (workshop.factory.running) workshop.poll_factory();
-    if (workshop.slice.running) workshop.poll_slicing();
-    if (conversion.rvc.running) conversion.poll_rvc();
-    if (conversion.tools.rvc_tool.active()) conversion.tools.poll_rvc_model_tool();
-    if (training.rvc_train.running) training.poll_rvc_train();
-    if (live.realtime.running || live.realtime_transitioning() || live.realtime_host.busy()) live.poll_realtime();
-    if (synthesis.gsv_training_busy()) synthesis.poll_training();
-    if (synthesis.gsv_busy()) synthesis.poll_gsv();
-    startup.poll(*this, panel<ResultsPage>().filter);
 }
 
 void Workbench::refresh() {
     if (closing_ || !window.valid()) return;
-    const float previous_load = studio.engine.progress, previous_run = progress.synthesis;
-    update_active_tasks();
-    progress.update(*this, mk::metrics::deltaTime());
     auto& footer = window["status"_id];
     if (!ready_) {
         const bool loading = prefs.config_loading();
@@ -203,7 +170,14 @@ void Workbench::refresh() {
         set_text_color(footer["task"_id], loading ? pal().text_muted : pal().danger);
         return;
     }
-    panel<StudioPage>().invalidate_progress(previous_load, previous_run);
+    const auto current = current_page();
+    prefs.poll_models(current == screen::Studio || current == screen::Settings || current == screen::Gsv);
+    if (player.active()) player.poll();
+    // 仅运行中的任务需要中间进度。切页后仍可从设置页看到模型加载进度。
+    catalog_ui::each(window.find("book"_id), [](auto& page) {
+        if constexpr (requires { page.poll(false); }) page.poll(false);
+    });
+    startup.poll(*this, panel<ResultsPage>().filter);
     if (is_light_theme() != prefs.cfg.light_theme) {
         const auto theme = make_theme(prefs.cfg.light_theme, window.host().fontSize());
         window.host().setTheme(theme);
@@ -215,7 +189,8 @@ void Workbench::refresh() {
         annotation.sync_scale(*window.host().scalePolicy());
     }
     sync_client_minimum(window.host());
-    if (current_page() != screen::Slices) panel<SliceWorkbenchPage>().leave_preview();
+    if (current != screen::Slices) panel<SliceWorkbenchPage>().leave_preview();
+    // 切片编辑器还要合并流式返回的片段，即使当前正在浏览其他页。
     panel<SliceWorkbenchPage>().update();
     startup.poll_editor(panel<SliceWorkbenchPage>());
     panel<GsvPage>().annotation_panel.poll_editor();

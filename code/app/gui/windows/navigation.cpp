@@ -11,101 +11,6 @@ namespace {
 
 constexpr float kSidebarWidth = 7.8f;
 
-// 宽屏侧区读取业务状态，不持有任务副本。窄屏仍从各页的操作条和日志进入。
-struct Monitor {
-    std::string_view title;
-    std::string state;
-    std::array<std::pair<std::string_view, std::string>, 4> facts;
-    const std::deque<LogLine>* events = nullptr;
-    const Destination* next = nullptr;
-};
-
-Monitor monitor_for(Workbench& app, int page) {
-    const auto& cfg = app.prefs.cfg;
-    switch (page) {
-    case screen::Settings:
-        return {"工作区", app.prefs.dirty_settings ? "有未保存的更改" : app.prefs.saving() ? "正在保存" : "设置已保存", {{
-            {"界面缩放", std::format("{:.0f}%", cfg.font_scale * 100.f)},
-            {"龙猫模型", app.prefs.models.longcat.ready ? "就绪" : "待配置"},
-            {"GSV 模型", app.prefs.models.gsv_ready ? "就绪" : "待配置"}
-        }}, &app.prefs.log.log_lines, &output_tools[0]};
-    case screen::Factory: {
-        const auto& f = app.workshop.factory;
-        return {"制包进度", f.phase, {{
-            {"处理进度", std::format("{} / {}", f.done, f.total)},
-            {"已生成", std::format("{} 个音色", f.voices)},
-            {"失败", std::to_string(f.failed)}
-        }}, &f.lines, &longcat_tools[1]};
-    }
-    case screen::Conversion:
-        if (app.panel<RvcPage>().tab_index == 1) {
-            const auto& t = app.conversion.tools.rvc_tool;
-            return {"模型处理", t.phase, {{
-                {"耗时", std::format("{:.2f} 秒", t.elapsed_seconds)},
-                {"状态", t.running ? "运行中" : t.done ? "已完成" : t.failed ? "失败" : "未开始"},
-                {"产物", t.out_path.empty() ? "暂无" : "已写入"}
-            }}, &t.lines, &rvc_tools[0]};
-        }
-        if (app.panel<RvcPage>().tab_index == 2) {
-            auto task = app.conversion.rvc_separation.snapshot();
-            // R16：展示任务身份（来源 + 代次）；本任务输出数来自状态，不再拿全局结果数充数。
-            const std::string source = task.source.empty()
-                ? std::string("暂无")
-                : task.running
-                    ? task.source
-                    : std::format("上次任务 · {}（第 {} 次）", task.source, task.generation);
-            return {"音源分离", !task.error.empty() ? task.error : task.message.empty() ? "待命" : task.message, {{
-                {"进度", std::format("{:.0f}%", task.progress * 100.f)},
-                {"任务", task.running ? "运行中" : "空闲"},
-                {"来源", source},
-                {"本任务输出", std::to_string(task.outputs)}
-            }}, &app.prefs.log.log_lines, &rvc_output};
-        }
-        {
-            const auto& v = app.conversion.rvc;
-            return {"文件变声", v.phase, {{
-                {"变调", std::format("{:+} 半音", cfg.rvc_pitch)},
-                {"音频时长", std::format("{:.1f} 秒", v.audio_seconds)},
-                {"耗时", std::format("{:.2f} 秒", v.elapsed_seconds)}
-            }}, &v.lines, &rvc_output};
-        }
-    case screen::Training: {
-        const auto& t = app.training.rvc_train;
-        return {"训练进度", t.phase, {{
-            {"轮次", std::format("{} / {}", t.epoch, t.epochs ? t.epochs : cfg.rvc_train_epochs)},
-            {"样本片段", std::to_string(t.segments)},
-            {"耗时", std::format("{:.1f} 秒", t.elapsed_seconds)}
-        }}, &t.lines, &rvc_tools[0]};
-    }
-    case screen::Gsv:
-        if (app.panel<GsvPage>().view == GsvPage::View::Data) {
-            const auto& g = app.panel<GsvPage>();
-            return {"数据准备", "识别、校对后可制作数据集", {{
-                {"识别清单", g.asr_panel.last_manifest().empty() ? "暂无" : "已生成"},
-                {"标注输入", g.annotation_panel.input_manifest().empty() ? "未选择" : "已选择"},
-                {"校对清单", g.annotation_panel.saved_manifest().empty() ? "暂无" : "已保存"}
-            }}, &app.prefs.log.log_lines, &gsv_tools[2]};
-        }
-        {
-            const auto t = app.synthesis.gsv_training_status();
-            return {"微调进度", t.message.empty() ? "待命" : t.message, {{
-                {"训练步数", std::to_string(t.global_step)},
-                {"进度", std::format("{:.0f}%", t.fraction * 100.f)},
-                {"权重", t.weights.empty() ? "暂无" : "已写入"}
-            }}, &app.prefs.log.log_lines, &gsv_tools[0]};
-        }
-    case screen::Realtime: {
-        const auto& rt = app.live.realtime;
-        return {"实时监听", rt.phase, {{
-            {"采样率", rt.sample_rate ? std::format("{} Hz", rt.sample_rate) : "待连接"},
-            {"平均推理", std::format("{:.1f} ms", rt.avg_infer_ms)},
-            {"输出延迟", std::format("{:.1f} ms", rt.output_latency_ms)}
-        }}, &app.prefs.log.log_lines, &rvc_tools[0]};
-    }
-    default: std::unreachable();
-    }
-}
-
 // 工具条保留固定控件身份，切换模块只更新文案和可见性。
 void for_tools(auto& bar, auto apply) {
     int i = 0;
@@ -188,7 +93,7 @@ void Workbench::bind_navigation() {
     bar["help"_id].onClick([this] { show_help(); });
     bar["theme"_id].onClick([this] {
         prefs.cfg.light_theme = !prefs.cfg.light_theme;
-        prefs.save_settings();
+        prefs.dirty_settings = true;
     });
     for_tools(bar, [this](auto& item, int i) {
         item.onClick([this, i] {
@@ -197,7 +102,7 @@ void Workbench::bind_navigation() {
         });
     });
     monitor["summary"_id]["facts"_id]["related"_id].onClick([this] {
-        if (routed_ == current_page()) open(*monitor_for(*this, routed_).next);
+        if (related_ && routed_ == current_page()) open(*related_);
     });
     events["head"_id]["log"_id].onClick([this] { open(system_tools[0]); });
     auto& lines = events["lines"_id];
@@ -227,14 +132,21 @@ void Workbench::sync_navigation(float width, float height) {
     const bool local_output = current == screen::ModuleResults;
     // 重新从目录进入工作区输出时显示全部记录，各筛选范围的滚动位置保留在页面中。
     if (routed_ == screen::Results && current != screen::Results) panel<ResultsPage>().filter.clear();
-    window.events().emit(ActivePage{current});
+    menu_open_ = menu_choice_.value_or(width >= 60.f);
+    Monitor data{};
+    const bool wide = width >= (menu_open_ ? 65.f : 57.f) && height >= 29.f;
+    catalog_ui::visit(book, current, [&](auto& page) {
+        if constexpr (requires { page.refresh(); }) page.refresh();
+        if constexpr (requires { page.monitor(); }) {
+            if (wide) data = page.monitor();
+        }
+    });
     if (local_output || current == screen::Results) {
         auto& output = local_output ? module_output() : panel<ResultsPage>();
         output.sync_list(routed_ != current);
     }
     routed_ = current;
     const auto nav = navigation_for(sidebar_page());
-    menu_open_ = menu_choice_.value_or(width >= 60.f);
     // 模块输出只替换内容区。目录保留原来的选中项，窄屏收起目录时不占宽度。
     mk::setVisible(content["moduleOutput"_id], local_output);
     mk::setVisible(book.root["main"_id], !local_output);
@@ -299,12 +211,9 @@ void Workbench::sync_navigation(float width, float height) {
         }
     });
     synced_tool_ = tool_index_;
-    const bool show = width >= (menu_open_ ? 65.f : 57.f) && height >= 29.f &&
-        (current == screen::Settings || current == screen::Factory || current == screen::Training || current == screen::Realtime ||
-         (current == screen::Conversion && panel<RvcPage>().tab_index != 3) || (current == screen::Gsv && panel<GsvPage>().view != GsvPage::View::Synthesis));
-    mk::setVisible(monitor, show);
-    if (!show) return;
-    const auto data = monitor_for(*this, current);
+    related_ = data.next;
+    mk::setVisible(monitor, related_ != nullptr);
+    if (!related_) return;
     mk::setSizeOverrides(monitor, {.fixedWEm = std::clamp(width * .24f, 16.f, 22.f)});
     auto& summary = monitor["summary"_id];
     style_card(summary, fs);

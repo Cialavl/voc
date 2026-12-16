@@ -14,6 +14,117 @@ import voc.foundation.text;
 
 extern "C++" {
 namespace voc::ui {
+
+PageStatus RvcPage::status() {
+    const auto& p = pal();
+    PageStatus s;
+    s.dot = rgba(p.text_dim);
+    switch (tab_index) {
+    case 0: {   // 变声
+        const RvcState& rvc = service_->rvc;
+        if (rvc.active()) {
+            s.busy = true;
+            s.dot = rgba(p.accent);
+            s.progress = animate_progress(progress_, rvc.progress);
+            s.text = rvc.phase;
+        } else if (rvc.failed) {
+            s.dot = rgba(p.danger);
+            s.text = "RVC 变声失败";
+            if (!rvc.error.empty()) s.text += " · " + rvc.error.substr(0, rvc.error.find('\n'));
+        } else if (rvc.done) {
+            s.dot = rgba(p.success);
+            s.text = rvc.summary.empty() ? "RVC 变声完成" : rvc.summary;
+        } else {
+            s.text = "RVC 变声 · 选择输入与模型后开始";
+        }
+        break;
+    }
+    case 1: {   // 模型工具
+        const RvcToolState& tool = service_->tools.rvc_tool;
+        if (tool.active()) {
+            s.busy = true;
+            s.dot = rgba(p.accent);
+            s.progress = animate_progress(tools_progress_, tool.progress);
+            s.text = "模型工具 · " + tool.phase;
+        } else if (tool.failed) {
+            s.dot = rgba(p.danger);
+            s.text = "模型工具失败";
+            if (!tool.error.empty()) s.text += " · " + tool.error.substr(0, tool.error.find('\n'));
+        } else if (tool.done) {
+            s.dot = rgba(p.success);
+            s.text = tool.summary.empty() ? "模型工具完成" : tool.summary;
+        } else {
+            s.text = "模型工具 · 融合 / 提取小模型";
+        }
+        break;
+    }
+    case 2: {
+        const auto separation = service_->rvc_separation.snapshot();
+        // R16：状态自带任务身份。空闲时标注「上次任务」，避免切换模型/目录后把旧结果当成当前选择。
+        const std::string source = separation.source.empty()
+            ? std::string()
+            : separation.running
+                ? " · " + separation.source
+                : std::format(" · 上次任务 {}（第 {} 次）", separation.source, separation.generation);
+        if (separation.running) {
+            s.busy = true;
+            s.dot = rgba(p.accent);
+            s.progress = separation.progress;
+            s.text = (separation.message.empty() ? std::string("音源分离中") : separation.message) + source;
+        } else if (!separation.error.empty()) {
+            s.dot = rgba(p.danger);
+            s.text = "音源分离失败" + source + " · " + separation.error.substr(0, separation.error.find('\n'));
+        } else if (!separation.message.empty()) {
+            s.dot = rgba(p.success);
+            s.text = separation.message + source;
+        } else {
+            s.text = "音源分离 · 选择输入后开始";
+        }
+        break;
+    }
+    default:
+        s.text = "常见问题 · RVC 使用与报错";
+        break;
+    }
+    return s;
+}
+
+Monitor RvcPage::monitor() const {
+    if (tab_index == 3) return {};
+    const auto& cfg = service_->settings.cfg;
+    if (tab_index == 1) {
+        const auto& t = service_->tools.rvc_tool;
+        return {"模型处理", t.phase, {{
+            {"耗时", std::format("{:.2f} 秒", t.elapsed_seconds)},
+            {"状态", t.running ? "运行中" : t.done ? "已完成" : t.failed ? "失败" : "未开始"},
+            {"产物", t.out_path.empty() ? "暂无" : "已写入"}
+        }}, &t.lines, &rvc_tools[0]};
+    }
+    if (tab_index == 2) {
+        auto task = service_->rvc_separation.snapshot();
+        // R16：展示任务身份（来源 + 代次）；本任务输出数来自状态，不再拿全局结果数充数。
+        const std::string source = task.source.empty()
+            ? std::string("暂无")
+            : task.running
+                ? task.source
+                : std::format("上次任务 · {}（第 {} 次）", task.source, task.generation);
+        return {"音源分离", !task.error.empty() ? task.error : task.message.empty() ? "待命" : task.message, {{
+            {"进度", std::format("{:.0f}%", task.progress * 100.f)},
+            {"任务", task.running ? "运行中" : "空闲"},
+            {"来源", source},
+            {"本任务输出", std::to_string(task.outputs)}
+        }}, &service_->settings.log.log_lines, &rvc_output};
+    }
+    {
+        const auto& v = service_->rvc;
+        return {"文件变声", v.phase, {{
+            {"变调", std::format("{:+} 半音", cfg.rvc_pitch)},
+            {"音频时长", std::format("{:.1f} 秒", v.audio_seconds)},
+            {"耗时", std::format("{:.2f} 秒", v.elapsed_seconds)}
+        }}, &v.lines, &rvc_output};
+    }
+}
+
 using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;
@@ -39,16 +150,10 @@ WidgetStyle soft_button_style(float fs, Vec4 fill, Color32 text) {
 
 void RvcPage::load_defaults() {
 	auto& a = *service_;
-	device_index = applied_device_ = a.settings.cfg.rvc_device;
 	batch_mode_ = !a.rvc_inputs.empty() || is_directory(a.rvc_input);
 
-	// —— 外层两列：左参数 / 右状态（1.25 : 1.0）——
-	f0_index = std::clamp(a.settings.cfg.rvc_f0_method, 0, 2);
-	applied_f0_index_ = f0_index;
 	half_mode_index_ = a.settings.cfg.rvc_use_fp16 == "on" ? 1 : (a.settings.cfg.rvc_use_fp16 == "off" ? 2 : 0);
 	applied_half_mode_index_ = half_mode_index_;
-	format_index = std::clamp(a.settings.cfg.rvc_output_format, 0, 5);
-	applied_format_index_ = format_index;
 	separation_models_ = service_->settings.cfg.gsv_uvr.empty() ? std::string{} : path_join(service_->settings.cfg.gsv_uvr, "roformer");
 	if (!is_directory(separation_models_))
 		separation_models_ = path_join(AppConfig::auto_gsv_uvr(), "roformer");
@@ -59,13 +164,10 @@ void RvcPage::load_defaults() {
     faq_->submit([root = a.settings.cfg.rvc_root](std::stop_token) { return faq_text(root); });
 }
 
-void RvcPage::connect(RvcConversion& service, DialogService& files) {
-    service_ = &service;
+void RvcPage::connect(WorkspaceSettings& prefs, OutputHistory& history, DialogService& files) {
+    service_ = std::make_unique<RvcConversion>(prefs, history);
     files_ = &files;
     ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { load_defaults(); });
-    active_ = ui.events().on<ActivePage>([this](const auto& page) {
-        if (page.destination == destination) refresh();
-    });
     auto& a = *service_;
     ui.root().marginX = 0.0f;
 	ui.root().marginY = 0.0f;
@@ -75,7 +177,18 @@ void RvcPage::connect(RvcConversion& service, DialogService& files) {
 	{
 		auto& card = ui["rvcParamsCard"_id];
 		// —— 左卡切换由顶部导航驱动（转换 / 模型工具 / 音源分离 / 常见问题）——
-		auto& tabs = card["rvcParamsBody"_id]["rvcParamsCol"_id];
+		auto& body = card["rvcParamsBody"_id];
+        auto& tabs = body["rvcParamsCol"_id];
+        auto show = [this](auto& widget, int tab) {
+            setVisibleFn(widget, [this, tab] { return tab_index == tab; });
+        };
+        show(tabs["rvcTabConvert"_id], 0);
+        show(tabs["rvcTabTools"_id], 1);
+        show(tabs["rvcTabSep"_id], 2);
+        show(tabs["rvcTabFaq"_id], 3);
+        show(body["rvcActions"_id], 0);
+        show(body["rvcToolActions"_id], 1);
+        show(body["rvcSepActions"_id], 2);
         auto grow = [](auto& tab, auto& wrap) {
             setStretch(tab, 1.f);
             setStretch(wrap, 1.f);
@@ -116,21 +229,10 @@ void RvcPage::refresh() {
         ui.find("rvcFaqText"_id).text = std::move(*result->first);
 	voc::RvcConversion& a = *service_;
 
-	// —— Combo → cfg（Combo 无 onChange，用 shadow 比较）——
-	if (f0_index != applied_f0_index_) {
-		a.settings.cfg.rvc_f0_method = std::clamp(f0_index, 0, 2);
-		applied_f0_index_ = f0_index;
-		a.settings.dirty_settings = true;
-	}
-	if (device_index != applied_device_) {
-		a.settings.cfg.rvc_device = device_index;
-		a.settings.dirty_settings = true;
-	}
-	if (format_index != applied_format_index_) {
-		a.settings.cfg.rvc_output_format = std::clamp(format_index, 0, 5);
-		applied_format_index_ = format_index;
-		a.settings.dirty_settings = true;
-	}
+    // 整数下拉框直接写配置，只有三态字符串需要转换。
+    if (wasEdited(ui.find("rvcF0"_id)) || wasEdited(ui.find("rvcDevice"_id)) ||
+        wasEdited(ui.find("rvcFormat"_id))) a.settings.dirty_settings = true;
+    const int device_index = a.settings.cfg.rvc_device;
 	if (half_mode_index_ != applied_half_mode_index_) {
 		const std::string value = half_mode_index_ == 1 ? "on" : (half_mode_index_ == 2 ? "off" : "auto");
 		if (a.settings.cfg.rvc_use_fp16 != value) {
@@ -142,7 +244,6 @@ void RvcPage::refresh() {
 		}
 		applied_half_mode_index_ = half_mode_index_;
 	}
-	device_index = applied_device_ = a.settings.cfg.rvc_device;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
@@ -154,13 +255,6 @@ void RvcPage::refresh() {
 
 	// —— 左卡内容：由顶部导航切换（转换 / 模型工具 / 音源分离 / 常见问题），页面内不再重复页签 ——
 	auto& tabs = body["rvcParamsCol"_id];
-	setVisible(tabs["rvcTabConvert"_id], tab_index == 0);
-	setVisible(tabs["rvcTabTools"_id], tab_index == 1);
-	setVisible(tabs["rvcTabSep"_id], tab_index == 2);
-	setVisible(tabs["rvcTabFaq"_id], tab_index == 3);
-	setVisible(body["rvcActions"_id], tab_index == 0);
-	setVisible(body["rvcToolActions"_id], tab_index == 1);
-	setVisible(body["rvcSepActions"_id], tab_index == 2);
 	{
 		setStretch(tabs, 1.f);
 		const auto setup_scroll = [&](auto& scroll) {

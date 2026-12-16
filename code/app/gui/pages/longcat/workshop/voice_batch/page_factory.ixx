@@ -41,13 +41,19 @@ inline auto layout() {
 } // namespace factory_ui
 
 struct FactoryPage {
-    Mk::EventSubscription active_;
     static constexpr int destination = screen::Factory;
+    PageStatus status();
+    Monitor monitor() const;
 
     Mk::View<FactoryPage> ui;
     auto layout() { return factory_ui::layout(); }
-    void connect(voc::VoiceWorkshop& app, DialogService& dialogs);
-    void refresh(const FactoryState& task, const AppConfig& config);
+    void connect(WorkspaceSettings& prefs, VoiceCatalog& voices, DialogService& dialogs);
+    void notify(const auto& signal) { batch_->notify(signal); }
+    void poll(bool) { if (batch_->factory.running) batch_->poll_factory(); }
+    void refresh();
+
+private:
+    std::unique_ptr<VoiceBatch> batch_;
 };
 
 } // namespace voc::ui

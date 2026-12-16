@@ -34,8 +34,8 @@ inline auto layout() {
 } // namespace log_ui
 
 struct LogPage {
-    Mk::EventSubscription active_;
     static constexpr int destination = screen::Log;
+    PageStatus status();
 
     Mk::View<LogPage> ui;
     auto layout() { return log_ui::layout(); }

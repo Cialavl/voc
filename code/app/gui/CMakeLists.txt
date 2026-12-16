@@ -72,7 +72,6 @@ set(gui_interfaces
     pages/system/logs/page.ixx
     pages/system/settings/page.ixx
     platform/platform_api.ixx
-    shared_page_layout_templates/form_with_results.ixx
     windows/main_window.ixx
     windows/main_layout.ixx
     windows/page_catalog.ixx

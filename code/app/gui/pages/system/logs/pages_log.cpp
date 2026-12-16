@@ -9,6 +9,21 @@ import voc.gui.theme;
 
 extern "C++" {
 namespace voc::ui {
+
+PageStatus LogPage::status() {
+    const auto& p = pal();
+    PageStatus s;
+    int warnings = 0, errors = 0;
+    for (const LogLine& line : log_->log_lines) {
+        if (line.level == 4) ++errors;
+        else if (line.level == 3) ++warnings;
+    }
+    s.dot = errors > 0 ? rgba(p.danger) : (warnings > 0 ? rgba(p.warning) : rgba(p.success));
+    s.text = "运行日志 " + std::to_string(log_->log_lines.size()) + " 行 · 警告 " + std::to_string(warnings)
+        + " · 错误 " + std::to_string(errors);
+    return s;
+}
+
 using Mk::ui::operator""_id;
 namespace {
 
@@ -136,9 +151,6 @@ void draw_log_body(const AppLog& log, int level, bool auto_scroll, LogViewport& 
 } // namespace
 
 void LogPage::connect(AppLog& log, AppFeedback& feedback) {
-    active_ = ui.events().on<ActivePage>([this](const auto& page) {
-        if (page.destination == destination) refresh();
-    });
 	log_ = &log;
 	auto& col = ui["logCol"_id];
 

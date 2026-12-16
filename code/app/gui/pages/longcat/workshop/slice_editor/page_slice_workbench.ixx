@@ -174,22 +174,17 @@ inline auto layout() {
 
 struct SliceWorkbenchPage {
     static constexpr int destination = screen::Slices;
+    PageStatus status();
 
-    voc::VoiceWorkshop& workshop;
+    VoiceSlicing workshop;
     DialogService& dialogs;
     const WindowAppearance& appearance;
 
-    explicit SliceWorkbenchPage(voc::VoiceWorkshop& app, DialogService& files, const WindowAppearance& native)
-        : workshop(app), dialogs(files), appearance(native) {}
+    SliceWorkbenchPage(WorkspaceSettings& prefs, VoiceCatalog& voices, DialogService& files, const WindowAppearance& native)
+        : workshop{prefs, voices}, dialogs(files), appearance(native) {}
+    void notify(const auto& signal) { workshop.notify(signal); }
+    void poll(bool) { if (workshop.slice.running) workshop.poll_slicing(); }
     decltype(auto) operator[](auto key) & { return root[key]; }
-
-    struct Summary {
-        const std::string& text;
-        bool busy;
-        float progress;
-        int level;
-    };
-    Summary summary();
 
 	// —— 工程/分析状态 ——
 	SliceProject project;

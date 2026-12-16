@@ -5,7 +5,6 @@ import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
 export import gsv;
 export import voc.gui.components;
-export import voc.gui.shared_page_layout_templates.form_with_results;
 
 export extern "C++" {
 
@@ -15,7 +14,6 @@ namespace gsv_training_ui {
 using namespace Mk::ui;
 using Mk::ui::button;
 using Mk::ui::card;
-using forms::formCard;
 
 inline auto modeUI() {
     return row("trainMode"_id).children(
@@ -87,7 +85,7 @@ inline auto formUI() {
 }
 
 inline auto layout() {
-    return formCard("trainingCard"_id, "trainingScroll"_id, formUI());
+    return card("trainingCard"_id).child(scroll("trainingScroll"_id, formUI()));
 }
 
 } // namespace gsv_training_ui

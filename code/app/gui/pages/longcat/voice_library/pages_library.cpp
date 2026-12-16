@@ -14,6 +14,22 @@ import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc::ui {
+
+PageStatus LibraryPage::status() {
+    const auto& p = pal();
+    PageStatus s;
+    s.dot = rgba(p.success);
+    s.text = "音色库 " + std::to_string(catalog.library.voices.size()) + " 个音色";
+    const auto* voice = catalog.voice();
+    if (voice) s.text += " · 已选 " + voice->name;
+    if (voice && catalog.player.playing(path_join(voice->dir, "source.wav"))) {
+        s.busy = true;
+        s.dot = rgba(p.accent);
+        s.text = "试听中 · " + path_filename(catalog.player.source());
+    }
+    return s;
+}
+
 using Mk::ui::operator""_id;
 namespace {
 
@@ -232,7 +248,7 @@ void LibraryPage::init() {
 	setSizeOverrides(total, {.fixedHEm = 1.0f});
 
 	auto& bar = player["libProgress"_id];
-	bar.fractionFn = [&a] { return playback_progress(); };
+	bar.fractionFn = [&a] { return a.player.progress(); };
 	setStretch(bar, 1.0f);
 	setSizeOverrides(bar, {.fixedHEm = kBarH});
 	// 细条（0.64em）放不下 ImGui 自带的百分比文字（上下会被裁掉）；左右已有「00:03 / 00:09」时间标签，
@@ -392,7 +408,7 @@ void LibraryPage::draw(const Rect& r) {
 				mk::metrics::textSizeAt(fs, "00:00").x) + fs * 0.25f;
 			setSizeOverrides(played, {.fixedW = clock_w, .fixedHEm = 1.0f});
 			setSizeOverrides(total, {.fixedW = clock_w, .fixedHEm = 1.0f});
-			played.text = format_mmss(static_cast<double>(playback_progress()) * v->seconds);
+			played.text = format_mmss(static_cast<double>(a.player.progress()) * v->seconds);
 			total.text = format_mmss(v->seconds);
 			apply_progress_style(bar, fs);
 		} else {
@@ -619,7 +635,7 @@ void draw_detail_wave(voc::VoiceCatalog& app) {
 	static const Peaks kNoPeaks;
 	const Peaks& peaks = (app.player.wave_path() == src) ? app.player.peaks() : kNoPeaks;
 	waveform(dl, inset(box, fs * 0.6f, fs * 0.55f), peaks, rgba(p.accent, playing ? 0.95f : 0.75f),
-		playing ? playback_progress() : -1.0f);
+		playing ? app.player.progress() : -1.0f);
 	if (peaks.values.empty()) {
 		text_center(dl, box, v->has_audio ? "无法解析参考音频" : "缺少 source.wav", rgba(p.text_dim), fs * 0.85f);
 	}

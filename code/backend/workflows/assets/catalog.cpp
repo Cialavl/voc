@@ -21,7 +21,6 @@ void VoiceCatalog::select_voice(const std::string& dir, bool reload) {
         return;
     }
     settings.cfg.selected_voice = dir;
-    if (!initial_voice_scan_) player.load_clip(path_join(dir, "source.wav"));
     if (on_selection) on_selection(reload);
 }
 
@@ -60,9 +59,9 @@ void VoiceCatalog::poll() {
     }
 }
 
-const ResultItem *OutputHistory::result() const {
+const ResultItem *OutputHistory::find(std::string_view path) const {
     for (const auto &r : results)
-        if (r.path == selected_result)
+        if (r.path == path)
             return &r;
     return nullptr;
 }
@@ -107,18 +106,6 @@ void OutputHistory::register_results(const std::vector<std::string>& paths, std:
     rescan_results();
 }
 
-void OutputHistory::select_result(const std::string& path) {
-    selected_result = path;
-    player.load_clip(path);
-    if (const auto* item = result()) settings.feedback.set_status("结果 · " + item->name);
-}
-
-bool OutputHistory::start_result_playback(std::string& error) {
-    if (const auto* item = result()) return player.play_result(*item, error);
-    error = "请先选择一条记录";
-    return false;
-}
-
 void OutputHistory::remove(std::string path) {
     if (path.empty() || deleting_) return;
     deleting_ = true;
@@ -134,9 +121,9 @@ void OutputHistory::poll() {
     if (auto done = removal_.poll()) {
         deleting_ = false;
         if (!done->first || done->first->second != ERROR_SUCCESS) {
+            if (done->first) ++results_revision; // 让可见列表恢复删除前释放的波形。
             settings.feedback.toast(done->first ? "删除失败（Windows 错误 " + std::to_string(done->first->second) + "）" : "删除失败");
         } else {
-            if (selected_result == done->first->first) selected_result.clear();
             rescan_results();
             settings.feedback.toast("已删除生成结果");
         }
@@ -146,12 +133,6 @@ void OutputHistory::poll() {
             registered_results = std::move(update->first->registered);
             results = std::move(update->first->merged);
             ++results_revision;
-            if (!selected_result.empty() && !result())
-                selected_result.clear();
-            if (initial_result_scan_) {
-                if (selected_result.empty() && !results.empty())
-                    select_result(results.front().path);
-            }
         } else
             settings.log.append_log("生成记录读取失败", 4);
         initial_result_scan_ = false;
@@ -172,14 +153,14 @@ void PreviewPlayer::load_clip(const std::string& path) {
 
 bool PreviewPlayer::play(const std::string& path, float seconds) {
     stop();
-    if (!start_playback(path, seconds)) return false;
+    if (!playback_.start(path, seconds)) return false;
     source_ = path;
     return true;
 }
 
 void PreviewPlayer::stop() {
     play_when_loaded_ = false;
-    if (active()) stop_playback();
+    if (active()) playback_.stop();
     source_.clear();
     playing_file_.reset();
 }
@@ -212,8 +193,8 @@ bool PreviewPlayer::play_result(const ResultItem& item, std::string& error) {
 }
 
 void PreviewPlayer::poll() {
-    if (auto error = take_playback_error(); !error.empty()) settings_.feedback.toast(std::move(error));
-    if (active() && !playback_active()) stop();
+    if (auto error = playback_.take_error(); !error.empty()) settings_.feedback.toast(std::move(error));
+    if (active() && !playback_.active()) stop();
     auto update = wave_job_.poll();
     if (!update) return;
     wave_loading_ = false;

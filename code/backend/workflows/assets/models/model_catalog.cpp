@@ -176,16 +176,14 @@ ModelCatalog scan_models(const AppConfig &cfg) {
     result.longcat = inspect_longcat(cfg);
     result.gsv_blocks = gsv_blocks(cfg);
     result.rvc_blocks = rvc_blocks(cfg);
+    result.gsv_reference_exists = path_exists(cfg.gsv_ref_wav);
     result.gsv_ready = is_directory(cfg.gsv_models) && std::ranges::all_of(result.gsv_blocks,
         [](const ModelFileInfo &file) { return !file.required || file.present; });
-    result.automatic.models_dir = AppConfig::auto_models_dir();
-    result.automatic.gsv_models = AppConfig::auto_gsv_models(cfg.gsv_version);
-    result.automatic.gsv_frontend = AppConfig::auto_gsv_frontend();
-    result.automatic.gsv_uvr = AppConfig::auto_gsv_uvr();
-    result.automatic.gsv_training_base = AppConfig::auto_gsv_training_base();
-    result.automatic.rvc_root = AppConfig::auto_rvc_root();
-    result.automatic.rvc_model = AppConfig::auto_rvc_model();
-    result.automatic.rvc_index = AppConfig::auto_rvc_index();
+    // 设置页的“恢复自动”和“恢复默认”共享后台生成的配置，点击时不再遍历目录。
+    result.automatic = AppConfig::defaults();
+    if (cfg.gsv_version != result.automatic.gsv_version)
+        result.automatic.gsv_models = AppConfig::auto_gsv_models(cfg.gsv_version);
+    result.automatic.gsv_version = cfg.gsv_version;
     result.denoise = AppConfig::auto_denoise_model(cfg.gsv_root);
     for (const auto &path : {path_join(cfg.models_dir, "text_encoder.pt"),
                              path_join(cfg.models_dir, "vae_decoder.pt"), cfg.gsv_models, cfg.gsv_frontend,

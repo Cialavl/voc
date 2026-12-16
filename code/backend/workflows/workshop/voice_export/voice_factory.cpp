@@ -7,10 +7,10 @@ import voc.foundation.text;
 
 namespace voc {
 
-bool VoiceWorkshop::start_factory() {
+bool VoiceBatch::start_factory() {
     if (factory.running)
         return false;
-    if (slice.running) {
+    if (voices.operation == VoiceCatalog::Operation::Slicing) {
         settings.feedback.toast("语音切片正在运行，等它结束再生成音色");
         return false;
     }
@@ -62,11 +62,12 @@ bool VoiceWorkshop::start_factory() {
         settings.feedback.toast("工厂线程启动失败");
         return false;
     }
+    voices.operation = VoiceCatalog::Operation::Packaging;
     settings.feedback.set_status("音色工厂运行中");
     return true;
 }
 
-void VoiceWorkshop::cancel_factory() {
+void VoiceBatch::cancel_factory() {
     if (!factory.running)
         return;
     factory_runner.cancel();
@@ -74,7 +75,7 @@ void VoiceWorkshop::cancel_factory() {
     settings.log.append_log("已请求取消音色工厂", 3);
 }
 
-void VoiceWorkshop::poll_factory() {
+void VoiceBatch::poll_factory() {
     for (const auto &line : factory_runner.drain_lines()) {
         LogLine l;
         l.text = line.text;
@@ -94,6 +95,7 @@ void VoiceWorkshop::poll_factory() {
     }
 
     if (vocsp::Summary summary; factory_runner.take_summary(summary)) {
+        voices.operation = VoiceCatalog::Operation::Idle;
         factory.running = false;
         factory.voices = summary.voices;
         factory.blocks = summary.blocks;
@@ -116,10 +118,10 @@ void VoiceWorkshop::poll_factory() {
     }
 }
 
-bool VoiceWorkshop::start_slicing(const std::string& input, const std::string& output, vocsp::EditorInput editor) {
+bool VoiceSlicing::start_slicing(const std::string& input, const std::string& output, vocsp::EditorInput editor) {
     if (slice.running)
         return false;
-    if (factory.running) {
+    if (voices.packaging()) {
         settings.feedback.toast("音色工厂正在运行，等它结束再切片");
         return false;
     }
@@ -167,11 +169,12 @@ bool VoiceWorkshop::start_slicing(const std::string& input, const std::string& o
         settings.feedback.toast("切片线程启动失败");
         return false;
     }
+    voices.operation = VoiceCatalog::Operation::Slicing;
     settings.feedback.set_status("语音切片运行中");
     return true;
 }
 
-void VoiceWorkshop::cancel_slicing() {
+void VoiceSlicing::cancel_slicing() {
     if (!slice.running)
         return;
     slice_runner.cancel();
@@ -179,7 +182,7 @@ void VoiceWorkshop::cancel_slicing() {
     settings.log.append_log("已请求取消语音切片", 3);
 }
 
-void VoiceWorkshop::poll_slicing() {
+void VoiceSlicing::poll_slicing() {
     for (const auto &line : slice_runner.drain_lines()) {
         LogLine l;
         l.text = line.text;
@@ -207,6 +210,7 @@ void VoiceWorkshop::poll_slicing() {
         }
     }
     if (vocsp::Summary summary; slice_runner.take_summary(summary)) {
+        voices.operation = VoiceCatalog::Operation::Idle;
         slice.running = false;
         slice.cancelled = summary.cancelled;
         slice.cuts = std::move(summary.cuts);

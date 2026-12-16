@@ -21,6 +21,38 @@ import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc::ui {
+
+PageStatus StudioPage::status() {
+    const auto& p = pal();
+    PageStatus s;
+    const float previous = progress.value;
+    animate_progress(progress, synthesis.run.progress);
+    invalidate_progress(synthesis.engine.progress, previous);
+    if (synthesis.run.active()) {
+        s.busy = true;
+        s.dot = rgba(p.accent);
+        s.progress = std::clamp(progress.value, 0.0f, 1.0f);
+        s.text = "生成中";
+        if (synthesis.run.chunks > 0) s.text += " · 第 " + std::to_string(synthesis.run.chunk) + " / " + std::to_string(synthesis.run.chunks) + " 段";
+    } else if (synthesis.engine.loading()) {
+        s.busy = true;
+        s.dot = rgba(p.accent);
+        s.progress = std::clamp(synthesis.engine.progress, 0.0f, 1.0f);
+        s.text = "加载模型 · " + synthesis.engine.stage_text;
+    } else if (synthesis.engine.failed()) {
+        s.dot = rgba(p.danger);
+        s.text = "模型加载失败";
+        if (!synthesis.engine.error.empty()) s.text += " · " + synthesis.engine.error.substr(0, synthesis.engine.error.find('\n'));
+    } else if (synthesis.engine.ready()) {
+        s.dot = rgba(p.success);
+        s.text = "模型就绪 · 填好台词后开始生成";
+    } else {
+        s.dot = rgba(p.warning);
+        s.text = synthesis.settings.models.longcat.issues.empty() ? "待加载 · Ctrl + L 加载模型" : "龙猫模型不可用 · 请检查模型与设备设置";
+    }
+    return s;
+}
+
 using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;   // 本 TU 内直接用 mkui 短名（Id / metrics / setStretch / ...）
@@ -37,12 +69,6 @@ const char* const kEncoderItems[2] = {
 	AppConfig::encoder_label(1),
 };
 
-// 剪贴板读取：走 mkui 的 metrics::clipboard()。
-// 仅用于按钮回调（逻辑），不参与布局/绘制。
-std::string clipboard_text() {
-	return metrics::clipboard();
-}
-
 // ============================ 回调（自绘） ============================
 
 void preview_voice(voc::LongCat& app) {
@@ -57,10 +83,9 @@ void preview_voice(voc::LongCat& app) {
 
 void click_recent(voc::LongCat& app, const ResultItem& item) {
     auto& output = app.history;
-    output.select_result(item.path);
     if (output.player.playing(item.path)) return output.player.stop();
     std::string error;
-    if (!output.start_result_playback(error)) app.settings.feedback.toast(std::move(error));
+    if (!output.player.play_result(item, error)) app.settings.feedback.toast(std::move(error));
 }
 
 void play_last(voc::LongCat& app) {
@@ -393,11 +418,16 @@ void StudioPage::init() {
 	openTxt.onClick([this, &a] {
 		dialogs.pick_text_file([&a](const std::string& path) { a.import_script(path); });
 	});
-	scriptHead["sampleText"_id].onClick([&a] { a.settings.cfg.script = kSampleScript; });
+	auto set_script = [&a](std::string_view value) {
+		if (a.settings.cfg.script == value) return;
+		a.settings.cfg.script = value;
+		a.settings.dirty_settings = true;
+	};
+	scriptHead["sampleText"_id].onClick([set_script] { set_script(kSampleScript); });
 
 	auto& editor = scriptCol["scriptEditInput"_id];
 	editor.allowTab = true;
-	editor.onChange = [&a](const std::string& text) { a.settings.cfg.script = text; };
+	editor.onChange = set_script;
 	setStretch(editor, 1.f);
 	setStretch(scriptCol["fullScript"_id], 1.f);
 
@@ -411,15 +441,15 @@ void StudioPage::init() {
 		a.settings.feedback.toast("已复制全部台词");
 	});
 	auto& clear = scriptFoot["clearText"_id];
-	clear.onClick([&a] { a.settings.cfg.script.clear(); });
+	clear.onClick([set_script] { set_script(""); });
 
-	scriptFoot["pasteText"_id].onClick([&a] {
-		const std::string clip = clipboard_text();
+	scriptFoot["pasteText"_id].onClick([&a, set_script] {
+		const std::string clip = metrics::clipboard();
 		if (clip.empty()) {
 			a.settings.feedback.toast("剪贴板为空");
 			return;
 		}
-		a.settings.cfg.script = clip;
+		set_script(clip);
 		a.settings.feedback.toast("已粘贴剪贴板文本");
 	});
 
@@ -984,7 +1014,7 @@ void StudioPage::draw(const Rect& r) {
 	auto& doneLine = runCol["doneLine"_id];
 	setVisible(doneLine, done);
 	if (done) {
-		const ResultItem* result = a.history.result();
+		const ResultItem* result = a.history.find(a.run.out_path);
 		char line[192];
 		std::snprintf(line, sizeof(line), "完成 · %.1f 秒音频 · 用时 %s",
 			result ? result->seconds : 0.0f, format_clock(a.run.elapsed()).c_str());
@@ -1003,7 +1033,7 @@ void StudioPage::draw(const Rect& r) {
 		runPhase.text = phase_title(a.run.phase);
 		set_text_color(runPhase, p.text);
 		char pct[16];
-		std::snprintf(pct, sizeof(pct), "%d%%", static_cast<int>(progress * 100.0f));
+		std::snprintf(pct, sizeof(pct), "%d%%", static_cast<int>(progress.value * 100.0f));
 		runPct.text = pct;
 		set_text_color(runPct, p.accent);
 		// 多段时进度条上同步显示「第几段」，避免只看百分比不知道进行到哪段
@@ -1114,6 +1144,7 @@ void StudioPage::draw(const Rect& r) {
 	// 台词 / 输出名已由各自 onChange 写回，不需要布局后再比较缓冲区。
 	if (encoder_index != encoder_before) {
 		a.settings.cfg.encoder = encoder_index;
+		a.settings.dirty_settings = true;
 		a.invalidate_engine("VAE 编码器已修改");
 	}
 }

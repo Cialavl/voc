@@ -70,6 +70,7 @@ inline auto layout() {
 
 struct ResultsPage {
     static constexpr int destination = screen::Results;
+    PageStatus status();
 
     voc::OutputHistory& history;
 
@@ -98,6 +99,8 @@ struct ResultsPage {
     std::optional<std::size_t> revision;
     std::string listed_filter, subtitle;
 
+    const ResultItem* selected() const { return current ? history.find(current->selection) : nullptr; }
+    void select(const std::string& path);
     void sync_list(bool entering);
 	void init();
 	void draw(const Rect& r);

@@ -3,10 +3,9 @@ import std;
 import mkui;
 export import voc.gui.destinations;
 export import voc.gui.platform;
-export import voc.gui.shared_page_layout_templates.form_with_results;
 export import voc.audio.buffer.audio_clip;
 export import voc.gui.theme;
-import voc.workflows.app_log;
+export import voc.workflows.app_log;
 import voc.workflows.app_feedback;
 
 export extern "C++" {
@@ -298,6 +297,30 @@ void split_columns(const Rect& r, float gap, std::initializer_list<float> weight
 
 // —— 颜色 ——
 Color32 rgba(const Vec4& c, float alpha = 1.0f);
+// 由当前页面按需生成。状态栏和侧栏不保存业务对象。
+struct PageStatus {
+    Color32 dot = rgba(pal().text_dim);
+    bool busy = false;
+    std::string text;
+    float progress = -1.f;
+    std::optional<std::size_t> outputs;
+};
+
+struct Monitor {
+    std::string_view title;
+    std::string state;
+    std::array<std::pair<std::string_view, std::string>, 4> facts;
+    const std::deque<LogLine>* events = nullptr;
+    const Destination* next = nullptr;
+};
+
+inline float animate_progress(mk::Motion& shown, float value) {
+    const auto target = std::clamp(value, 0.f, 1.f);
+    if (target < shown.value || target == 1.f) shown.snap(target);
+    else shown.toward(target, 8.f, mk::metrics::deltaTime());
+    return shown.value;
+}
+
 Color32 mix_color(Color32 a, Color32 b, float t);
 
 // —— 文字 ——

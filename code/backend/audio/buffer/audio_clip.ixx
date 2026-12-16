@@ -38,14 +38,6 @@ struct Peaks {
 };
 Peaks compute_peaks(const std::vector<float>& mono, int buckets);
 
-// 播放（异步）：同一时刻只播一个；XAudio2 流式缓冲，播放进度按开始时刻 + 时长判断
-// Returns when queued. Device errors are delivered by take_playback_error().
-std::string take_playback_error();
-bool start_playback(const std::string& path, float duration_hint = 0.0f);
-void stop_playback();
-bool playback_active();
-float playback_progress();
-
 } // namespace voc
 
 }

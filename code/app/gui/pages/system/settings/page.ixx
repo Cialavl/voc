@@ -255,12 +255,16 @@ inline auto layout() {
 
 struct SettingsPage {
     static constexpr int destination = screen::Settings;
+    PageStatus status();
+    Monitor monitor() const;
 
-    voc::LongCat& synthesis;
-    const GsvState& gsv_state;
+    WorkspaceSettings& prefs;
+    VoiceCatalog& voices;
+    OutputHistory& history;
     DialogService& dialogs;
 
-    explicit SettingsPage(voc::LongCat& app, const GsvState& gsv, DialogService& files) : synthesis(app), gsv_state(gsv), dialogs(files) {}
+    SettingsPage(WorkspaceSettings& prefs, VoiceCatalog& voices, OutputHistory& history, DialogService& files)
+        : prefs(prefs), voices(voices), history(history), dialogs(files) {}
     decltype(auto) operator[](auto key) & { return root[key]; }
 
     std::function<void()> onQuit;
@@ -282,8 +286,12 @@ struct SettingsPage {
 	float vad_pad = 0.02f;
 	float vad_gap = 0.15f;
 	float vad_min = 0.25f;
-	void init();
-	void draw(const Rect& r);
+    void connect(LongCat& studio, const GsvState& gsv);
+    void draw(const Rect& r);
+
+private:
+    LongCat* studio_ = nullptr;
+    const GsvState* gsv_ = nullptr;
 };
 
 } // namespace voc::ui

@@ -10,7 +10,6 @@ export import voc.gui.pages.gsv.data_tools.enhancement.page_gsv_enhance;
 export import voc.gui.pages.gsv.data_tools.slicing.page_gsv_slice;
 export import voc.gui.pages.gsv.data_tools.transcription.page_gsv_asr;
 export import voc.gui.pages.gsv.training.page_gsv_training;
-export import voc.gui.shared_page_layout_templates.form_with_results;
 export import voc.workflows.assets.models;
 
 export extern "C++" {
@@ -21,7 +20,6 @@ namespace gsv_ui {
 using namespace Mk::ui;
 using Mk::ui::button;
 using Mk::ui::card;
-using forms::formWithResults;
 
 inline auto topKRowUI() {
     return row("gsvTopKRow"_id).children(
@@ -201,8 +199,7 @@ inline auto doneRowUI() {
 }
 
 inline auto paramsBodyUI() {
-    return formWithResults("gsvParamsBody"_id, "gsvParamsScroll"_id,
-        paramsColUI(),
+    return column("gsvParamsBody"_id).children(scroll("gsvParamsScroll"_id, paramsColUI()),
         actionsUI(),
         doneRowUI());
 }
@@ -211,6 +208,7 @@ inline auto textEditorActionsUI() {
     return row("gsvTextEditorActions"_id).children(
         button("gsvTextEditorClear"_id, gsv_caption("清空")),
         button("gsvTextEditorPaste"_id, gsv_caption("粘贴")),
+        button("copyText"_id, "复制全文"),
         spacer("gsvTextEditorActionsGrow"_id),
         button("gsvTextEditorDone"_id, gsv_caption("返回参数")));
 }
@@ -222,10 +220,13 @@ inline auto textEditorHeadUI() {
         label("gsvTextEditorCount"_id, ""));
 }
 
+inline constexpr std::size_t text_capacity = 8192;
+
 inline auto textEditorColUI() {
     return column("gsvTextEditorCol"_id).children(
         textEditorHeadUI(),
-        widget<mk::InputTextMultiline<"gsvTextEditorInput", 8192>>(),
+        widget<mk::InputTextMultiline<"gsvTextEditorInput", text_capacity>>(),
+        scroll("fullText"_id, textWrapped("textContent"_id)),
         textEditorActionsUI());
 }
 
@@ -266,12 +267,21 @@ inline auto tools(voc::GsvSynthesis& app, DialogService& dialogs, AnnotationEdit
 
 struct GsvPage {
     static constexpr int destination = screen::Gsv;
+    PageStatus status();
+    Monitor monitor() const;
 
-    voc::GsvSynthesis& synthesis;
+    voc::GsvSynthesis synthesis;
     DialogService& dialogs;
     AnnotationEditor& annotation;
 
-    explicit GsvPage(voc::GsvSynthesis& app, DialogService& files, AnnotationEditor& editor) : synthesis(app), dialogs(files), annotation(editor) {}
+    GsvPage(WorkspaceSettings& prefs, OutputHistory& history, DialogService& files, AnnotationEditor& editor)
+        : synthesis(prefs, history), dialogs(files), annotation(editor) {}
+    mk::Motion progress;
+    void notify(const auto& signal) { synthesis.notify(signal); }
+    void poll(bool completed) {
+        if (completed || synthesis.gsv_training_busy()) synthesis.poll_training();
+        if (completed || synthesis.gsv_busy()) synthesis.poll_gsv();
+    }
 
 
 	// Combo 的绑定值（shadow）：0 = v5turbo，1 = v5dev；split 0..5 = cut0..cut5

@@ -61,8 +61,8 @@ const char *phase_title(Phase p) {
 }
 
 double RunState::now_seconds() { return now_since_start(); }
-LongCat::LongCat(WorkspaceSettings& prefs, VoiceCatalog& catalog, OutputHistory& output, const FactoryState& batch)
-    : settings(prefs), voices(catalog), history(output), factory(batch) {
+LongCat::LongCat(WorkspaceSettings& prefs, VoiceCatalog& catalog, OutputHistory& output)
+    : settings(prefs), voices(catalog), history(output) {
     voices.can_select_voice = [this] { return can_select_voice(); };
     voices.on_selection = [this](bool reload) { voice_changed(reload); };
 }
@@ -95,6 +95,7 @@ void LongCat::poll() {
     if (auto update = script_job_.poll()) {
         if (auto& file = update->first; file && settings.cfg.script == file->original) {
             settings.cfg.script = std::move(file->text);
+            settings.dirty_settings = true;
             settings.feedback.toast("已载入台词：" + file->filename);
         } else if (update->second) settings.feedback.toast("读取台词文件失败");
         else settings.feedback.toast("台词已被编辑，保留当前内容");
@@ -121,12 +122,12 @@ bool LongCat::engine_loaded_current() const {
 }
 
 bool LongCat::can_load() const {
-    return !runner.busy() && !factory.active() && engine_ready() && voices.voice() && voices.voice()->can_synthesize();
+    return !runner.busy() && !voices.packaging() && engine_ready() && voices.voice() && voices.voice()->can_synthesize();
 }
 
 bool LongCat::can_unload() const {
     // 只卸载「已就绪 + 引擎空闲」的模型：加载中/生成中由服务会话持有引擎，join 会卡 UI
-    return engine.ready() && !runner.busy() && !factory.active();
+    return engine.ready() && !runner.busy() && !voices.packaging();
 }
 
 bool LongCat::unload_engine() {
@@ -152,7 +153,7 @@ bool LongCat::load_engine(bool discard_previous) {
         settings.feedback.toast("正在加载或生成，请稍候");
         return false;
     }
-    if (factory.active()) {
+    if (voices.packaging()) {
         settings.feedback.toast("音色工厂运行中，等它结束再加载模型");
         return false;
     }
@@ -553,8 +554,7 @@ void LongCat::finish_run(bool ok, bool cancelled, const std::string &error) {
         run.ok = true;
         run.progress = 1.0f;
         history.rescan_results();
-        history.select_result(run.out_path);
-        const ResultItem *r = history.result();
+        const ResultItem *r = history.find(run.out_path);
         settings.feedback.toast("生成完成 · " +
               (r ? std::to_string(static_cast<int>(r->seconds + 0.5f)) + " 秒音频" : std::string("已保存")));
         settings.log.append_log("完成：" + run.out_path, 5);

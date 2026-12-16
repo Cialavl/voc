@@ -3,12 +3,12 @@
 #include <xaudio2.h>
 #include <cmath>
 import std;
-import voc.audio.buffer.audio_clip;
+import voc.audio.playback.preview;
 import voc.tasks.tasks;
 
 import voc.foundation.text;
 
-namespace voc {
+namespace voc::audio {
 namespace {
 // 所有模块共用的试听播放器：XAudio2 流式缓冲，避免 WinMM PlaySound 的断续/延迟。
 // XAudio2_8.dll 通过 LoadLibrary 动态查找，不新增链接依赖；失败时回退 PlaySound。
@@ -114,7 +114,9 @@ struct XAudioPlayer {
     bool com_initialized_ = false;
 };
 
-struct Playback {
+} // namespace
+
+struct Playback::State {
     using Clock = std::chrono::steady_clock;
     std::mutex mutex;
     unsigned long long generation = 0;
@@ -153,16 +155,14 @@ struct Playback {
             PlaySoundW(nullptr, nullptr, 0);
     }
 };
-Playback &playback() {
-    static Playback instance;
-    return instance;
-}
-} // namespace
 
-bool start_playback(const std::string &path, float duration_hint) {
+Playback::Playback() : state_(std::make_unique<State>()) {}
+Playback::~Playback() = default;
+
+bool Playback::start(const std::string &path, float duration_hint) {
     if (path.empty())
         return false;
-    auto &state = playback();
+    auto &state = *state_;
     std::lock_guard lock(state.mutex);
     const auto request = ++state.generation;
     state.active = true;
@@ -184,8 +184,8 @@ bool start_playback(const std::string &path, float duration_hint) {
     return true;
 }
 
-void stop_playback() {
-    auto &state = playback();
+void Playback::stop() {
+    auto &state = *state_;
     std::lock_guard lock(state.mutex);
     ++state.generation;
     state.active = false;
@@ -194,25 +194,25 @@ void stop_playback() {
     state.lane.cancel();
 }
 
-bool playback_active() {
-    auto &state = playback();
+bool Playback::active() const {
+    auto &state = *state_;
     std::lock_guard lock(state.mutex);
     return state.active;
 }
 
-float playback_progress() {
-    auto &state = playback();
+float Playback::progress() const {
+    auto &state = *state_;
     std::lock_guard lock(state.mutex);
     if (!state.active || state.seconds <= 0.f)
         return 0.f;
-    const auto elapsed = std::chrono::duration<float>(Playback::Clock::now() - state.start);
+    const auto elapsed = std::chrono::duration<float>(State::Clock::now() - state.start);
     return std::clamp(elapsed.count() / state.seconds, 0.f, 1.f);
 }
 
-std::string take_playback_error() {
-    auto &state = playback();
+std::string Playback::take_error() {
+    auto &state = *state_;
     std::lock_guard lock(state.mutex);
     return std::exchange(state.error, {});
 }
 
-} // namespace voc
+} // namespace voc::audio

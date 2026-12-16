@@ -14,6 +14,63 @@ import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc::ui {
+
+PageStatus GsvPage::status() {
+    const auto& p = pal();
+    PageStatus s;
+    if (view == GsvPage::View::Data) {
+        s.text = "GSV 数据工具 · 音频切片 / UVR5 / 降噪 / 识别 / 标注 / 数据集准备";
+    } else if (view == GsvPage::View::Training) {
+        const bool active = synthesis.gsv_training_busy();
+        s.busy = active;
+        s.dot = active ? rgba(p.accent) : rgba(p.text_dim);
+        s.text = active ? "GSV 微调训练 · 进行中" : "GSV 微调训练 · 待命";
+    } else {
+        const auto& g = synthesis.gsv;
+        if (g.active()) {
+            s.busy = true;
+            s.dot = rgba(p.accent);
+            s.text = g.phase_text.empty() ? "正在合成" : g.phase_text;
+            if (g.chunks > 0 && g.chunk > 0) s.text += " · 第 " + std::to_string(g.chunk) + " / " + std::to_string(g.chunks) + " 段";
+            s.progress = animate_progress(progress, g.progress);
+        } else if (g.failed) {
+            s.dot = rgba(p.danger);
+            s.text = "合成失败";
+            if (!g.error.empty()) s.text += " · " + g.error.substr(0, g.error.find('\n'));
+        } else if (g.done) {
+            s.dot = rgba(p.success);
+            char line[192];
+            std::snprintf(line, sizeof(line), "合成完成 · %.1fs · 用时 %.1fs", g.audio_seconds, g.elapsed());
+            s.text = line;
+            s.progress = animate_progress(progress, g.progress);
+        } else {
+            s.dot = g.loaded ? rgba(p.warning) : rgba(p.text_dim);
+            s.text = g.loaded ? "GSV 就绪 · 填好文本后开始生成" : "GSV 待命 · 首次生成会自动加载模型";
+        }
+    }
+    return s;
+}
+
+Monitor GsvPage::monitor() const {
+    if (view == View::Synthesis) return {};
+    if (view == GsvPage::View::Data) {
+        const auto& g = *this;
+        return {"数据准备", "识别、校对后可制作数据集", {{
+            {"识别清单", g.asr_panel.last_manifest().empty() ? "暂无" : "已生成"},
+            {"标注输入", g.annotation_panel.input_manifest().empty() ? "未选择" : "已选择"},
+            {"校对清单", g.annotation_panel.saved_manifest().empty() ? "暂无" : "已保存"}
+        }}, &synthesis.settings.log.log_lines, &gsv_tools[2]};
+    }
+    {
+        const auto t = synthesis.gsv_training_status();
+        return {"微调进度", t.message.empty() ? "待命" : t.message, {{
+            {"训练步数", std::to_string(t.global_step)},
+            {"进度", std::format("{:.0f}%", t.fraction * 100.f)},
+            {"权重", t.weights.empty() ? "暂无" : "已写入"}
+        }}, &synthesis.settings.log.log_lines, &gsv_tools[0]};
+    }
+}
+
 using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;
@@ -367,6 +424,7 @@ void GsvPage::init() {
 			a.settings.dirty_settings = true;
 		};
 		auto& editor_actions = editor_col["gsvTextEditorActions"_id];
+		editor_actions["copyText"_id].onClick([&a] { setClipboard(a.settings.cfg.gsv_text); });
 		auto& clear = editor_actions["gsvTextEditorClear"_id];
 		clear.onClick([&a] {
 			a.settings.cfg.gsv_text.clear();
@@ -677,7 +735,20 @@ void GsvPage::draw(const Rect& available) {
 		editor_col.spacing = fs * 0.55f;
 		editor_col["gsvTextEditorHead"_id].spacing = fs * 0.55f;
 		auto& input = editor_col["gsvTextEditorInput"_id];
-		if (a.settings.cfg.gsv_text != input.c_str()) input.setText(a.settings.cfg.gsv_text);
+		const auto& text = a.settings.cfg.gsv_text;
+        const bool preview = text.size() >= gsv_ui::text_capacity;
+        auto& full = editor_col["fullText"_id];
+        setVisible(input, !preview);
+        setVisible(full, preview);
+        full.height = std::max(fs * 4.f, content.h - fs * 9.f);
+        if (preview) {
+            auto& displayed = full["textContent"_id].text;
+            if (displayed.get() != text) displayed = text;
+        } else if (text != input.c_str()) {
+            input.setText(text);
+        }
+        auto& heading = editor_col["gsvTextEditorHead"_id]["gsvTextEditorTitle"_id];
+        heading.subtitle = preview ? "全文预览 · 只读" : gsv_caption("输入或粘贴多行文本");
 		input.lines = std::max(8, static_cast<int>((content.h - fs * 9.0f) / (fs * 1.45f)));
 		std::size_t chars = utf8_count(a.settings.cfg.gsv_text);
 		int line_count = 1;
@@ -687,6 +758,8 @@ void GsvPage::draw(const Rect& available) {
 		editor_col["gsvTextEditorHead"_id]["gsvTextEditorCount"_id].text = count_buf;
 		auto& editor_actions = editor_col["gsvTextEditorActions"_id];
 		editor_actions.spacing = fs * 0.55f;
+        setVisible(editor_actions["copyText"_id], preview);
+        apply_button_style(editor_actions["copyText"_id], style_secondary(p, fs), fs);
 		apply_button_style(editor_actions["gsvTextEditorClear"_id], style_secondary(p, fs), fs);
 		apply_button_style(editor_actions["gsvTextEditorPaste"_id], style_secondary(p, fs), fs);
 		apply_button_style(editor_actions["gsvTextEditorDone"_id], style_primary(p, fs), fs);
@@ -770,7 +843,7 @@ void GsvPage::draw(const Rect& available) {
 		style_action_row(actions, fs);
 		auto& run = actions["gsvRun"_id];
 		run.label = a.gsv.active() ? gsv_caption("生成中…") : gsv_caption("开始生成", "合成语音");
-		setEnabled(run, !checking_reference_ && !a.gsv.active() && a.gsv_can_run());
+		setEnabled(run, !checking_reference_ && !a.gsv_busy() && !a.gsv_training_busy() && a.gsv_can_run());
 		apply_button_style(run, style_primary(p, fs), fs);
 
 		auto& cancel = actions["gsvCancel"_id];

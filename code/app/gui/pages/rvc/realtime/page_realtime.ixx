@@ -153,6 +153,8 @@ inline auto layout() {
 
 struct RealtimePage {
     static constexpr int destination = screen::Realtime;
+    PageStatus status();
+    Monitor monitor() const;
 
     using Devices = std::pair<std::vector<std::string>, audio::RealtimeDeviceList>;
     using DeviceScan = tasks::Latest<Devices>;
@@ -190,13 +192,20 @@ struct RealtimePage {
 
     Mk::View<RealtimePage> ui;
     auto layout() { return realtime_ui::layout(); }
-    void connect(RealtimeConversion& service, DialogService& files);
+    void connect(WorkspaceSettings& prefs, DialogService& files);
     void refresh();
+    void notify(const auto& signal) { service_->notify(signal); }
+    void poll(bool completed) {
+        if (completed || service_->realtime.running || service_->realtime_transitioning() || service_->realtime_host.busy())
+            service_->poll_realtime();
+    }
+    RealtimeConversion& service() { return *service_; }
 
 private:
-    RealtimeConversion* service_{};
+    std::unique_ptr<RealtimeConversion> service_;
+
     DialogService* files_{};
-    Mk::EventSubscription ready_, active_;
+    Mk::EventSubscription ready_;
     std::unique_ptr<DeviceScan> device_job_ = std::make_unique<DeviceScan>();
     void load_defaults();
 

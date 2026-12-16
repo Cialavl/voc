@@ -15,6 +15,20 @@ import voc.foundation.paths;
 import voc.foundation.text;
 
 namespace voc::ui {
+
+PageStatus ResultsPage::status() {
+    const auto& p = pal();
+    PageStatus s;
+    s.dot = rgba(p.success);
+    s.outputs = visible.size();
+    s.text = "生成记录 " + std::to_string(visible.size()) + " 条";
+    if (const auto* item = history.find(history.player.source()); item && shows(*item)) {
+        s.busy = true;
+        s.text = "试听中 · " + path_filename(item->path);
+    }
+    return s;
+}
+
 using Mk::ui::operator""_id;
 namespace {
 
@@ -117,7 +131,11 @@ const char* output_empty_hint(const std::string& filter) {
 
 // 结果列表渲染回调（ChildRegion.body）：
 // 行内容与迁移前一致（播放/停止图标 + 文件名 + 秒数/体积 + 时间），滚动复用
-void draw_result_list(voc::OutputHistory& app, ResultsPage::ListState& state, const std::string& filter, std::span<const std::size_t> visible) {
+void draw_result_list(ResultsPage& page) {
+    auto& app = page.history;
+    auto& state = *page.current;
+    const auto& visible = page.visible;
+    const auto& filter = page.filter;
 	const Palette& p = pal();
 	const float fs = metrics::fontSize();
 	Canvas dl = Canvas::window();
@@ -145,7 +163,7 @@ void draw_result_list(voc::OutputHistory& app, ResultsPage::ListState& state, co
 		const bool pressed = hit.pressed;
 		const bool hovered = hit.hovered && mk::metrics::mouseHoveringRect(view);
 
-		const bool selected = item.path == app.selected_result;
+		const bool selected = item.path == state.selection;
 		const bool playing = app.player.playing(item.path);
 		const float rounding = fs * 0.5f;
 		if (selected) {
@@ -183,15 +201,14 @@ void draw_result_list(voc::OutputHistory& app, ResultsPage::ListState& state, co
 
 		if (hovered) mk::setCursor(mk::Cursor::Hand);
 		if (pressed) {
-			state.selection = item.path;
-			app.select_result(item.path);
+			page.select(item.path);
 		}
     });
 }
 
 // 预览头渲染回调：文件名（大一号，与音色库详情卡同一层级）
-void draw_preview_head(voc::OutputHistory& app) {
-	const ResultItem* r = app.result();
+void draw_preview_head(ResultsPage& page) {
+    const auto* r = page.selected();
 	if (!r) return;
 	const Palette& p = pal();
 	const float fs = metrics::fontSize();
@@ -204,8 +221,9 @@ void draw_preview_head(voc::OutputHistory& app) {
 }
 
 // 元信息 chip 行渲染回调：时长 / 体积 / 创建时间
-void draw_meta_chips(voc::OutputHistory& app) {
-	const ResultItem* r = app.result();
+void draw_meta_chips(ResultsPage& page) {
+    auto& app = page.history;
+    const auto* r = page.selected();
 	if (!r) return;
 	const Palette& p = pal();
 	const float fs = metrics::fontSize();
@@ -239,8 +257,9 @@ void draw_meta_chips(voc::OutputHistory& app) {
 }
 
 // 波形渲染回调：app.player.peaks()（选中记录已加载时）+ 播放进度
-void draw_wave(voc::OutputHistory& app) {
-	const ResultItem* r = app.result();
+void draw_wave(ResultsPage& page) {
+    auto& app = page.history;
+    const auto* r = page.selected();
 	if (!r) return;
 	const Palette& p = pal();
 	const float fs = metrics::fontSize();
@@ -252,7 +271,7 @@ void draw_wave(voc::OutputHistory& app) {
 	const bool playing = app.player.playing(r->path);
 	const Peaks empty_peaks;
 	waveform(dl, inset(wave, fs * 0.7f, fs * 0.7f), app.player.wave_path() == r->path ? app.player.peaks() : empty_peaks,
-		rgba(p.accent, playing ? 0.95f : 0.8f), playing ? playback_progress() : -1.0f);
+		rgba(p.accent, playing ? 0.95f : 0.8f), playing ? app.player.progress() : -1.0f);
 }
 
 // 预览空状态渲染回调
@@ -262,6 +281,15 @@ void draw_preview_empty(voc::OutputHistory&) {
 
 } // namespace
 
+
+void ResultsPage::select(const std::string& path) {
+    const auto* item = history.find(path);
+    if (!item || !shows(*item)) return;
+    current = &lists[filter];
+    current->selection = item->path;
+    history.player.load_clip(item->path);
+    history.settings.feedback.set_status("结果 · " + item->name);
+}
 
 void ResultsPage::sync_list(bool entering) {
 	auto& a = history;
@@ -285,23 +313,17 @@ void ResultsPage::sync_list(bool entering) {
         listed_filter = filter;
     }
     const bool switching = entering || current != &state;
-    if (!switching && (!changed || !a.selected_result.empty())) return;
+    if (!switching && !changed) return;
     current = &state;
     if (switching) state.restore_scroll = true;
     root["resListCard"_id]["resListCol"_id]["resListBody"_id].idname = "vocResultsList/" + filter;
-	const auto saved = std::ranges::find(a.results, state.selection, &ResultItem::path);
-	const ResultItem* item = saved != a.results.end() && shows(*saved) ? &*saved : a.result();
-	if (!item || !shows(*item)) {
-		const auto first = std::ranges::find_if(a.results, [this](const auto& entry) { return shows(entry); });
-		if (first == a.results.end()) {
-			state = {};
-			return;
-		}
-		item = &*first;
-	}
-	state.selection = item->path;
-	if (a.selected_result == item->path && a.player.wave_path() == item->path) return;
-	a.select_result(item->path);
+    if (visible.empty()) {
+        state = {};
+        return;
+    }
+    const auto* saved = selected();
+    if (!saved || !shows(*saved)) state.selection = a.results[visible.front()].path;
+    a.player.load_clip(state.selection);
 }
 
 void ResultsPage::init() {
@@ -342,7 +364,7 @@ void ResultsPage::init() {
 		body.padding = Vec2(0.0f, 0.0f);
 		body.flags = mk::winflags::NoBackground;
 		mk::setStretch(body, 1.0f);
-		body.body = [this](const Vec2&) { draw_result_list(history, *current, filter, visible); };
+		body.body = [this](const Vec2&) { draw_result_list(*this); };
 	}
 
 	// —— 右：预览卡 ——
@@ -370,7 +392,7 @@ void ResultsPage::init() {
 		name.padding = previewPadding;
 		name.flags = regionFlags;
 		mk::setSizeOverrides(name, {.fixedHEm = kNameRowH});
-		name.body = [&a](const Vec2&) { draw_preview_head(a); };
+		name.body = [this](const Vec2&) { draw_preview_head(*this); };
 
 		auto& meta = body["resMeta"_id];
 		meta.idname = "vocResultMeta";
@@ -378,7 +400,7 @@ void ResultsPage::init() {
 		meta.padding = previewPadding;
 		meta.flags = regionFlags;
 		mk::setSizeOverrides(meta, {.fixedHEm = kMetaRowH});
-		meta.body = [&a](const Vec2&) { draw_meta_chips(a); };
+		meta.body = [this](const Vec2&) { draw_meta_chips(*this); };
 
 		auto& wave = body["resWave"_id];
 		wave.idname = "vocResultWave";
@@ -386,7 +408,7 @@ void ResultsPage::init() {
 		wave.padding = previewPadding;
 		wave.flags = regionFlags;
 		mk::setSizeOverrides(wave, {.fixedHEm = kWaveRowH});
-		wave.body = [&a](const Vec2&) { draw_wave(a); };
+		wave.body = [this](const Vec2&) { draw_wave(*this); };
 
 		// 试听进度行：播放中 = 左「00:03」+ ProgressBar + 右「00:09」；未播放 = 时长 / 采样率信息行
 		// margin 归零 → 进度行与上方波形同宽，左右时间贴齐卡片内容区
@@ -404,7 +426,7 @@ void ResultsPage::init() {
 		mk::setSizeOverrides(total, {.fixedHEm = 1.0f});
 
 		auto& bar = player["resProgress"_id];
-		bar.fractionFn = [&a] { return playback_progress(); };
+		bar.fractionFn = [&a] { return a.player.progress(); };
 		mk::setStretch(bar, 1.0f);
 		mk::setSizeOverrides(bar, {.fixedHEm = kBarH});
 		// 同音色库：细条放不下默认百分比文字，用空格顶掉（左右已有时间标签）
@@ -419,25 +441,25 @@ void ResultsPage::init() {
 		auto& play = actions["resPlay"_id];
 		play.onClick([this] {
 			voc::OutputHistory& a = history;
-			const ResultItem* r = a.result();
+			const ResultItem* r = selected();
 			if (!r || !shows(*r)) return;
 			if (a.player.playing(r->path)) {
 				a.player.stop();
 				return;
 			}
 			std::string error;
-			if (!a.start_result_playback(error)) a.settings.feedback.toast(error);
+			if (!a.player.play_result(*r, error)) a.settings.feedback.toast(error);
 		});
 
 		auto& openFolder = actions["resOpenFolder"_id];
 		openFolder.onClick([this, &a] {
-			if (const auto* item = a.result(); item && shows(*item))
+			if (const auto* item = selected(); item && shows(*item))
 				open_path(a.settings.log, a.settings.feedback, path_parent(item->path));
 		});
 
 		auto& del = actions["resDelete"_id];
 		del.onClick([this] {
-			const ResultItem* r = history.result();
+			const ResultItem* r = selected();
 			if (!r || !shows(*r)) return;
 			pending_delete = r->path;
 			confirm.text = path_filename(pending_delete);
@@ -473,9 +495,8 @@ void ResultsPage::draw(const Rect& r) {
 	// PageBook 的侧栏点击可在导航同步之前绘制新页面。
 	sync_list(!current);
 	const float fs = mk::metrics::fontSize();
-	const ResultItem* sel = a.result();
+	const ResultItem* sel = selected();
 	if (sel && !shows(*sel)) sel = nullptr;
-	if (sel) current->selection = sel->path;
 	// —— 逐帧同步（字号 / 主题 / 选中项会变）；卡片内外边距统一走 style_card ——
 	root.spacing = fs * 0.9f;
 
@@ -526,7 +547,7 @@ void ResultsPage::draw(const Rect& r) {
 			mk::setSizeOverrides(played, {.fixedW = clock_w, .fixedHEm = 1.0f});
 			mk::setSizeOverrides(total, {.fixedW = clock_w, .fixedHEm = 1.0f});
 			const float seconds = result_duration(a, *sel);
-			played.text = format_mmss(static_cast<double>(playback_progress()) * seconds);
+			played.text = format_mmss(static_cast<double>(a.player.progress()) * seconds);
 			total.text = format_mmss(seconds);
 			apply_progress_style(bar, fs);
 		} else {

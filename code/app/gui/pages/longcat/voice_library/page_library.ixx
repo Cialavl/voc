@@ -76,6 +76,7 @@ inline auto layout() {
 
 struct LibraryPage {
     static constexpr int destination = screen::Library;
+    PageStatus status();
 
     voc::VoiceCatalog& catalog;
 
