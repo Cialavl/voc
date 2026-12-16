@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="744" viewBox="0 0 1080 744" role="img" aria-labelledby="title desc" lang="zh-CN">
+  <title id="title">声匠工作台的屏幕区域与源文件对照图</title>
+  <desc id="desc">以宽窗口下的声音克隆页为例。顶部工具、左侧目录、当前页面和底部状态分别对应右侧 A 到 D 四组文件。下方箭头展示示例按钮如何把预设台词送进编辑框。</desc>
+  <style>
+    svg { font: 18px "Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif; fill: #192f42 }
+    .title { font-size: 27px; font-weight: 700 }
+    .heading { font-size: 20px; font-weight: 700 }
+    .note { font-size: 16px; fill: #526476 }
+    .code { font: 18px Consolas,"Courier New",monospace }
+    .key { fill: #fff; font: bold 17px Arial,sans-serif; text-anchor: middle }
+    .blue { fill: #285aa5 }
+    .teal { fill: #10665b }
+    .purple { fill: #6341a2 }
+    .rust { fill: #92471d }
+    .paper { fill: #fff; stroke: #cbd5e1 }
+    .line { stroke: #ced9e3; fill: none }
+  </style>
+  <rect width="1080" height="744" rx="16" fill="#f6f8fb"/>
+  <text x="28" y="44" class="title">声音克隆页里的代码在哪里？</text>
+  <text x="28" y="75" class="note">宽窗口示意图 · 同一字母对应同一块界面</text>
+  <text x="734" y="44" class="heading">整扇窗口的布局</text>
+  <text x="734" y="73" class="code">windows/main_layout.ixx</text>
+
+  <!-- 主窗口按源码中的上下、左右关系排列，省略次要控件。 -->
+  <rect x="28" y="98" width="678" height="432" rx="12" class="paper"/>
+  <path d="M40 98H694Q706 98 706 110V155H28V110Q28 98 40 98" fill="#e3ecfb"/>
+  <circle cx="55" cy="127" r="15" class="blue"/>
+  <text x="55" y="133" class="key">A</text>
+  <text x="82" y="133" class="blue">目录 · 龙猫</text>
+  <rect x="195" y="109" width="96" height="36" rx="6" class="blue"/>
+  <text x="243" y="133" text-anchor="middle" fill="#fff">声音克隆</text>
+  <g font-size="16">
+    <text x="303" y="133">音色库</text>
+    <text x="361" y="133">切片编辑</text>
+    <text x="435" y="133">批量音色包</text>
+    <text x="525" y="133">输出</text>
+  </g>
+  <text x="683" y="133" text-anchor="end" class="note">深色　快捷键</text>
+
+  <path d="M28 155H181V482H28Z" fill="#e4f3ef"/>
+  <circle cx="55" cy="185" r="15" class="teal"/>
+  <text x="55" y="191" class="key">B</text>
+  <text x="82" y="191" class="teal">龙猫</text>
+  <rect x="41" y="207" width="127" height="36" rx="6" fill="#c4e5dc"/>
+  <path d="M49 216V234" fill="none" stroke="#10665b" stroke-width="4" stroke-linecap="round"/>
+  <text x="61" y="231" class="teal">声音克隆</text>
+  <text x="61" y="270">音色库</text>
+  <text x="61" y="306">切片编辑</text>
+  <text x="61" y="342">批量音色包</text>
+  <path d="M42 360H167" class="line"/>
+  <g class="teal">
+    <text x="48" y="391">›　GSV</text>
+    <text x="48" y="426">›　RVC</text>
+    <text x="48" y="461">›　工作区</text>
+  </g>
+
+  <rect x="181" y="155" width="525" height="327" fill="#f1edfb"/>
+  <g class="paper">
+    <rect x="194" y="168" width="281" height="54" rx="8"/>
+    <rect x="194" y="233" width="281" height="160" rx="8"/>
+    <rect x="194" y="404" width="281" height="65" rx="8"/>
+    <rect x="487" y="168" width="206" height="148" rx="8"/>
+    <rect x="487" y="328" width="206" height="141" rx="8"/>
+  </g>
+  <circle cx="218" cy="195" r="15" class="purple"/>
+  <text x="218" y="201" class="key">C</text>
+  <text x="243" y="201">当前音色</text>
+  <text x="459" y="201" class="note" text-anchor="end">试听　音色库</text>
+  <text x="210" y="263">台词脚本</text>
+  <text x="321" y="263" class="note">打开 .txt</text>
+  <rect x="398" y="242" width="63" height="31" rx="5" class="purple"/>
+  <text x="429" y="264" text-anchor="middle" fill="#fff">示例</text>
+  <rect x="208" y="282" width="253" height="67" rx="5" fill="#f3f5f8"/>
+  <text x="218" y="308" class="note">在这里写下要朗读的台词……</text>
+  <text x="458" y="378" text-anchor="end" class="note">清空　粘贴</text>
+  <text x="210" y="443">最近生成</text>
+  <text x="459" y="443" text-anchor="end" class="note">全部记录 →</text>
+  <text x="503" y="199">运行</text>
+  <text x="676" y="199" text-anchor="end" class="note">待命</text>
+  <text x="503" y="236" class="note">加载模型</text>
+  <rect x="502" y="254" width="176" height="43" rx="6" fill="#e7e3f2"/>
+  <text x="590" y="282" text-anchor="middle" fill="#655f7b">开始生成</text>
+  <text x="503" y="357" class="purple">合成参数</text>
+  <text x="676" y="357" text-anchor="end" class="note">文件输出</text>
+  <path d="M503 367H575" stroke="#6341a2" stroke-width="2"/>
+  <text x="503" y="395" class="note">采样步数</text>
+  <text x="503" y="437" class="note">引导强度</text>
+  <path d="M505 406H675M505 448H675" stroke="#e0d9f4" stroke-width="6" stroke-linecap="round"/>
+  <g class="purple"><circle cx="577" cy="406" r="6"/><circle cx="608" cy="448" r="6"/></g>
+  <path d="M28 482H706V518Q706 530 694 530H40Q28 530 28 518Z" fill="#f9ecdf"/>
+  <circle cx="55" cy="506" r="15" class="rust"/>
+  <text x="55" y="512" class="key">D</text>
+  <text x="82" y="512" class="rust">待加载 · Ctrl + L 加载模型</text>
+
+  <!-- 右侧的文件名相对于 code/app/gui/。 -->
+  <g>
+    <circle cx="750" cy="119" r="15" class="blue"/>
+    <text x="750" y="125" class="key">A</text>
+    <text x="778" y="126" class="heading blue">顶部按钮切到哪里</text>
+    <text x="778" y="155" class="code">windows/destinations.ixx</text>
+    <text x="778" y="180" class="code">windows/navigation.cpp</text>
+    <path d="M734 198H1051" class="line"/>
+    <circle cx="750" cy="225" r="15" class="teal"/>
+    <text x="750" y="231" class="key">B</text>
+    <text x="778" y="232" class="heading teal">左侧列出哪些页面</text>
+    <text x="778" y="262" class="code">windows/page_catalog.ixx</text>
+    <path d="M734 284H1051" class="line"/>
+    <circle cx="750" cy="315" r="15" class="purple"/>
+    <text x="750" y="321" class="key">C</text>
+    <text x="778" y="322" class="heading purple">声音克隆页的两栏</text>
+    <text x="778" y="351" class="code">pages/longcat/clone/</text>
+    <text x="778" y="381" class="note">摆放</text>
+    <text x="825" y="381" class="code">page_studio.ixx</text>
+    <text x="778" y="408" class="note">交互</text>
+    <text x="825" y="408" class="code">pages_studio.cpp</text>
+    <path d="M734 432H1051" class="line"/>
+    <circle cx="750" cy="466" r="15" class="rust"/>
+    <text x="750" y="472" class="key">D</text>
+    <text x="778" y="473" class="heading rust">底部显示什么进度</text>
+    <text x="778" y="505" class="code">windows/status.cpp</text>
+  </g>
+
+  <path d="M28 562H1052" class="line"/>
+  <text x="28" y="602" class="heading">跟着 C 区的「示例」按钮读一次</text>
+  <g class="note">
+    <text x="28" y="642">找到按钮的内部名字</text>
+    <text x="376" y="642">点击后，把示例存进台词</text>
+    <text x="756" y="642">刷新时，把台词填进编辑框</text>
+  </g>
+  <g class="code purple">
+    <text x="28" y="678">"sampleText"_id</text>
+    <text x="376" y="678">a.script = kSampleScript</text>
+    <text x="756" y="678">editor.setText(a.script)</text>
+  </g>
+  <path d="M277 671H344L336 664M344 671L336 678 M670 671H724L716 664M724 671L716 678" fill="none" stroke="#6341a2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <g class="note">
+    <text x="28" y="711">page_studio.ixx · 第 50 行</text>
+    <text x="376" y="711">pages_studio.cpp · 第 457 行</text>
+    <text x="756" y="711">pages_studio.cpp · 第 856 行</text>
+  </g>
+</svg>
