@@ -62,10 +62,14 @@ void fit_preview(Card& card, const Rect& area, Wave& wave, float minWaveEm, floa
 	for (auto density : {PreviewDensity::full, PreviewDensity::compact, PreviewDensity::minimal}) {
 		configure(plan, density);
 		const bool full = density == PreviewDensity::full;
-		plan.setSizeOverrides(wave, {.fixedHEm = full ? waveEm : minWaveEm});
+		plan.updateSizeOverrides(wave, [=](auto& size) {
+			size.fixedHEm = full ? waveEm : minWaveEm;
+			size.minHEm = minWaveEm;
+			size.maxHEm = size.prefHEm = waveEm;
+			size.shrinkPriority = 1;
+		});
 		if (density != PreviewDensity::minimal && plan.measureAtWidth(card, area.w).h > area.h) continue;
-		if (!full) plan.setSizeOverrides(wave, {
-			.minHEm = minWaveEm, .maxHEm = waveEm, .prefHEm = waveEm, .shrinkPriority = 1});
+		if (!full) plan.updateSizeOverrides(wave, [](auto& size) { size.fixedHEm = -1.f; });
 		plan.apply();
 		return;
 	}

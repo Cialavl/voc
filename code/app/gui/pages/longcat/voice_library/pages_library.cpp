@@ -249,6 +249,8 @@ void LibraryPage::bind(DesktopApp& a) {
 	// 试听 / 设为当前音色
 	auto& actions = detailCol["libActions"_id];
 	setStretch(actions["libActionsGrow"_id], 1.0f);
+	// 最小档收起台词后，波形达到上限时余量留在卡片底部。
+	updateSizeOverrides(actions, [](auto& size) { size.fixedHEm = 1.6f; });
 
 	auto& play = actions["libPlay"_id];
 	play.onClick([&a] {
@@ -444,9 +446,9 @@ void LibraryPage::draw(const Rect& r) {
 				plan.setLength(detailCol.marginX, 0.f);
 				plan.setLength(detailCol.marginY, full ? -1.f : 0.f);
 				plan.setLength(detailCol.spacing, fs * (full ? .55f : .30f));
-				plan.setSizeOverrides(detailCol["libHeadInfo"_id], {.fixedHEm = full ? 3.4f : 3.1f});
-				// 最小档收起台词后，波形达到上限时余量留在卡片底部。
-				plan.setSizeOverrides(actions, {.fixedHEm = 1.6f});
+				plan.updateSizeOverrides(detailCol["libHeadInfo"_id], [full](auto& size) {
+					size.fixedHEm = full ? 3.4f : 3.1f;
+				});
 			});
 		layout(listCard, split.first);
 		layout(detailCard, split.second);

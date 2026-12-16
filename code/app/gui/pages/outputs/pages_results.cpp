@@ -611,7 +611,7 @@ void ResultsPage::draw(const Rect& r) {
 					margins(previewCol);
 					margins(previewBody);
 					margins(actions);
-					plan.setSizeOverrides(actions, {.fixedHEm = full ? -1.f : 1.6f});
+					plan.updateSizeOverrides(actions, [full](auto& size) { size.fixedHEm = full ? -1.f : 1.6f; });
 				});
 		}
 		mk::layout(listCard, split.first);

@@ -168,7 +168,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
             for (const auto& issue : latest.issues) {
                 if (issue.node != index && issue.sibling != index) continue;
                 fail(std::format("{} 帧 {} 布局问题 {} {} 差值 {:.2f}×{:.2f}", name, latest.frame,
-                    int(issue.kind), latest.records[index].path, issue.excess.w, issue.excess.h));
+                    Mk::wg2::layoutIssueName(issue.kind), latest.records[index].path, issue.excess.w, issue.excess.h));
             }
         }
     };
@@ -183,13 +183,35 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         }
         verify_record(*part, name);
     };
+    using HitState = Mk::wg2::LayoutHitState;
+    const auto hit_state = [](const Mk::wg2::LayoutRecord* node) {
+        if (!node) return "缺少记录";
+        switch (node->hitState()) {
+        case HitState::Available: return "可命中";
+        case HitState::Disabled: return "已禁用";
+        case HitState::Clipped: return "裁剪至零";
+        case HitState::NoSubmissionData: return "无提交数据";
+        case HitState::Replayed: return "缓存回放";
+        case HitState::Unknown: return "无命中数据";
+        }
+        return "未知状态";
+    };
+    const auto verify_disabled = [&](std::string_view id, std::string_view name) {
+        const auto* node = find(id);
+        if (!node || node->enabled || node->hitState() != HitState::Disabled || node->hit ||
+            !node->submitted || node->clip.w < 1 || node->clip.h < 1) {
+            fail(std::format("{} 帧 {} {} 应显示为禁用且不可命中，实际 {}", name, latest.frame, id, hit_state(node)));
+            return;
+        }
+        verify_record(*node, name);
+    };
     const auto verify_actions = [&](std::initializer_list<std::string_view> ids, std::string_view name,
                                     std::optional<float> height_em = {}) {
         for (const auto id : ids) {
             const auto* node = find(id);
-            if (!node || !node->hit || !node->submitted || node->hit->w < 1 || node->hit->h < 1 ||
+            if (!node || node->hitState() != HitState::Available || node->hit->w < 1 || node->hit->h < 1 ||
                 node->hit->w + 1 < node->submitted->w || node->hit->h + 1 < node->submitted->h) {
-                fail(std::format("{} 帧 {} 操作不可完整命中 {}", name, latest.frame, id));
+                fail(std::format("{} 帧 {} 操作不可完整命中 {}（{}）", name, latest.frame, id, hit_state(node)));
                 continue;
             }
             verify_record(*node, name);
@@ -248,13 +270,21 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         } else {
             verify_actions({"/resOpenDir", "/resRefresh"}, name);
             verify_actions({"/resPlay", "/resOpenFolder", "/resDelete"}, name, find("/resPath") ? 0.f : 1.6f);
-            if (find("/resEngine")) {
-                for (auto id : {"/resEngine", "/resRate", "/resWhere"}) {
-                    const auto* row = find(id);
-                    if (!row || !row->measured || std::abs(row->allocated.h - row->measured->h) > 1)
-                        fail(std::format("{} 信息行缺失或偏离自然高度 {}", name, id));
-                }
+            // 自定义 InfoRow 的装配键不进入诊断路径。沿内部 info 横排找到实际参与纵排分配的父项。
+            int info_rows = 0;
+            for (const auto& info : latest.records) {
+                if (!info.path.ends_with("/info") || info.parent >= latest.records.size()) continue;
+                const auto& row = latest.records[info.parent];
+                if (row.parent >= latest.records.size() ||
+                    !latest.records[row.parent].path.ends_with("/resPreviewBody")) continue;
+                ++info_rows;
+                verify_record(row, name);
+                if (!row.measured || std::abs(row.allocated.h - row.measured->h) > 1)
+                    fail(std::format("{} 第 {} 条信息行偏离自然高度，分配 {:.1f} 自然 {:.1f}",
+                        name, info_rows, row.allocated.h, row.measured.value_or(Mk::wg2::Size{}).h));
             }
+            if (info_rows != 3 && (horizontal || info_rows != 0 || name == "resize-800x1040-output"))
+                fail(std::format("{} 输出详情应有三条信息行，实际 {}", name, info_rows));
         }
         if (show_progress) {
             const auto* bar = find(library ? "/libProgress" : "/resProgress");
@@ -262,6 +292,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
                 fail(std::format("{} 帧 {} 播放进度条不可见", name, latest.frame));
         }
     };
+    float narrow_device_width{};
     const auto shot_and_verify = [&](const std::string& name, int width, int height) {
         checks.shot(name);
         checks.action([&, name, width, height] {
@@ -287,7 +318,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
                     if (!part.path.ends_with("/libChips/filter")) continue;
                     ++filters;
                     verify_record(part, name);
-                    if (!part.hit || !part.submitted || part.hit->w + 1 < part.submitted->w ||
+                    if (part.hitState() != HitState::Available || part.hit->w + 1 < part.submitted->w ||
                         part.hit->h + 1 < part.submitted->h) fail("音色筛选按钮命中范围不足");
                 }
                 if (filters != 2) fail("缺少全部或角色筛选按钮");
@@ -299,10 +330,17 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
             }
             if (name.ends_with("-gsv-training")) {
                 verify_actions({"/trainDevice/dpo", "/trainDevice/device", "/trainDevice/amp"}, name);
+                verify_disabled("/trainActions/cancel", name);
                 for (auto id : {"/trainDevice/device", "/trainDevice/amp"}) {
                     const auto* combo = find(id);
                     if (!combo || !combo->previewFits.value_or(false))
                         fail(std::format("{} 下拉框预览缺失或被截断 {}", name, id));
+                }
+                // 夹具先在窄窗显示设备短名，再回到宽窗。两种文案都能放下也要确认全文恢复。
+                if (const auto* device = find("/trainDevice/device"); device && device->measured) {
+                    if (width == 800) narrow_device_width = device->measured->w;
+                    if (width == 1600 && (narrow_device_width <= 0 || device->measured->w <= narrow_device_width))
+                        fail("训练设备未在窄窗与宽窗之间切换文案");
                 }
                 for (auto id : {"/kindLabel", "/versionLabel", "/epochsLabel", "/batchLabel", "/saveLabel",
                                 "/deviceLabel", "/ampLabel"}) {
@@ -539,7 +577,25 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
             checks.action([&] { app.page = screen::Library; });
         }
     }
-    checks.action([&] { show_progress = false; app.clip_playing = false; output_tools[0].open(app); });
+    // 只替换隔离夹具中的内存记录，保留同一选中目录，检查禁用与恢复后的真实命中状态。
+    VoiceProfile available;
+    checks.action([&] {
+        auto& voice = app.library.voices.front();
+        available = std::exchange(voice, VoiceProfile{});
+        voice.dir = available.dir;
+        voice.name = available.name;
+        voice.character = available.character;
+    });
+    checks.action([&] {
+        verify_disabled("/libUse", "音色缺少模型");
+        app.library.voices.front() = std::move(available);
+    });
+    checks.action([&] {
+        verify_actions({"/libUse"}, "音色恢复可用", 1.6f);
+        show_progress = false;
+        app.clip_playing = false;
+        output_tools[0].open(app);
+    });
     animate(1600, 960, "restore after library");
 
     // 最小窗口约束：系统拖拽查询到的最小客户区与手动低于下限的 SetWindowPos 都必须被钳制。
