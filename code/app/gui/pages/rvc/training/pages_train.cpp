@@ -1,6 +1,6 @@
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.rvc.training.page_train;
 import voc.gui.platform;
@@ -147,8 +147,8 @@ void draw_train_diagnostics(const RvcTrainDiagnostics& data) {
 TrainPage::TrainPage() = default;
 TrainPage::~TrainPage() = default;
 
-void TrainPage::bind(DesktopApp& a) {
-	app = &a;
+void TrainPage::configure() {
+	auto& a = *model_;
 	device_index = std::clamp(a.cfg.rvc_train_device, 0, 2);
 	applied_f0_method_ = a.cfg.rvc_train_f0_method;
 	dataset_mode_index = std::clamp(a.cfg.rvc_train_dataset_mode, 0, 3);
@@ -239,7 +239,7 @@ void TrainPage::bind(DesktopApp& a) {
 		speaker_path.onChange = [this](const std::string& value) { speaker_rows_[speaker_row_].path = value; };
 		auto& browse = path_row["trainSpeakerBrowse"_id];
 		browse.onClick([this] {
-			app->files.pick_folder([this, row = speaker_row_, source = speaker_source_](const std::string& path) {
+			model_->files.pick_folder([this, row = speaker_row_, source = speaker_source_](const std::string& path) {
 				if (!path.empty() && source == speaker_source_ && row < speaker_rows_.size())
 					speaker_rows_[row].path = path;
 			}, "选择该说话人的音频目录");
@@ -548,7 +548,7 @@ void TrainPage::bind(DesktopApp& a) {
 		actions["trainCancel"_id].onClick([&a] { a.cancel_rvc_train(); });
 		actions["trainOpenOut"_id].onClick([&a] { open_path(a, a.cfg.rvc_train_output); });
 		actions["trainOpenLogs"_id].onClick([&a] { open_path(a, a.rvc_train.checkpoint_dir); });
-		actions["trainUseModel"_id].onClick([&a] {
+		actions["trainUseModel"_id].onClick([this, &a] {
 			if (a.rvc_train.model_path.empty() || !path_exists(a.rvc_train.model_path)) {
 				a.toast("还没有可用的训练产物");
 				return;
@@ -556,8 +556,7 @@ void TrainPage::bind(DesktopApp& a) {
 			a.cfg.rvc_model = a.rvc_train.model_path;
 			a.cfg.rvc_index = a.rvc_train.index_path;   // 若本次训练构建了 index 一并启用
 			a.cfg.save();
-			a.rvc_tab_index = a.rvc_tab_request = 0;
-			a.page = screen::Conversion;
+			onConversion();
 			a.toast(a.cfg.rvc_index.empty() ? "已把训练产物设为变声模型" : "已把训练产物与 index 设为变声模型");
 		});
 	}
@@ -573,7 +572,7 @@ void TrainPage::save_speaker_rows() {
 void TrainPage::draw_speaker_editor(float fs) {
 	auto& editor = root["trainParamsCard"_id]["trainParamsBody"_id]["trainParamsScroll"_id]["trainParamsCol"_id]["trainSpeakerEditor"_id];
 	editor.spacing = fs * kFormGapEm;
-	const auto& dataset_dir = app->cfg.rvc_train_dataset;
+	const auto& dataset_dir = model_->cfg.rvc_train_dataset;
 	const auto source = dataset_dir.empty() ? std::string{} : rvc_speaker_source_path(dataset_dir);
 	if (source != speaker_source_) {
 		if (!speaker_source_.empty()) {
@@ -595,7 +594,7 @@ void TrainPage::draw_speaker_editor(float fs) {
 			speaker_row_ = 0;
 		}
 		speaker_status_ = std::move(update->message);
-		if (update->saved) app->toast(speaker_status_);
+		if (update->saved) model_->toast(speaker_status_);
 	}
 	const auto& row = speaker_rows_[speaker_row_];
 	auto& path_row = editor["trainSpeakerPathRow"_id];
@@ -608,7 +607,7 @@ void TrainPage::draw_speaker_editor(float fs) {
 	sync_text(editor["trainSpeakerRepeat"_id], row.repeat);
 	editor["trainSpeakerPosition"_id].text = std::format("第 {} 行 / 共 {} 行", speaker_row_ + 1, speaker_rows_.size());
 
-	const bool ready = !app->rvc_train.running && !app->files.busy() && !speaker_manifest_.busy();
+	const bool ready = !model_->rvc_train.running && !model_->files.busy() && !speaker_manifest_.busy();
 	setEnabled(path_row["trainSpeakerPath"_id], ready);
 	setEnabled(editor["trainSpeakerName"_id], ready);
 	setEnabled(editor["trainSpeakerId"_id], ready);
@@ -628,8 +627,8 @@ void TrainPage::draw_speaker_editor(float fs) {
 }
 
 void TrainPage::draw(const Rect& r) {
-	if (!app) return;
-	DesktopApp& a = *app;
+	if (!model_) return;
+	TrainingModel& a = *model_;
 	device_index = applied_device_index_ = a.cfg.rvc_train_device;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();

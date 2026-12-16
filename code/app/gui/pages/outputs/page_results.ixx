@@ -1,7 +1,7 @@
 export module voc.gui.pages.outputs.page_results;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 export import voc.gui.components;
 
 export extern "C++" {
@@ -76,7 +76,10 @@ struct ResultsPage {
     ResultsPage& operator=(const ResultsPage&) = delete;
     ~ResultsPage();
 
-	DesktopApp* app = nullptr;
+	using Model = ResultsModel;
+	Model* model_{};
+    std::string filter;
+    bool shows(const ResultItem& item) const { return filter.empty() || filter == item.module; }
 
 	decltype(Mk::ui::part(results_ui::layout())) root{results_ui::layout()};
 	Mk::wg2::ChromeSlot chromeSlot{};
@@ -96,7 +99,7 @@ struct ResultsPage {
     std::vector<const ResultItem*> visible;
 
     void sync_list(bool entering);
-	void bind(DesktopApp& a);
+	void configure();
 	void draw(const Rect& r);
 };
 

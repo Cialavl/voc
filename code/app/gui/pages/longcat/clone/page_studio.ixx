@@ -1,7 +1,7 @@
 export module voc.gui.pages.longcat.clone.page_studio;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 export import voc.gui.components;
 
 export extern "C++" {
@@ -23,7 +23,7 @@ inline auto layout() {
 struct ScriptEditor {
 	decltype(Mk::ui::part(script_editor_ui::layout())) root{script_editor_ui::layout()};
 	Mk::wg2::ChromeSlot chromeSlot{};
-	// 文本变化回调：页面绑定时连接到 DesktopApp.script，用户输入时触发（程序改动由 setText 同步）
+	// 文本变化回调：页面绑定时连接到 StudioModel.script，用户输入时触发（程序改动由 setText 同步）
 	std::function<void(const std::string&)> onChange;
 
 	ScriptEditor();
@@ -233,7 +233,9 @@ struct StudioPage {
     ~StudioPage();
     decltype(auto) operator[](auto key) & { return root[key]; }
 
-	DesktopApp* app = nullptr;
+	using Model = StudioModel;
+	Model* model_{};
+	std::function<void()> onLibrary, onResults;
 	// Combo 的绑定值（shadow）：只有用户在下拉里真正改动才回写 app.cfg.encoder 并 invalidate_engine，
 	// 避免 app 内部回退编码器（如 mean 文件缺失时）被误判成用户修改。
 	int encoder_index = 0;
@@ -248,7 +250,7 @@ struct StudioPage {
 	decltype(Mk::ui::part(studio_ui::layout())) root{studio_ui::layout()};
 	Mk::wg2::ChromeSlot chromeSlot{};
 
-	void bind(DesktopApp& a);
+	void configure();
 	void draw(const Rect& r);
 
 };

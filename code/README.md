@@ -2,7 +2,7 @@
 
 预设命令在 `code/` 下执行。其他示例默认从仓库根目录 `mkvoc/` 开始。`code/` 是 CMake 源目录。构建后无参数启动 `voc.exe` 进入 GUI，有参数时由同一程序执行命令。
 
-从 [App](app/gui/application.cpp) 开始阅读桌面端代码，接着看[主窗口](app/gui/windows/main_window.cpp)和 [Builder 控件声明](app/gui/windows/main_layout.ixx)。页面目录、标注窗口和桌面用例见[工作台设计与验证](../docs/工作台设计与验证.md)。
+从 [run_desktop](app/gui/application.cpp) 开始阅读桌面端代码，接着看[主窗口](app/gui/windows/main_window.cpp)和 [Builder 控件声明](app/gui/windows/main_layout.ixx)。页面目录、标注窗口和桌面用例见[工作台设计与验证](../docs/工作台设计与验证.md)。
 
 ## 构建 Release
 

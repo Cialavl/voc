@@ -1,7 +1,7 @@
 // 批量制包使用工作台任务面板与状态栏，切片参数在设置中统一管理。
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.longcat.workshop.voice_batch.page_factory;
 import voc.gui.platform;
@@ -36,8 +36,8 @@ WidgetStyle soft_button_style(float fs, Vec4 fill, Color32 text) {
 FactoryPage::FactoryPage() = default;
 FactoryPage::~FactoryPage() = default;
 
-void FactoryPage::bind(DesktopApp& a) {
-	app = &a;
+void FactoryPage::configure() {
+	auto& a = *model_;
 
 	// —— 制包表单——
 	setStretch(root["factoryParamsCard"_id], 1.0f);
@@ -113,8 +113,8 @@ void FactoryPage::bind(DesktopApp& a) {
 }
 
 void FactoryPage::draw(const Rect& r) {
-	if (!app) return;
-	DesktopApp& a = *app;
+	if (!model_) return;
+	FactoryModel& a = *model_;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 	FactoryState& st = a.factory;

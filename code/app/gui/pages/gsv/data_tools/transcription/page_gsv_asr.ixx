@@ -2,7 +2,7 @@ export module voc.gui.pages.gsv.data_tools.transcription.page_gsv_asr;
 import std;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 export import voc.gui.components;
 export import voc.gui.shared_page_layout_templates.form_with_results;
 export import voc.workflows.workshop.data_job;
@@ -64,7 +64,7 @@ inline auto layout() {
 } // namespace gsv_asr_ui
 
 struct GsvAsrPanel {
-    void bind(DesktopApp& app);
+    void bind(DataFiles& app);
     void draw(const Rect& rect);
     std::string last_manifest() const;
 
@@ -72,7 +72,7 @@ struct GsvAsrPanel {
 
 private:
     decltype(Mk::ui::part(gsv_asr_ui::layout())) panel_{gsv_asr_ui::layout()};
-    DesktopApp* app_{};
+    DataFiles* app_{};
     std::string input_, model_, ct2_model_, funasr_models_, output_, vad_;
     std::vector<std::string> languages_;
     std::vector<const char*> language_labels_;

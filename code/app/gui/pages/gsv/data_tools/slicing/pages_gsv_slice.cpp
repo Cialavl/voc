@@ -1,6 +1,6 @@
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.gsv.data_tools.slicing.page_gsv_slice;
 import voc.gui.pages.gsv.gsv_i18n;
@@ -38,7 +38,7 @@ auto& bind_slice_slider(Row& row, const char* title, T& value, T minimum, T maxi
 
 } // namespace
 
-void GsvSlicePanel::bind(DesktopApp& app) {
+void GsvSlicePanel::bind(DataFiles& app) {
 	app_ = &app;
 	output_ = path_join(path_join(app.cfg.output_dir, "gsv"), "slice");
 	auto& form = panel_["sliceScroll"_id]["sliceForm"_id];

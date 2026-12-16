@@ -1,6 +1,15 @@
 export module voc.gui.destinations;
 import std;
-import voc.gui.desktop_state;
+
+export namespace voc {
+// 持久页号按原有顺序定义，目录可以独立分组和排序。
+namespace screen {
+enum PageId : int {
+    Studio, Library, Results, Log, Settings, Factory, Conversion, Training, Gsv, Realtime, Slices, Count,
+    ModuleResults  // 模块内视图，不占用 PageBook 目录项或持久页号
+};
+}
+}
 
 export namespace voc::ui {
 
@@ -11,25 +20,6 @@ struct Destination {
     int page;
     int view = -1;
     const char* filter = "";
-
-    bool selected(const DesktopApp& app) const {
-        if (app.page != page) return false;
-        if (page == screen::Results || page == screen::ModuleResults) return app.output_filter() == filter;
-        if (page == screen::Conversion) return app.rvc_tab_index == view;
-        if (page == screen::Gsv) return app.gsv_view_index == view;
-        return true;
-    }
-
-    void open(DesktopApp& app) const {
-        if (page == screen::ModuleResults) {
-            app.output_source_page = app.sidebar_page();
-            app.module_filter = filter;
-        }
-        app.page = page;
-        if (page == screen::Results) app.results_filter = filter;
-        if (page == screen::Conversion) app.rvc_tab_index = app.rvc_tab_request = view;
-        if (page == screen::Gsv) app.gsv_view_index = app.gsv_view_request = view;
-    }
 };
 
 inline constexpr Destination longcat_output{"输出", screen::ModuleResults, -1, "longcat"};

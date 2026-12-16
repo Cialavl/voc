@@ -126,7 +126,7 @@ void SliceWorkbenchPage::select_script(int block) {
     if (block < 0 || block >= static_cast<int>(script_rows.size()) || draft.row >= 0) return;
     const int row = script_rows[block];
     if (row < 0) {
-        app->toast(was_analyzing ? "正在对齐，请等待这一句的识别结果" :
+        model_->toast(was_analyzing ? "正在对齐，请等待这一句的识别结果" :
             project.cuts.empty() ? "点击「按原文对齐」生成对应区间" : "这句原文还没有对应区间");
         return;
     }
@@ -136,7 +136,7 @@ void SliceWorkbenchPage::select_script(int block) {
 }
 
 void SliceWorkbenchPage::start_analysis() {
-    if (app->slice.running || preprocess_running.load() || asr_running.load() || preparing_analysis) return;
+    if (model_->slice.running || preprocess_running.load() || asr_running.load() || preparing_analysis) return;
     if (draft.row >= 0 || importing || audio_loading) return;
     draft_cuts.clear();
     draft_done = 0;
@@ -284,7 +284,7 @@ void SliceWorkbenchPage::apply_analysis_prep(AnalysisPrep prep) {
         last_error = "保存精修快照失败：" + prep.snapshot_error;
         return;
     }
-    if (!prep.snapshot_path.empty()) app->toast("已保留精修快照：" + prep.snapshot_path);
+    if (!prep.snapshot_path.empty()) model_->toast("已保留精修快照：" + prep.snapshot_path);
     processed_media.clear();
     stop_preview();
     last_error.clear();
@@ -303,20 +303,20 @@ void SliceWorkbenchPage::apply_analysis_prep(AnalysisPrep prep) {
 }
 
 void SliceWorkbenchPage::start_alignment() {
-    app->slice_input = raw_dir;
-    app->slice_output = output_dir;
-    app->cfg.raw_dir = raw_dir;
+    model_->slice_input = raw_dir;
+    model_->slice_output = output_dir;
+    model_->cfg.raw_dir = raw_dir;
     was_analyzing = true;
-    if (!app->start_slicing({character, project.audio.source_path, preprocess_text_path, project.pcm})) {
+    if (!model_->start_slicing({character, project.audio.source_path, preprocess_text_path, project.pcm})) {
         was_analyzing = false;
         last_error = "切片线程启动失败";
     }
 }
 
 void SliceWorkbenchPage::refresh_uvr_presets() {
-    const std::string models_dir = app->cfg.gsv_uvr.empty()
+    const std::string models_dir = model_->cfg.gsv_uvr.empty()
         ? AppConfig::auto_gsv_uvr()
-        : app->cfg.gsv_uvr;
+        : model_->cfg.gsv_uvr;
     if (models_dir == scanned_uvr_dir) return;
     scanned_uvr_dir = models_dir;
     uvr_preset_names.clear();
@@ -373,8 +373,8 @@ void SliceWorkbenchPage::start_preprocess(const std::string& media, const std::s
         std::max(0, static_cast<int>(uvr_preset_paths.size()) - 1)));
     const std::string uvr_weight = uvr_preset_paths.empty() ? std::string() : utf8_path(uvr_preset_paths[preset_index]);
     const std::string uvr_name = uvr_preset_names.empty() ? std::string("UVR") : uvr_preset_names[preset_index];
-    const std::string uvr_device_value = app->cfg.uvr_device == 0 ? "cpu" : (app->cfg.uvr_device == 1 ? "cuda" : "auto");
-    const std::string denoise_device_value = app->cfg.denoise_device == 0 ? "cpu" : (app->cfg.denoise_device == 1 ? "cuda" : "auto");
+    const std::string uvr_device_value = model_->cfg.uvr_device == 0 ? "cpu" : (model_->cfg.uvr_device == 1 ? "cuda" : "auto");
+    const std::string denoise_device_value = model_->cfg.denoise_device == 0 ? "cpu" : (model_->cfg.denoise_device == 1 ? "cuda" : "auto");
     slice_analysis::PreprocessRequest request{media, role, output_root, denoise_weights, do_uvr, do_denoise,
         uvr_weight, uvr_name, uvr_device_value, denoise_device_value};
     preprocess_thread.submit([this, request = std::move(request)](std::stop_token token) {
@@ -438,7 +438,7 @@ void SliceWorkbenchPage::start_asr_analysis() {
         last_error = "没有可识别的音频";
         return;
     }
-    if (app->cfg.whisper_model.empty() || !path_exists(app->cfg.whisper_model)) {
+    if (model_->cfg.whisper_model.empty() || !path_exists(model_->cfg.whisper_model)) {
         last_error = "未配置可用的 Whisper 模型，无法对无文本音频做 ASR";
         return;
     }
@@ -449,8 +449,8 @@ void SliceWorkbenchPage::start_asr_analysis() {
         asr_phase = "ASR 识别中（加载模型）";
         asr_error.clear();
     }
-    asr_thread.submit([this, pcm = project.pcm, model = app->cfg.whisper_model,
-        use_gpu = app->cfg.asr_gpu, vad = app->cfg.vad_model,
+    asr_thread.submit([this, pcm = project.pcm, model = model_->cfg.whisper_model,
+        use_gpu = model_->cfg.asr_gpu, vad = model_->cfg.vad_model,
         cache = path_join(output_dir, ".asr-cache")](std::stop_token token) {
         const auto phase = [this](std::string text) {
             const std::scoped_lock lock(asr_mutex);
@@ -639,7 +639,7 @@ void SliceWorkbenchPage::poll_audio_load() {
 }
 
 void SliceWorkbenchPage::import_cuts(const std::string& path) {
-    if (path.empty() || audio_loading || asr_running || preprocess_running || app->slice.running) return;
+    if (path.empty() || audio_loading || asr_running || preprocess_running || model_->slice.running) return;
     importing = true;
     import_job.submit([path](std::stop_token) {
         SliceProject imported;

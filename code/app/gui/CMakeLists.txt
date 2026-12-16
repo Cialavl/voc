@@ -47,7 +47,8 @@ target_sources(voc PRIVATE FILE_SET faq TYPE CXX_MODULES BASE_DIRS "${CMAKE_CURR
     FILES "${CMAKE_CURRENT_BINARY_DIR}/generated/rvc_faq.ixx")
 set(gui_interfaces
     application.ixx
-    desktop_state.ixx
+    pages/page_models.ixx
+    testing/startup_hooks.ixx
     components/components_api.ixx
     pages/gsv/gsv_i18n.ixx
     windows/annotation_window.ixx

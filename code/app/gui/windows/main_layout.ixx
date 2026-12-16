@@ -67,30 +67,25 @@ inline auto helpUI() {
 }
 
 struct Notices {
+    AppFeedback& feedback;
     mk::ChromeSlot chromeSlot{};
     decltype(part(helpUI())) help{helpUI()};
     mk::ToastHost toasts;
     void visitChildren(auto visit) { visit(help); visit(toasts); }
-    DesktopApp* app{};
     mk::Size hint(const mk::Size&) const { return {}; }
     mk::Policy policy() const { return {}; }
     void draw(const Rect& r);
 };
 
-inline auto layout() {
+inline auto layout(auto& owner) {
     return column("root"_id).margin(0).children(
         toolbarUI(),
         overlay("body"_id).margin(0).children(
-            row("content"_id).margin(0).children(catalog_ui::layout(),
-                customWidget("moduleOutput"_id, catalog_ui::makePanel<ResultsPage>), monitorUI()),
-            customWidget("notices"_id, [] { return Notices{}; })),
+            row("content"_id).margin(0).children(catalog_ui::layout(owner),
+                catalog_ui::outputUI(owner.results), monitorUI()),
+            customWidget("notices"_id, [&feedback = owner.feedback()] { return Notices{feedback}; })),
         statusUI());
 }
-using View = Mk::View<MainWindow>;
-
-Pages bind(View& window, DesktopApp& app, AnnotationEditor& annotation,
-           std::array<int, screen::Count>& indices);
-
 } // namespace main_ui
 } // namespace voc::ui
 }

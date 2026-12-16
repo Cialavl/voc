@@ -1,7 +1,7 @@
 // ChildRegion 管理滚动，ListClipper 只提交可见日志和需要定位的末行。
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.workflows;
 import voc.gui.components;
 import voc.gui.pages.system.logs.page;
 import voc.gui.theme;
@@ -30,9 +30,9 @@ bool log_matches(const LogLine& line, int filter) {
 	return line.level >= filter && line.level <= 4;
 }
 
-void copy_all(const DesktopApp& app) {
+void copy_all(const AppLog& log) {
 	std::string all;
-	for (const auto& l : app.log_lines) {
+	for (const auto& l : log.log_lines) {
 		all += l.text;
 		all += '\n';
 	}
@@ -62,21 +62,21 @@ struct LogViewport {
 	bool following{};
 };
 
-void draw_log_body(const DesktopApp& app, LogViewport& viewport) {
+void draw_log_body(const AppLog& log, int level, bool auto_scroll, LogViewport& viewport) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const Rect area = metrics::screenContentRect();
 
 	// 过滤后的可见日志（-1 全部 / 3 警告及以上 / 4 仅错误）
 	std::vector<const LogLine*> shown;
-	shown.reserve(app.log_lines.size());
-	for (const LogLine& line : app.log_lines)
-		if (log_matches(line, app.log_level_filter)) shown.push_back(&line);
+	shown.reserve(log.log_lines.size());
+	for (const LogLine& line : log.log_lines)
+		if (log_matches(line, level)) shown.push_back(&line);
 
 	// 空状态：日志区占满整页，居中给一句提示 + 一句引导
 	if (shown.empty()) {
 		viewport = {};
-		if (app.log_lines.empty()) {
+		if (log.log_lines.empty()) {
 			empty_state(area, static_cast<int>(Icon::Terminal), "暂无日志", "运行或加载模型后，日志会实时显示在这里");
 		} else {
 			empty_state(area, static_cast<int>(Icon::Search), "当前筛选没有日志",
@@ -97,9 +97,9 @@ void draw_log_body(const DesktopApp& app, LogViewport& viewport) {
 	const float body_w = std::max(0.0f, area.x + area.w - body_x);
 
 	// 队列达到容量后新日志会替换首行，行数不再增长。
-	const bool follow = app.auto_scroll_log && (!viewport.following ||
+	const bool follow = auto_scroll && (!viewport.following ||
 		viewport.count != shown.size() || viewport.last_time != shown.back()->at);
-	viewport = {shown.size(), shown.back()->at, app.auto_scroll_log};
+	viewport = {shown.size(), shown.back()->at, auto_scroll};
 
 	constexpr std::string_view levels[]{"信息", "阶段", "进度", "警告", "错误", "成功"};
 	const int count = static_cast<int>(shown.size());
@@ -134,44 +134,40 @@ void draw_log_body(const DesktopApp& app, LogViewport& viewport) {
 
 } // namespace
 
-LogPage::LogPage() = default;
-LogPage::~LogPage() = default;
-
-void LogPage::bind(DesktopApp& a) {
-	app = &a;
-
-	auto& col = root["logCol"_id];
+void LogPage::connect(AppLog& log, AppFeedback& feedback) {
+	log_ = &log;
+	auto& col = ui["logCol"_id];
 
 	auto& head = col["logHead"_id];
 	head["logTitle"_id].title = "运行日志";
 	setStretch(head["logGrow"_id], 1.0f);
 
 	auto& copy = head["logCopy"_id];
-	copy.onClick([&a] {
-		copy_all(a);
-		a.toast("日志已复制到剪贴板");
+	copy.onClick([&log, &feedback] {
+		copy_all(log);
+		feedback.toast("日志已复制到剪贴板");
 	});
 	auto& clear = head["logClear"_id];
-	clear.onClick([&a] { a.log_lines.clear(); });
+	clear.onClick([&log] { log.log_lines.clear(); });
 	auto& autoScroll = head["logAuto"_id];
-	autoScroll.onClick([&a] { a.auto_scroll_log = !a.auto_scroll_log; });
+	autoScroll.onClick([this] { follow_ = !follow_; });
 
 	// 级别筛选：全部 / 警告及以上 / 仅错误
-	head["logAll"_id].onClick([&a] { a.log_level_filter = -1; });
-	head["logWarn"_id].onClick([&a] { a.log_level_filter = 3; });
-	head["logError"_id].onClick([&a] { a.log_level_filter = 4; });
+	head["logAll"_id].onClick([this] { level_ = -1; });
+	head["logWarn"_id].onClick([this] { level_ = 3; });
+	head["logError"_id].onClick([this] { level_ = 4; });
 
 	// 日志区：ChildRegion 原生描边 + 透明底，内边距统一；行内容由渲染回调自绘
 	auto& body = col["logBody"_id];
 	body.idname = "vocLogBody";
 	body.border = true;
 	body.flags = mk::winflags::NoBackground;
-	body.body = [&a, viewport = LogViewport{}](const Vec2&) mutable { draw_log_body(a, viewport); };
+	body.body = [this, &log, viewport = LogViewport{}](const Vec2&) mutable { draw_log_body(log, level_, follow_, viewport); };
 	setStretch(body, 1.0f);   // 日志区吃满剩余高度，标题行保持自然高
 }
 
-void LogPage::draw(const Rect& r) {
-	if (!app) return;
+void LogPage::refresh() {
+	auto& root = ui.root();
 	const float fs = metrics::fontSize();
 
 	style_card(root, fs);   // 字号 / 主题变化时同步卡片几何
@@ -181,29 +177,27 @@ void LogPage::draw(const Rect& r) {
 	head.spacing = fs * 0.60f;
 	int warnings = 0;
 	int errors = 0;
-	for (const LogLine& line : app->log_lines) {
+	for (const LogLine& line : log_->log_lines) {
 		if (line.level == 4) ++errors;
 		if (line.level == 3 || line.level == 4) ++warnings;
 	}
 	// 副标题只放总行数；告警计数直接标在筛选按钮上，避免标题行被截断
-	head["logTitle"_id].subtitle = std::to_string(app->log_lines.size()) + " 行 · 实时输出";
+	head["logTitle"_id].subtitle = std::to_string(log_->log_lines.size()) + " 行 · 实时输出";
 	head["logAll"_id].label = "全部";
 	head["logWarn"_id].label = warnings > 0 ? "警告+ " + std::to_string(warnings) : "警告+";
 	head["logError"_id].label = errors > 0 ? "错误 " + std::to_string(errors) : "错误";
-	head["logAuto"_id].label = app->auto_scroll_log ? "自动滚动" : "手动滚动";
+	head["logAuto"_id].label = follow_ ? "自动滚动" : "手动滚动";
 
 	// 工具按钮统一轻量样式；筛选与「自动滚动」按当前态给出强调色反馈
-	style_toolbar_button(head["logAll"_id], fs, app->log_level_filter == -1);
-	style_toolbar_button(head["logWarn"_id], fs, app->log_level_filter == 3);
-	style_toolbar_button(head["logError"_id], fs, app->log_level_filter == 4);
+	style_toolbar_button(head["logAll"_id], fs, level_ == -1);
+	style_toolbar_button(head["logWarn"_id], fs, level_ == 3);
+	style_toolbar_button(head["logError"_id], fs, level_ == 4);
 	style_toolbar_button(head["logCopy"_id], fs, false);
 	style_toolbar_button(head["logClear"_id], fs, false);
-	style_toolbar_button(head["logAuto"_id], fs, app->auto_scroll_log);
+	style_toolbar_button(head["logAuto"_id], fs, follow_);
 
 	auto& body = root["logCol"_id]["logBody"_id];
 	body.padding = Vec2{fs * 1.0f, fs * 0.80f};
-
-	layout(root, r);
 }
 
 } // namespace voc::ui

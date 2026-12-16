@@ -1,7 +1,7 @@
 export module voc.gui.pages.rvc.page_rvc;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.inference.service.rvc.model_tools;
 export import voc.gui.components;
 
@@ -15,8 +15,6 @@ export extern "C++" {
 // 引擎来自 backend/models/torch/rvc/common（合并自 rvc_cpp）：进程内离线推理，后台线程跑 RvcRunner / RvcModelToolRunner。
 //
 // 页面只负责：路径选择（文件对话框）、参数滑条、按钮事件、状态展示；
-// 转换流程在 DesktopApp::start_rvc()/poll_rvc()，模型工具在 DesktopApp::start_rvc_model_tool()/poll_rvc_model_tool()
-// （app.cpp），模型加载与推理实现在 rvc_runner.*，模型工具与说话人元数据在 model_tools.*。
 
 namespace voc::ui {
 
@@ -425,7 +423,9 @@ struct RvcPage {
     RvcPage& operator=(const RvcPage&) = delete;
     ~RvcPage();
 
-	DesktopApp* app = nullptr;
+	using Model = ConversionModel;
+	Model* model_{};
+	int tab_index = 0;
 
 	int device_index = 0;
 	// f0 提取方法下拉：0 = rmvpe（默认）, 1 = pm（Praat AC 移植）
@@ -474,7 +474,7 @@ struct RvcPage {
 	decltype(Mk::ui::part(rvc_ui::layout())) root{rvc_ui::layout()};
 	Mk::wg2::ChromeSlot chromeSlot{};
 
-	void bind(DesktopApp& a);
+	void configure();
 	void draw(const Rect& r);
 
 private:

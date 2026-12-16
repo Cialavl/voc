@@ -1,6 +1,6 @@
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.gui.pages.gsv.gsv_i18n;
 import voc.gui.pages.gsv.training.page_gsv_training;
 import voc.gui.platform;
@@ -30,7 +30,7 @@ std::string display_path(const std::filesystem::path& path) {
     return wide_to_utf8(path.wstring());
 }
 
-void configure_folder(DesktopApp& app, auto& row, const char* label, std::string& value) {
+void configure_folder(GsvTrainingModel& app, auto& row, const char* label, std::string& value) {
     row.label = label;
     row.valueFn = [&value] { return value; };
     row.showOpen = false;
@@ -73,7 +73,7 @@ void fit_device_row(auto& row, float width, std::span<const char* const> devices
 
 } // namespace
 
-void GsvTrainingPanel::bind(DesktopApp& app) {
+void GsvTrainingPanel::bind(GsvTrainingModel& app) {
     app_ = &app;
     graphs_ = AppConfig::auto_gsv_train_graphs();
     frontend_ = app.cfg.gsv_frontend.empty() ? AppConfig::auto_gsv_frontend()

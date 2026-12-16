@@ -1,6 +1,6 @@
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.gsv.data_tools.transcription.page_gsv_asr;
 import voc.gui.pages.gsv.gsv_i18n;
@@ -26,7 +26,7 @@ const char* const kSizeLabels[] = {gsv_caption("自选"), "medium", "medium.en",
 const char* const kPrecisionLabels[] = {gsv_caption("自动"), "FP32", "FP16", "INT8"};
 constexpr const char* kPrecisionValues[] = {"auto", "float32", "float16", "int8"};
 
-void folder_row(auto& row, DesktopApp& app, const char* title, std::string& path, bool open) {
+void folder_row(auto& row, DataFiles& app, const char* title, std::string& path, bool open) {
     row.label = title;
     row.valueFn = [&path] { return path; };
     row.showOpen = open;
@@ -36,7 +36,7 @@ void folder_row(auto& row, DesktopApp& app, const char* title, std::string& path
     };
 }
 
-void model_row(DesktopApp& app, auto& row, const char* title, std::string& path, const char* pattern) {
+void model_row(DataFiles& app, auto& row, const char* title, std::string& path, const char* pattern) {
     row.label = title;
     row.valueFn = [&path] { return path; };
     row.showOpen = false;
@@ -48,7 +48,7 @@ void model_row(DesktopApp& app, auto& row, const char* title, std::string& path,
 
 } // namespace
 
-void GsvAsrPanel::bind(DesktopApp& app) {
+void GsvAsrPanel::bind(DataFiles& app) {
     app_ = &app;
     model_ = app.cfg.whisper_model;
     funasr_models_ = vocsp::default_gsv_asr_options().funasr_models;

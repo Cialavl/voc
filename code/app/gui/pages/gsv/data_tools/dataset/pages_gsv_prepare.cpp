@@ -1,6 +1,6 @@
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import gsv;
 import voc.gui.pages.gsv.data_tools.dataset.page_gsv_prepare;
 import voc.gui.pages.gsv.gsv_i18n;
@@ -19,7 +19,7 @@ namespace {
 
 constexpr const char* kDevices[] = {"CPU", "CUDA"};
 
-void dataset_folder(DesktopApp& app, auto& row, const char* title, std::string& path) {
+void dataset_folder(DataFiles& app, auto& row, const char* title, std::string& path) {
     row.label = title;
     row.valueFn = [&path] { return path; };
     row.showOpen = false;
@@ -30,7 +30,7 @@ void dataset_folder(DesktopApp& app, auto& row, const char* title, std::string& 
 
 } // namespace
 
-void GsvPreparePanel::bind(DesktopApp& app) {
+void GsvPreparePanel::bind(DataFiles& app) {
     app_ = &app;
     output_ = path_join(app.cfg.root, "training/gsv/datasets");
     models_ = app.cfg.gsv_models;

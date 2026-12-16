@@ -1,7 +1,7 @@
 export module voc.gui.page_catalog;
 import std;
 import mkui;
-export import voc.gui.desktop_state;
+export import voc.gui.page_models;
 export import voc.gui.components;
 export import voc.gui.pages.gsv.synthesis;
 export import voc.gui.pages.longcat.clone.page_studio;
@@ -27,60 +27,88 @@ struct Pages {
     LibraryPage& library;
     SliceWorkbenchPage& editor;
     GsvPage& gsv;
+    RvcPage& conversion;
+    TrainPage& training;
     ResultsPage& results;
+    LogPage& log;
     SettingsPage& settings;
 };
 
 namespace catalog_ui {
 using namespace Mk::ui;
 
-// 页簿的导出视图包含页面描述类型，工厂需要具备外部链接。
-template<class Panel>
-Panel makePanel() { return Panel{}; }
+// 带自绘和动态布局的页面在控件树中原位构造，线程、回调及控件地址保持稳定。
+// MKUI 挂载时连接业务对象。异步配置返回后才读取路径、选择预设和启动扫描。
+template<class Surface>
+struct WorkPage {
+    Mk::View<WorkPage> ui;
+    static Surface make_surface() { return Surface{}; }
+    auto layout() { return customWidget("surface"_id, make_surface); }
 
-template<class Panel, mk::FixedString Key>
-auto workPage(mk::IdTag<Key> key, std::string title) {
-    return page(key, std::move(title), overlay("surface"_id).margin(0).children(
-        customWidget("panel"_id, makePanel<Panel>)));
+    void connect(typename Surface::Model& model) requires (!std::same_as<Surface, GsvPage>) {
+        ui.root().model_ = &model;
+    }
+
+    void connect(SynthesisModel& synthesis, GsvTrainingModel& training, AnnotationEditor& editor)
+        requires std::same_as<Surface, GsvPage> {
+        auto& page = ui.root();
+        page.model_ = &synthesis;
+        page.training = &training;
+        page.annotation = &editor;
+    }
+};
+
+template<class Panel, mk::FixedString Key, class... Services>
+auto workPage(mk::IdTag<Key> key, std::string title, Services&... services) {
+    return page(key, std::move(title), overlay("area"_id).margin(0).children(
+        component("panel"_id, WorkPage<Panel>{}).connect(services...)));
 }
 
-inline auto layout() {
+inline auto outputUI(ResultsModel& results) {
+    return overlay("moduleOutput"_id).margin(0).children(
+        component("panel"_id, WorkPage<ResultsPage>{}).connect(results));
+}
+
+inline auto layout(auto& owner) {
     return pageBook("book"_id).pages(
         pageGroup("longcat"_id, "龙猫").pages(
-            workPage<StudioPage>("studio"_id, "声音克隆"),
-            workPage<LibraryPage>("library"_id, "音色库"),
-            workPage<SliceWorkbenchPage>("editor"_id, "切片编辑"),
-            workPage<FactoryPage>("factory"_id, "批量音色包")),
+            workPage<StudioPage>("studio"_id, "声音克隆", owner.studio),
+            workPage<LibraryPage>("library"_id, "音色库", owner.library),
+            workPage<SliceWorkbenchPage>("editor"_id, "切片编辑", owner.slices),
+            workPage<FactoryPage>("factory"_id, "批量音色包", owner.factory)),
         pageGroup("gsv"_id, "GSV").pages(
-            workPage<GsvPage>("synthesis"_id, "语音工作台")),
+            workPage<GsvPage>("synthesis"_id, "语音工作台", owner.synthesis, owner.gsv_training, owner.annotation)),
         pageGroup("rvc"_id, "RVC").pages(
-            workPage<RvcPage>("conversion"_id, "变声工具"),
-            workPage<RealtimePage>("realtime"_id, "实时变声"),
-            workPage<TrainPage>("training"_id, "训练")),
+            workPage<RvcPage>("conversion"_id, "变声工具", owner.conversion),
+            workPage<RealtimePage>("realtime"_id, "实时变声", owner.realtime),
+            workPage<TrainPage>("training"_id, "训练", owner.training)),
         pageGroup("workspace"_id, "工作区").pages(
-            workPage<ResultsPage>("results"_id, "输出"),
-            workPage<LogPage>("log"_id, "运行日志"),
-            workPage<SettingsPage>("settings"_id, "设置")));
+            workPage<ResultsPage>("results"_id, "输出", owner.results),
+            page("log"_id, "运行日志", overlay("area"_id).margin(0).children(
+                component("panel"_id, LogPage{}).connect(owner.log(), owner.feedback()))),
+            workPage<SettingsPage>("settings"_id, "设置", owner.settings)));
 }
 
-// PageBook 按分组的叶子顺序编号，工作台保留自己的持久页号。
-inline Pages bind(auto& book, DesktopApp& app, AnnotationEditor& annotation,
-                  std::array<int, screen::Count>& indices) {
-    auto panels = std::apply([](auto&... groups) {
-        auto members = [](auto&... entries) { return std::tie(entries.root["panel"_id]...); };
+// 页簿编号由声明顺序决定。读取每个组件的目标编号，避免维护第二份目录。
+inline Pages configure(auto& book, std::array<int, screen::Count>& indices) {
+    auto unpack = []<class Panel>(Panel& panel) -> auto& {
+        if constexpr (std::same_as<Panel, LogPage>) return panel;
+        else return panel.ui.root();
+    };
+    auto panels = std::apply([&](auto&... groups) {
+        auto members = [&](auto&... entries) { return std::tie(unpack(entries.root["panel"_id])...); };
         return std::tuple_cat(std::apply(members, groups.children)...);
     }, book.pages);
+    static_assert(std::tuple_size_v<decltype(panels)> == screen::Count);
     int index = 0;
-    auto bindPage = [&](auto& panel) {
+    auto prepare = [&](auto& panel) {
         indices[panel.destination] = index++;
-        if constexpr (std::same_as<std::remove_cvref_t<decltype(panel)>, GsvPage>)
-            panel.bind(app, annotation);
-        else
-            panel.bind(app);
+        if constexpr (requires { panel.configure(); }) panel.configure();
     };
-    std::apply([&](auto&... panel) { (bindPage(panel), ...); }, panels);
+    std::apply([&](auto&... panel) { (prepare(panel), ...); }, panels);
     return {std::get<StudioPage&>(panels), std::get<LibraryPage&>(panels), std::get<SliceWorkbenchPage&>(panels),
-            std::get<GsvPage&>(panels), std::get<ResultsPage&>(panels), std::get<SettingsPage&>(panels)};
+            std::get<GsvPage&>(panels), std::get<RvcPage&>(panels), std::get<TrainPage&>(panels),
+            std::get<ResultsPage&>(panels), std::get<LogPage&>(panels), std::get<SettingsPage&>(panels)};
 }
 } // namespace catalog_ui
 } // namespace voc::ui

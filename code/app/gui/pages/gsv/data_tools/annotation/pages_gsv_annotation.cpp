@@ -1,6 +1,6 @@
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import gsv;
 import voc.gui.annotation_window;
 import voc.gui.pages.gsv.data_tools.annotation.page_gsv_annotation;
@@ -15,7 +15,7 @@ using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;
 
-void GsvAnnotationPanel::bind(DesktopApp& app, AnnotationEditor& editor) {
+void GsvAnnotationPanel::bind(DataFiles& app, AnnotationEditor& editor) {
     app_ = &app;
     output_ = path_join(path_join(app.cfg.output_dir, "gsv"), "annotation");
     editor_ = &editor;

@@ -1,6 +1,6 @@
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.workflows;
 import voc.gui.components;
 import voc.gui.platform;
 import voc.gui.main_window;
@@ -21,7 +21,9 @@ struct BarState {
     std::size_t outputs = 0;
 };
 
-BarState current_status(DesktopApp& a) {
+BarState current_status(MainWindow& owner) {
+    auto& a = owner.workflows;
+    const auto page = owner.current_page();
     const auto& p = pal();
     const auto first_line = [](const std::string& text) {
         const auto newline = text.find('\n');
@@ -29,7 +31,7 @@ BarState current_status(DesktopApp& a) {
     };
     BarState s{};
     s.outputs = a.results.size();
-    switch (a.page) {
+    switch (page) {
     case screen::Studio: {   // 龙猫 · 声音克隆（引擎加载 / 生成本体）
         if (a.run.active()) {
             s.busy = true;
@@ -68,11 +70,12 @@ BarState current_status(DesktopApp& a) {
     }
     case screen::ModuleResults:
     case screen::Results: {
+        const auto& output = page == screen::Results ? owner.pages().results : owner.module_output();
         s.dot = rgba(p.success);
-        s.outputs = std::ranges::count_if(a.results, [&a](const auto& item) { return a.shows_result(item); });
+        s.outputs = std::ranges::count_if(a.results, [&output](const auto& item) { return output.shows(item); });
         s.text = "生成记录 " + std::to_string(s.outputs) + " 条";
-        if (a.clip_playing && std::ranges::any_of(a.results, [&a](const auto& item) {
-                return item.path == a.clip_path && a.shows_result(item);
+        if (a.clip_playing && std::ranges::any_of(a.results, [&a, &output](const auto& item) {
+                return item.path == a.clip_path && output.shows(item);
             })) {
             s.busy = true;
             s.dot = rgba(p.accent);
@@ -108,13 +111,14 @@ BarState current_status(DesktopApp& a) {
         break;
     }
     case screen::Slices: {
-        if (!a.slice_workbench_status.empty()) {
-            s.text = a.slice_workbench_status;
-            s.busy = a.slice_workbench_busy;
-            s.progress = a.slice_workbench_progress;
-            s.dot = a.slice_workbench_level >= 3 ? rgba(p.danger)
-                : (a.slice_workbench_level == 2 ? rgba(p.warning)
-                : (a.slice_workbench_level == 1 ? rgba(p.success) : rgba(p.text_dim)));
+        const auto summary = owner.pages().editor.summary();
+        if (!summary.text.empty()) {
+            s.text = summary.text;
+            s.busy = summary.busy;
+            s.progress = summary.progress;
+            s.dot = summary.level >= 3 ? rgba(p.danger)
+                : (summary.level == 2 ? rgba(p.warning)
+                : (summary.level == 1 ? rgba(p.success) : rgba(p.text_dim)));
         } else {
             s.dot = rgba(p.warning);
             s.text = "切片编辑 · 选择角色素材后开始分析";
@@ -123,7 +127,7 @@ BarState current_status(DesktopApp& a) {
     }
     case screen::Conversion: {   // RVC
         s.dot = rgba(p.text_dim);
-        switch (a.rvc_tab_index) {
+        switch (owner.pages().conversion.tab_index) {
         case 0: {   // 变声
             const RvcState& rvc = a.rvc;
             if (rvc.active()) {
@@ -213,9 +217,9 @@ BarState current_status(DesktopApp& a) {
         break;
     }
     case screen::Gsv: {   // GSV（语音合成 / 数据工具 / 微调训练）
-        if (a.gsv_view_index == 1) {
+        if (owner.pages().gsv.view == GsvPage::View::Data) {
             s.text = "GSV 数据工具 · 音频切片 / UVR5 / 降噪 / 识别 / 标注 / 数据集准备";
-        } else if (a.gsv_view_index == 2) {
+        } else if (owner.pages().gsv.view == GsvPage::View::Training) {
             const bool active = a.gsv_training_busy();
             s.busy = active;
             s.dot = active ? rgba(p.accent) : rgba(p.text_dim);
@@ -274,8 +278,9 @@ BarState current_status(DesktopApp& a) {
 
 } // namespace
 
-void MainWindow::sync_status(DesktopApp& app, float width) {
-    const auto state = current_status(app);
+void MainWindow::sync_status(float width) {
+    auto& app = workflows;
+    const auto state = current_status(*this);
     auto& status = window["status"_id];
     status.spacing = mk::metrics::fontSize() * .82f;
     auto& task = status["task"_id];
@@ -288,7 +293,7 @@ void MainWindow::sync_status(DesktopApp& app, float width) {
     if (state.busy) window.requestFrame();
     const auto* voice = app.voice();
     auto& current = status["voice"_id];
-    mk::setVisible(current, voice && width > 61.f && workspace_for(app.sidebar_page()) == Workspace::LongCat);
+    mk::setVisible(current, voice && width > 61.f && workspace_for(sidebar_page()) == Workspace::LongCat);
     current.text = voice ? voice->name : "";
     mk::setSizeOverrides(current, {.fixedWEm = 10.f});
     auto& counts = status["totals"_id];

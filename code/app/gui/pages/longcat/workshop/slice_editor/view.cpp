@@ -1,7 +1,7 @@
 module voc.gui.pages.longcat.workshop.slice_editor.page_slice_workbench;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import gsv;
 import voc.audio.buffer.audio_clip;
 import voc.audio.codec;
@@ -132,11 +132,21 @@ void SliceWorkbenchPage::navigate(const TimelineInput& input) {
     }
 }
 
+SliceWorkbenchPage::Summary SliceWorkbenchPage::summary() {
+    const auto& text = root["swSheet"_id]["swControls"_id]["swStatus"_id].text.get();
+    const auto& task = model_->slice;
+    const bool busy = preprocess_running.load() || asr_running.load() || task.running || audio_loading.load()
+        || preparing_analysis;
+    const float progress = task.running && task.total > 0 ? task.progress() : -1.f;
+    const int level = !last_error.empty() ? 3 : busy ? 0 : project.valid() && !project.cuts.empty() ? 1 : 2;
+    return {text, busy, progress, level};
+}
+
 void SliceWorkbenchPage::draw(const Rect& rect) {
-    if (!app) return;
+    if (!model_) return;
     const float fs = metrics::fontSize();
     const bool compact = rect.w < fs * 46.f;
-    DesktopApp& a = *app;
+    SliceModel& a = *model_;
     // R18：配置改为后台加载后，页面可能在 cfg 就绪前完成 bind；目录仍为空时在首帧后补上
     // （只补默认值，不覆盖用户已经选择/清空的路径）。
     if (raw_dir.empty()) raw_dir = a.slice_input.empty() ? a.cfg.raw_dir : a.slice_input;
@@ -229,10 +239,10 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
             selected = project.cuts.empty() ? -1 : 0;
             load_script();
             if (!project.audio.source_path.empty()) begin_audio_load(project.audio.source_path);
-            app->toast("已加载切点文件");
+            model_->toast("已加载切点文件");
         } else {
             try { std::rethrow_exception(update->second); }
-            catch (const std::exception& error) { app->toast(error.what()); }
+            catch (const std::exception& error) { model_->toast(error.what()); }
         }
     }
 
@@ -401,12 +411,6 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
             format_time(project.duration()), project.cuts.size(), issue_count);
     }
     status.text = line;
-
-    a.slice_workbench_status = line;
-    a.slice_workbench_busy = preprocess_running.load() || asr_running.load() || a.slice.running || audio_loading.load() ||
-        preparing_analysis;
-    a.slice_workbench_progress = a.slice.running && a.slice.total > 0 ? a.slice.progress() : -1.0f;
-    a.slice_workbench_level = !last_error.empty() ? 3 : (a.slice_workbench_busy ? 0 : (project.valid() && !project.cuts.empty() ? 1 : 2));
 
     can_edit = !importing && !a.slice.running && !asr_running && !preprocess_running && !audio_loading;
     const bool split = editing && draft.action == SliceAction::Split;

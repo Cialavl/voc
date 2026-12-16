@@ -1,10 +1,10 @@
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 DesktopApp::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 ConversionModel::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.audio.buffer.audio_clip;
 import voc.gui.components;
 import voc.gui.platform;
@@ -42,7 +42,7 @@ const char* const kHalfItems[3] = {"auto（官方规则自动）", "on（强制 
 
 void RvcPage::setup_conversion() {
 	auto& col = root["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcParamsCol"_id]["rvcTabConvert"_id]["rvcConvertTabWrap"_id]["rvcConvertScroll"_id]["rvcConvertCol"_id];
-	auto& a = *app;
+	auto& a = *model_;
 	auto& head = col["rvcParamsTitle"_id];
 	head.title = "RVC 变声";
 	head.subtitle = "用 RVC 模型把任意音频转成目标音色（进程内推理，无需 Python）";
@@ -56,7 +56,7 @@ void RvcPage::setup_conversion() {
 	model_menu["rvcModelPreset"_id].current = &catalog_index_;
 	model_menu["rvcModelRefresh"_id].onClick([this] { refresh_inference_models(); });
 	model_menu["rvcModelUnload"_id].onClick([this, &a] {
-		if (!a.rvc_runner.unload_model()) return;
+		if (!a.unload_model()) return;
 		a.cfg.rvc_model.clear();
 		a.cfg.rvc_index.clear();
 		a.dirty_settings = true;
@@ -386,24 +386,24 @@ void RvcPage::setup_conversion() {
 }
 
 void RvcPage::switch_conversion_mode(bool batch) {
-	if (batch == batch_mode_ || app->rvc.running || app->files.busy()) return;
+	if (batch == batch_mode_ || model_->rvc.running || model_->files.busy()) return;
 	if (batch) {
-		single_input_ = std::move(app->rvc_input);
-		app->rvc_input = std::move(batch_directory_);
-		app->rvc_inputs = std::move(batch_files_);
+		single_input_ = std::move(model_->rvc_input);
+		model_->rvc_input = std::move(batch_directory_);
+		model_->rvc_inputs = std::move(batch_files_);
 	} else {
-		batch_directory_ = std::move(app->rvc_input);
-		batch_files_ = std::move(app->rvc_inputs);
-		app->rvc_input = std::move(single_input_);
-		app->rvc_inputs.clear();
+		batch_directory_ = std::move(model_->rvc_input);
+		batch_files_ = std::move(model_->rvc_inputs);
+		model_->rvc_input = std::move(single_input_);
+		model_->rvc_inputs.clear();
 	}
 	batch_mode_ = batch;
 	requestFrame();
 }
 
 void RvcPage::refresh_inference_models() {
-    catalog_root_ = app->cfg.rvc_root;
-    catalog_model_ = app->cfg.rvc_model;
+    catalog_root_ = model_->cfg.rvc_root;
+    catalog_model_ = model_->cfg.rvc_model;
     scanning_catalog_ = true;
     catalog_scan_.submit([root = catalog_root_](std::stop_token stop) {
         namespace fs = std::filesystem;
@@ -433,7 +433,7 @@ void RvcPage::poll_inference_models() {
     }
     scanning_catalog_ = false;
     if (!result->first) {
-        app->toast("无法读取变声音色目录");
+        model_->toast("无法读取变声音色目录");
         return;
     }
     catalog_paths_ = std::move(*result->first);

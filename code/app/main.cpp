@@ -47,6 +47,5 @@ int main() {
 			return voc_cli_main();
 		}
 	}
-	voc::ui::App app;
-	return app.run();
+	return voc::ui::run_desktop();
 }

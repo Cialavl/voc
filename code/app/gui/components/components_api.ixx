@@ -1,7 +1,7 @@
 export module voc.gui.components;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 export import voc.gui.shared_page_layout_templates.form_with_results;
 export import voc.audio.buffer.audio_clip;
 export import voc.gui.theme;
@@ -17,7 +17,7 @@ using Mk::wg2::Size;
 using Mk::wg2::Policy;
 namespace mk = Mk::wg2;
 
-bool open_path(DesktopApp& app, const std::string& path);
+bool open_path(const Messages& messages, const std::string& path);
 
 // ============================================================================
 // mkui(wg2) 通用小件

@@ -340,18 +340,6 @@ public:
 	std::string clip_path;
 	bool clip_playing = false;
 
-
-
-
-
-	// —— 侧栏按模块导航：请求由侧栏写入，页面消费后清空；索引字段供侧栏高亮 ——
-
-
-
-
-
-
-
 	bool dirty_settings = false;
 
 	// —— 生命周期 ——
@@ -457,7 +445,6 @@ public:
 	std::string text_trimmed() const;
 	bool can_run() const;
 
-protected:
     bool initial_voices_loading() const { return initial_voice_scan_; }
     bool initial_results_loading() const { return initial_result_scan_; }
     bool model_catalog_scanning() const { return scanning_models_; }

@@ -1,19 +1,12 @@
 import std;
 import mkui;
 import voc.gui.components;
-import voc.gui.desktop_state;
+import voc.workflows;
 import voc.gui.main_window;
 import voc.gui.destinations;
 
 namespace voc::ui {
 using Mk::ui::operator""_id;
-
-Pages main_ui::bind(View& window, DesktopApp& app, AnnotationEditor& annotation,
-                    std::array<int, screen::Count>& indices) {
-    auto& body = window["body"_id];
-    body["notices"_id].app = &app;
-    return catalog_ui::bind(body["content"_id]["book"_id], app, annotation, indices);
-}
 
 namespace {
 
@@ -28,9 +21,9 @@ struct Monitor {
     const Destination* next = nullptr;
 };
 
-Monitor monitor_for(DesktopApp& app, Pages& pages) {
+Monitor monitor_for(voc::App& app, Pages& pages, int page) {
     const auto& cfg = app.cfg;
-    switch (app.page) {
+    switch (page) {
     case screen::Settings:
         return {"工作区", app.dirty_settings ? "有未保存的更改" : "设置已保存", {{
             {"界面缩放", std::format("{:.0f}%", cfg.font_scale * 100.f)},
@@ -46,7 +39,7 @@ Monitor monitor_for(DesktopApp& app, Pages& pages) {
         }}, &f.lines, &longcat_tools[1]};
     }
     case screen::Conversion:
-        if (app.rvc_tab_index == 1) {
+        if (pages.conversion.tab_index == 1) {
             const auto& t = app.rvc_tool;
             return {"模型处理", t.phase, {{
                 {"耗时", std::format("{:.2f} 秒", t.elapsed_seconds)},
@@ -54,7 +47,7 @@ Monitor monitor_for(DesktopApp& app, Pages& pages) {
                 {"产物", t.out_path.empty() ? "暂无" : "已写入"}
             }}, &t.lines, &rvc_tools[0]};
         }
-        if (app.rvc_tab_index == 2) {
+        if (pages.conversion.tab_index == 2) {
             auto task = app.rvc_separation.snapshot();
             // R16：展示任务身份（来源 + 代次）；本任务输出数来自状态，不再拿全局结果数充数。
             const std::string source = task.source.empty()
@@ -86,7 +79,7 @@ Monitor monitor_for(DesktopApp& app, Pages& pages) {
         }}, &t.lines, &rvc_tools[0]};
     }
     case screen::Gsv:
-        if (app.gsv_view_index == 1) {
+        if (pages.gsv.view == GsvPage::View::Data) {
             const auto& g = pages.gsv;
             return {"数据准备", "识别、校对后可制作数据集", {{
                 {"识别清单", g.asr_panel.last_manifest().empty() ? "暂无" : "已生成"},
@@ -125,7 +118,52 @@ void for_tools(auto& bar, auto apply) {
 
 } // namespace
 
-void MainWindow::bind_navigation(DesktopApp& app) {
+ResultsPage& MainWindow::module_output() {
+    return window["body"_id]["content"_id]["moduleOutput"_id]["panel"_id].ui.root();
+}
+
+int MainWindow::sidebar_page() const {
+    const int leaf = window["body"_id]["content"_id]["book"_id].current.get();
+    return static_cast<int>(std::ranges::find(indices_, leaf) - indices_.begin());
+}
+
+int MainWindow::current_page() const {
+    const int page = sidebar_page();
+    return page == output_origin_ ? screen::ModuleResults : page;
+}
+
+void MainWindow::select_page(int page) {
+    if (page < 0 || page >= screen::Count) return;
+    output_origin_ = -1;
+    window["body"_id]["content"_id]["book"_id].select(indices_[page]);
+    window.requestFrame();
+}
+
+void MainWindow::open(const Destination& target) {
+    if (target.page == screen::ModuleResults) {
+        output_origin_ = sidebar_page();
+        module_output().filter = target.filter;
+        window.requestFrame();
+        return;
+    }
+    select_page(target.page);
+    if (target.page == screen::Results) pages().results.filter = target.filter;
+    if (target.page == screen::Conversion) pages().conversion.tab_index = target.view;
+    if (target.page == screen::Gsv) pages().gsv.select_view(target.view);
+}
+
+bool MainWindow::selected(const Destination& target) {
+    if (target.page != current_page()) return false;
+    switch (target.page) {
+    case screen::Results: return pages().results.filter == target.filter;
+    case screen::ModuleResults: return module_output().filter == target.filter;
+    case screen::Conversion: return pages().conversion.tab_index == target.view;
+    case screen::Gsv: return static_cast<int>(pages().gsv.view) == target.view;
+    default: return true;
+    }
+}
+
+void MainWindow::bind_navigation() {
     auto& bar = window["toolbar"_id];
     auto& content = window["body"_id]["content"_id];
     auto& book = content["book"_id];
@@ -134,7 +172,6 @@ void MainWindow::bind_navigation(DesktopApp& app) {
     mk::setStretch(content, 1.f);
     mk::setStretch(book, 1.f);
     auto& output = content["moduleOutput"_id];
-    output.bind(app);
     mk::setStretch(output, 1.f);
     mk::setStretch(bar["fill"_id], 1.f);
     mk::setStretch(monitor["recent"_id], 1.f);
@@ -149,21 +186,21 @@ void MainWindow::bind_navigation(DesktopApp& app) {
     tools.current = &tool_index_;
     tools.items = tool_labels_.data();
     mk::setStretch(tools, 1.f);
-    bar["help"_id].onClick([&app] { app.show_help = true; });
-    bar["theme"_id].onClick([&app] {
-        app.cfg.light_theme = !app.cfg.light_theme;
-        app.save_settings();
+    bar["help"_id].onClick([this] { show_help(); });
+    bar["theme"_id].onClick([this] {
+        workflows.cfg.light_theme = !workflows.cfg.light_theme;
+        workflows.save_settings();
     });
-    for_tools(bar, [&app](auto& item, int i) {
-        item.onClick([&app, i] {
-            auto tools = navigation_for(app.sidebar_page()).tools;
-            if (i < std::ssize(tools)) tools[i].open(app);
+    for_tools(bar, [this](auto& item, int i) {
+        item.onClick([this, i] {
+            auto tools = navigation_for(sidebar_page()).tools;
+            if (i < std::ssize(tools)) open(tools[i]);
         });
     });
-    monitor["summary"_id]["facts"_id]["related"_id].onClick([this, &app] {
-        if (routed_ == app.page) monitor_for(app, pages()).next->open(app);
+    monitor["summary"_id]["facts"_id]["related"_id].onClick([this] {
+        if (routed_ == current_page()) open(*monitor_for(workflows, pages(), routed_).next);
     });
-    events["head"_id]["log"_id].onClick([&app] { system_tools[0].open(app); });
+    events["head"_id]["log"_id].onClick([this] { open(system_tools[0]); });
     auto& lines = events["lines"_id];
     lines.border = false;
     lines.text = [this](int row) {
@@ -171,39 +208,34 @@ void MainWindow::bind_navigation(DesktopApp& app) {
         const auto& line = events_->at(row);
         return line.text.substr(0, line.text.find('\n'));
     };
-    lines.onActivate = [&app](int) { system_tools[0].open(app); };
+    lines.onActivate = [this](int) { open(system_tools[0]); };
 }
 
-void MainWindow::sync_navigation(DesktopApp& app, float width, float height) {
+void MainWindow::sync_navigation(float width, float height) {
+    auto& app = workflows;
     auto& bar = window["toolbar"_id];
     auto& content = window["body"_id]["content"_id];
     auto& book = content["book"_id];
     auto& monitor = content["monitor"_id];
     const float fs = mk::metrics::fontSize();
     const auto& p = pal();
-    // Combo 写入的是上帧的工具索引。外部路由或侧栏已切页时，以新页面为准。
-    if (routed_ == app.page && book.current.get() == indices_.at(app.sidebar_page()) &&
-        tool_index_ != synced_tool_) {
-        const auto tools = navigation_for(app.sidebar_page()).tools;
-        if (tool_index_ >= 0 && tool_index_ < std::ssize(tools)) tools[tool_index_].open(app);
+    // 侧栏与快捷键直接改选页簿。模块输出只覆盖内容，保留目录中当前的来源页。
+    if (output_origin_ != sidebar_page()) output_origin_ = -1;
+    if (routed_ == current_page() && tool_index_ != synced_tool_) {
+        const auto tools = navigation_for(sidebar_page()).tools;
+        if (tool_index_ >= 0 && tool_index_ < std::ssize(tools)) open(tools[tool_index_]);
     }
-    const int sidebar = indices_.at(app.sidebar_page());
-    if (routed_ != app.page) {
-        book.select(sidebar);
-    } else if (book.current.get() != sidebar) {
-        auto selected = std::ranges::find(indices_, book.current.get());
-        if (selected != indices_.end()) {
-            app.page = static_cast<int>(selected - indices_.begin());
-            if (app.page == screen::Results) app.results_filter.clear();
-        }
+    const int current = current_page();
+    const bool local_output = current == screen::ModuleResults;
+    // 重新从目录进入工作区输出时显示全部记录，各筛选范围的滚动位置保留在页面中。
+    if (routed_ == screen::Results && current != screen::Results) pages().results.filter.clear();
+    if (current == screen::Log) pages().log.refresh();
+    if (local_output || current == screen::Results) {
+        auto& output = local_output ? module_output() : pages().results;
+        output.sync_list(routed_ != current);
     }
-    const bool local_output = app.page == screen::ModuleResults;
-    if (local_output || app.page == screen::Results) {
-        auto& output = local_output ? content["moduleOutput"_id] : pages().results;
-        output.sync_list(routed_ != app.page);
-    }
-    routed_ = app.page;
-    const auto nav = navigation_for(app.sidebar_page());
+    routed_ = current;
+    const auto nav = navigation_for(sidebar_page());
     menu_open_ = menu_choice_.value_or(width >= 60.f);
     // 模块输出只替换内容区。目录保留原来的选中项，窄屏收起目录时不占宽度。
     mk::setVisible(content["moduleOutput"_id], local_output);
@@ -211,8 +243,8 @@ void MainWindow::sync_navigation(DesktopApp& app, float width, float height) {
     mk::setVisible(book, !local_output || menu_open_);
     mk::setSizeOverrides(book, local_output ? mk::SizeOverrides{.fixedWEm = kSidebarWidth} : mk::SizeOverrides{});
     mk::setVisible(book.nav(), menu_open_);
-    if (app.page != screen::Slices) pages().editor.leave_preview();
-    if (app.page != screen::Gsv) pages().gsv.leave();
+    if (current != screen::Slices) pages().editor.leave_preview();
+    if (current != screen::Gsv) pages().gsv.leave();
     const float pad = fs * .67f;
     if (layout_font_size_ != fs) {
         layout_font_size_ = fs;
@@ -253,7 +285,7 @@ void MainWindow::sync_navigation(DesktopApp& app, float width, float height) {
         if (!present) return;
         const auto& tool = nav.tools[i];
         tool_labels_[i] = tool.label;
-        const bool active = tool.selected(app);
+        const bool active = selected(tool);
         if (!folded) {
             item.label = tool.label;
             auto style = active ? style_primary(p, fs) : style_ghost(p, fs);
@@ -270,13 +302,12 @@ void MainWindow::sync_navigation(DesktopApp& app, float width, float height) {
         }
     });
     synced_tool_ = tool_index_;
-    const auto current = app.page;
     const bool show = width >= (menu_open_ ? 65.f : 57.f) && height >= 29.f &&
         (current == screen::Settings || current == screen::Factory || current == screen::Training || current == screen::Realtime ||
-         (current == screen::Conversion && app.rvc_tab_index != 3) || (current == screen::Gsv && app.gsv_view_index != 0));
+         (current == screen::Conversion && pages().conversion.tab_index != 3) || (current == screen::Gsv && pages().gsv.view != GsvPage::View::Synthesis));
     mk::setVisible(monitor, show);
     if (!show) return;
-    const auto data = monitor_for(app, pages());
+    const auto data = monitor_for(app, pages(), current);
     mk::setSizeOverrides(monitor, {.fixedWEm = std::clamp(width * .24f, 16.f, 22.f)});
     auto& summary = monitor["summary"_id];
     style_card(summary, fs);

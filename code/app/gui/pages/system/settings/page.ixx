@@ -1,7 +1,7 @@
 export module voc.gui.pages.system.settings.page;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 export import voc.gui.components;
 
 export extern "C++" {
@@ -263,7 +263,8 @@ struct SettingsPage {
 
     std::function<void()> onQuit;
 
-	DesktopApp* app = nullptr;
+	using Model = SettingsModel;
+	Model* model_{};
 
 	// 设置只维护一组路径和设备控件。业务切换仅改变可见性，扫描结果由工作流提供。
 	enum Business { Clone, Synthesis, Conversion, Recognition, Enhancement, BusinessCount };
@@ -281,7 +282,7 @@ struct SettingsPage {
 	float vad_pad = 0.02f;
 	float vad_gap = 0.15f;
 	float vad_min = 0.25f;
-	void bind(DesktopApp& a);
+	void configure();
 	void draw(const Rect& r);
 };
 

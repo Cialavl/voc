@@ -9,7 +9,7 @@
 //   - 删除确认用 mkui ConfirmDialog（confirm 是页面成员，回调在构造时挂接一次）。
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.outputs.page_results;
 import voc.gui.theme;
@@ -75,14 +75,14 @@ void apply_progress_style(auto& bar, float fs) {
 }
 
 // 时长：WAV 扫描时已知；FLAC/MP3/M4A 在选中解码后才知道
-float result_duration(const DesktopApp& app, const ResultItem& item) {
+float result_duration(const ResultsModel& app, const ResultItem& item) {
 	if (item.seconds > 0.0f) return item.seconds;
 	if (app.clip_path == item.path && app.clip.valid()) return app.clip.duration();
 	return 0.0f;
 }
 
 // 采样率/声道信息：WAV 头或解码后的 clip
-std::string result_audio_meta(const DesktopApp& app, const ResultItem& item) {
+std::string result_audio_meta(const ResultsModel& app, const ResultItem& item) {
 	const int rate = item.sample_rate > 0 ? item.sample_rate
 		: (app.clip_path == item.path && app.clip.valid() ? app.clip.sample_rate : 0);
 	const int channels = item.channels > 0 ? item.channels
@@ -120,7 +120,7 @@ const char* output_empty_hint(const std::string& filter) {
 
 // 结果列表渲染回调（ChildRegion.body）：
 // 行内容与迁移前一致（播放/停止图标 + 文件名 + 秒数/体积 + 时间），滚动复用
-void draw_result_list(DesktopApp& app, ResultsPage::ListState& state, std::span<const ResultItem* const> visible) {
+void draw_result_list(ResultsModel& app, ResultsPage::ListState& state, const std::string& filter, std::span<const ResultItem* const> visible) {
 	auto& list = state.list;
 	const Palette& p = pal();
 	const float fs = metrics::fontSize();
@@ -128,7 +128,7 @@ void draw_result_list(DesktopApp& app, ResultsPage::ListState& state, std::span<
 	const Rect view = metrics::screenContentRect();
 
 	if (visible.empty()) {
-		empty_state(view, static_cast<int>(Icon::History), "还没有生成记录", output_empty_hint(app.output_filter()));
+		empty_state(view, static_cast<int>(Icon::History), "还没有生成记录", output_empty_hint(filter));
 		return;
 	}
 
@@ -192,7 +192,7 @@ void draw_result_list(DesktopApp& app, ResultsPage::ListState& state, std::span<
 }
 
 // 预览头渲染回调：文件名（大一号，与音色库详情卡同一层级）
-void draw_preview_head(DesktopApp& app) {
+void draw_preview_head(ResultsModel& app) {
 	const ResultItem* r = app.result();
 	if (!r) return;
 	const Palette& p = pal();
@@ -206,7 +206,7 @@ void draw_preview_head(DesktopApp& app) {
 }
 
 // 元信息 chip 行渲染回调：时长 / 体积 / 创建时间
-void draw_meta_chips(DesktopApp& app) {
+void draw_meta_chips(ResultsModel& app) {
 	const ResultItem* r = app.result();
 	if (!r) return;
 	const Palette& p = pal();
@@ -241,7 +241,7 @@ void draw_meta_chips(DesktopApp& app) {
 }
 
 // 波形渲染回调：app.clip_peaks（选中记录已加载时）+ 播放进度
-void draw_wave(DesktopApp& app) {
+void draw_wave(ResultsModel& app) {
 	const ResultItem* r = app.result();
 	if (!r) return;
 	const Palette& p = pal();
@@ -258,7 +258,7 @@ void draw_wave(DesktopApp& app) {
 }
 
 // 预览空状态渲染回调
-void draw_preview_empty(DesktopApp&) {
+void draw_preview_empty(ResultsModel&) {
 	empty_state(metrics::screenContentRect(), static_cast<int>(Icon::Wave), "选择一条记录", "查看波形、试听并管理生成结果");
 }
 
@@ -268,15 +268,15 @@ ResultsPage::ResultsPage() = default;
 ResultsPage::~ResultsPage() = default;
 
 void ResultsPage::sync_list(bool entering) {
-	auto& a = *app;
-	auto& state = lists[a.output_filter()];
+	auto& a = *model_;
+	auto& state = lists[filter];
 	if (!entering && current == &state) return;
 	current = &state;
 	state.list.dragging = false;
 	const auto saved = std::ranges::find(a.results, state.selection, &ResultItem::path);
-	const ResultItem* item = saved != a.results.end() && a.shows_result(*saved) ? &*saved : a.result();
-	if (!item || !a.shows_result(*item)) {
-		const auto first = std::ranges::find_if(a.results, [&a](const auto& entry) { return a.shows_result(entry); });
+	const ResultItem* item = saved != a.results.end() && shows(*saved) ? &*saved : a.result();
+	if (!item || !shows(*item)) {
+		const auto first = std::ranges::find_if(a.results, [this](const auto& entry) { return shows(entry); });
 		if (first == a.results.end()) {
 			state = {};
 			return;
@@ -292,8 +292,8 @@ void ResultsPage::sync_list(bool entering) {
 	a.select_result(item->path);
 }
 
-void ResultsPage::bind(DesktopApp& a) {
-	app = &a;
+void ResultsPage::configure() {
+	auto& a = *model_;
 	const int regionFlags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 
 	root.marginX = 0.0f;
@@ -312,9 +312,9 @@ void ResultsPage::bind(DesktopApp& a) {
 		mk::setStretch(head["resListGrow"_id], 1.0f);
 
 		auto& openDir = head["resOpenDir"_id];
-		openDir.onClick([&a] {
+		openDir.onClick([this, &a] {
 			std::string dir = a.cfg.output_dir;
-			if (!a.output_filter().empty()) dir = path_join(dir, a.output_filter());
+			if (!filter.empty()) dir = path_join(dir, filter);
 			open_path(a, dir);
 		});
 
@@ -330,7 +330,7 @@ void ResultsPage::bind(DesktopApp& a) {
 		body.padding = Vec2(0.0f, 0.0f);
 		body.flags = regionFlags;
 		mk::setStretch(body, 1.0f);
-		body.body = [this](const Vec2&) { draw_result_list(*app, *current, visible); };
+		body.body = [this](const Vec2&) { draw_result_list(*model_, *current, filter, visible); };
 	}
 
 	// —— 右：预览卡 ——
@@ -406,9 +406,9 @@ void ResultsPage::bind(DesktopApp& a) {
 
 		auto& play = actions["resPlay"_id];
 		play.onClick([this] {
-			DesktopApp& a = *app;
+			ResultsModel& a = *model_;
 			const ResultItem* r = a.result();
-			if (!r || !a.shows_result(*r)) return;
+			if (!r || !shows(*r)) return;
 			if (a.clip_playing && a.clip_path == r->path) {
 				stop_playback();
 				a.clip_playing = false;
@@ -419,15 +419,15 @@ void ResultsPage::bind(DesktopApp& a) {
 		});
 
 		auto& openFolder = actions["resOpenFolder"_id];
-		openFolder.onClick([&a] {
-			if (const auto* item = a.result(); item && a.shows_result(*item))
+		openFolder.onClick([this, &a] {
+			if (const auto* item = a.result(); item && shows(*item))
 				open_path(a, path_parent(item->path));
 		});
 
 		auto& del = actions["resDelete"_id];
 		del.onClick([this] {
-			const ResultItem* r = app->result();
-			if (!r || !app->shows_result(*r)) return;
+			const ResultItem* r = model_->result();
+			if (!r || !shows(*r)) return;
 			pending_delete = r->path;
 			confirm.text = path_filename(pending_delete);
 			confirm.open = true;
@@ -454,37 +454,36 @@ void ResultsPage::bind(DesktopApp& a) {
 		if (pending_delete.empty()) return;
 		const std::wstring w = utf8_to_wide(pending_delete);
         if (!DeleteFileW(w.c_str())) {
-            app->toast("删除失败（Windows 错误 " + std::to_string(GetLastError()) + "）");
+            model_->toast("删除失败（Windows 错误 " + std::to_string(GetLastError()) + "）");
             pending_delete.clear();
             return;
         }
-		if (app->clip_path == pending_delete) {
+		if (model_->clip_path == pending_delete) {
 			stop_playback();
-			app->clip_playing = false;
-			app->clip.clear();
-			app->clip_path.clear();
+			model_->clip_playing = false;
+			model_->clip.clear();
+			model_->clip_path.clear();
 		}
-		app->selected_result.clear();
+		model_->selected_result.clear();
 		current->selection.clear();
-		app->rescan_results();
-		app->toast("已删除生成结果");
+		model_->rescan_results();
+		model_->toast("已删除生成结果");
 		pending_delete.clear();
 	};
 	confirm.onCancel = [this] { pending_delete.clear(); };
 }
 
 void ResultsPage::draw(const Rect& r) {
-	if (!app) return;
-	DesktopApp& a = *app;
+	if (!model_) return;
+	ResultsModel& a = *model_;
 	// PageBook 的侧栏点击可在导航同步之前绘制新页面。
-	if (destination == a.page && !current) sync_list(true);
-	if (!current || (a.page != screen::Results && a.page != screen::ModuleResults)) return;
+	if (!current) sync_list(true);
 	const float fs = mk::metrics::fontSize();
 	const ResultItem* sel = a.result();
-	if (sel && !a.shows_result(*sel)) sel = nullptr;
+	if (sel && !shows(*sel)) sel = nullptr;
 	if (sel) current->selection = sel->path;
 	for (const auto& item : a.results) {
-		if (a.shows_result(item)) visible.push_back(&item);
+		if (shows(item)) visible.push_back(&item);
 	}
 
 	// —— 逐帧同步（字号 / 主题 / 选中项会变）；卡片内外边距统一走 style_card ——
@@ -495,7 +494,7 @@ void ResultsPage::draw(const Rect& r) {
 	listCard["resListCol"_id].spacing = fs * 0.55f;
 	auto& listHead = listCard["resListCol"_id]["resListHead"_id];
 	listHead.spacing = fs * 0.35f;
-	listHead["resListTitle"_id].title = output_title(a.output_filter());
+	listHead["resListTitle"_id].title = output_title(filter);
 	// 副标题：文件数 + 总体积 + 格式（≤3 种时列出，避免标题行被撑开）
 	std::uint64_t total_bytes = 0;
 	std::set<std::string> formats;

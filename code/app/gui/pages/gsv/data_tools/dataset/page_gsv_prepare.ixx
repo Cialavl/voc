@@ -2,7 +2,7 @@ export module voc.gui.pages.gsv.data_tools.dataset.page_gsv_prepare;
 import std;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 export import voc.gui.components;
 export import voc.gui.shared_page_layout_templates.form_with_results;
 export import voc.workflows.workshop.data_job;
@@ -57,7 +57,7 @@ inline auto layout() {
 } // namespace gsv_prepare_ui
 
 struct GsvPreparePanel {
-    void bind(DesktopApp& app);
+    void bind(DataFiles& app);
     void draw(const Rect& rect, const std::string& suggested_manifest);
     std::string latest_dataset();
 
@@ -65,7 +65,7 @@ struct GsvPreparePanel {
 
 private:
     decltype(Mk::ui::part(gsv_prepare_ui::layout())) panel_{gsv_prepare_ui::layout()};
-    DesktopApp* app_{};
+    DataFiles* app_{};
     std::string input_, audio_root_, output_, models_, frontend_;
     bool manual_input_ = false;
     int device_ = 0, workers_ = 2;

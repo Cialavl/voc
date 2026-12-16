@@ -1,7 +1,7 @@
 export module voc.gui.pages.longcat.workshop.slice_editor.page_slice_workbench;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.foundation.file_identity;
 import voc.models.audio_batch;
 export import voc.audio.playback.preview;
@@ -180,7 +180,15 @@ struct SliceWorkbenchPage {
     SliceWorkbenchPage& operator=(const SliceWorkbenchPage&) = delete;
     decltype(auto) operator[](auto key) & { return root[key]; }
 
-	DesktopApp* app = nullptr;
+	using Model = SliceModel;
+	Model* model_{};
+    struct Summary {
+        const std::string& text;
+        bool busy;
+        float progress;
+        int level;
+    };
+    Summary summary();
 
 	// —— 工程/分析状态 ——
 	SliceProject project;
@@ -319,7 +327,7 @@ struct SliceWorkbenchPage {
 	decltype(Mk::ui::part(slice_workbench_ui::layout())) root{slice_workbench_ui::layout()};
 	Mk::wg2::ChromeSlot chromeSlot{};
 
-	void bind(DesktopApp& a);
+	void configure();
 	~SliceWorkbenchPage();
 	void draw(const Rect& rect);
 	bool check_timeline(const std::string& directory);

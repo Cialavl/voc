@@ -2,7 +2,7 @@ export module voc.gui.pages.gsv.data_tools.annotation.page_gsv_annotation;
 import std;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 export import voc.gui.annotation_window;
 export import voc.gui.components;
 export import voc.gui.shared_page_layout_templates.form_with_results;
@@ -36,7 +36,7 @@ inline auto layout() {
 
 class GsvAnnotationPanel {
 public:
-    void bind(DesktopApp& app, AnnotationEditor& editor);
+    void bind(DataFiles& app, AnnotationEditor& editor);
     void open_review(const std::string& manifest);
     void poll(const std::string& asr_manifest);
     void poll_editor();
@@ -49,7 +49,7 @@ public:
 
 private:
     decltype(Mk::ui::part(gsv_annotation_ui::layout())) panel_{gsv_annotation_ui::layout()};
-    DesktopApp* app_{};
+    DataFiles* app_{};
     std::string input_, output_, saved_, status_;
     bool manual_input_ = false;
     std::string editor_project_, editor_input_, editor_output_;

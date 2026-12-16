@@ -4,7 +4,7 @@ module;
 module voc.gui.testing;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.workflows;
 import voc.gui.main_window;
 import voc.gui.destinations;
 import voc.gui.annotation_window;
@@ -126,7 +126,7 @@ bool client_is(HWND hwnd, int width, int height) {
 // 在同一进程内逐帧拖动窗口边框，验证实时重排、紧凑断点、字体稳定和渲染尺寸恢复，
 // 不再只验证三个独立启动的静态窗口。由 VOC_GUI_RESIZE_CHECK 单独启用，
 // 不改变常规截图用例的帧数与预期数量。
-bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, DesktopApp& app,
+bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, voc::App& app,
     const std::string& directory, bool passed) {
     using Clock = std::chrono::steady_clock;
     struct Sweep {
@@ -416,7 +416,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         if (sweep.width != 1600 || sweep.height != 960)
             fail(std::format("测试夹具初始客户区应为 1600x960，实际 {}x{}", sweep.width, sweep.height));
         note_font();
-        output_tools[0].open(app);
+        main.get()->open(output_tools[0]);
     });
     checks.until("resize output preview", 15, [&] {
         return app.result() && app.clip_path == app.selected_result && app.clip.valid();
@@ -434,7 +434,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         const bool height = boundary == Boundary::outputHeight || boundary == Boundary::libraryHeight;
         checks.action([&, library] {
             if (library) {
-                std::snprintf(app.search_buf, sizeof(app.search_buf), "%s", "布局");
+                search_field().setText("布局");
                 Mk::wg2::requestFocus(search_field());
             } else if (auto* current = main.get()->pages().results.current) {
                 current->list.scroll = 64.f;
@@ -494,7 +494,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
             return false;
         });
         checks.action([&, library] {
-            if (library) app.search_buf[0] = 0;
+            if (library) search_field().setText("");
             if (!resize_client(sweep.hwnd, sweep.width, sweep.height)) fail("临界尺寸检查后恢复失败");
         });
     };
@@ -511,7 +511,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
     }
 
     // 2) 800×720 的切片工作台编辑态下逐帧放大，再切到 GSV 训练逐帧缩回窄窗。
-    checks.action([&] { app.page = screen::Slices; });
+    checks.action([&] { main.get()->select_page(screen::Slices); });
     checks.until("resize slice editor", 15, [&] {
         auto& editor = main.get()->pages().editor;
         return editor.can_edit && editor.project.valid() && !editor.project.cuts.empty();
@@ -520,7 +520,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
     animate(1000, 760, "grow on slice editor");
     shot_and_verify("resize-1000x760-slice", 1000, 760);
 
-    checks.action([&] { gsv_tools[2].open(app); });
+    checks.action([&] { main.get()->open(gsv_tools[2]); });
     shot_and_verify("resize-1000x760-gsv-training", 1000, 760);
     animate(900, 724, "shrink on GSV training");
     shot_and_verify("resize-900x724-gsv-training", 900, 724);
@@ -528,12 +528,12 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
     shot_and_verify("resize-800x720-gsv-training", 800, 720);
 
     // 3) 窄窗的 RVC 训练页逐帧放大回初始尺寸，再切回输出页确认预览与布局恢复。
-    checks.action([&] { rvc_tools[4].open(app); });
+    checks.action([&] { main.get()->open(rvc_tools[4]); });
     animate(1600, 960, "grow on RVC training");
     shot_and_verify("resize-1600x960-rvc-training", 1600, 960);
-    checks.action([&] { gsv_tools[2].open(app); });
+    checks.action([&] { main.get()->open(gsv_tools[2]); });
     shot_and_verify("resize-1600x960-gsv-training", 1600, 960);
-    checks.action([&] { output_tools[0].open(app); });
+    checks.action([&] { main.get()->open(output_tools[0]); });
     checks.until("resize restored output preview", 15, [&] {
         return app.result() && app.clip_path == app.selected_result && app.clip.valid();
     });
@@ -558,7 +558,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         if (app.library.voices.empty()) { fail("缺少音色夹具"); return; }
         if (!app.library.voices.front().usable()) fail("测试音色不可用，无法检查设为当前音色按钮");
         app.select_voice(app.library.voices.front().dir);
-        app.page = screen::Library;
+        main.get()->select_page(screen::Library);
     });
     checks.until("selected voice", 10, [&] {
         return app.voice() && app.clip_path == path_join(app.voice()->dir, "source.wav") && app.clip.valid();
@@ -572,9 +572,9 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         animate(width, height, "library");
         shot_and_verify(std::format("resize-{}x{}-library", width, height), width, height);
         if (width == 800 && height == 720) {
-            checks.action([&] { app.page = screen::Studio; });
+            checks.action([&] { main.get()->select_page(screen::Studio); });
             shot_and_verify("resize-800x720-studio", width, height);
-            checks.action([&] { app.page = screen::Library; });
+            checks.action([&] { main.get()->select_page(screen::Library); });
         }
     }
     // 只替换隔离夹具中的内存记录，保留同一选中目录，检查禁用与恢复后的真实命中状态。
@@ -594,7 +594,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         verify_actions({"/libUse"}, "音色恢复可用", 1.6f);
         show_progress = false;
         app.clip_playing = false;
-        output_tools[0].open(app);
+        main.get()->open(output_tools[0]);
     });
     animate(1600, 960, "restore after library");
 
@@ -655,7 +655,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
 
 } // namespace
 
-bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::string& directory) {
+bool run_gui_checks(Mk::WindowRef<MainWindow> main, voc::App& app, const std::string& directory) {
     if (directory.empty() || !voc::ensure_directory(directory)) {
         std::cerr << "[voc] cannot create GUI screenshot directory\n";
         main.close();
@@ -714,9 +714,9 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
         });
         checks.action([&, list = std::string(manifest)] {
             main.get()->pages().gsv.annotation_panel.open_review(list);
-            app.page = 8;
+            main.get()->select_page(screen::Gsv);
         });
-        checks.action([&] { app.page = 0; });
+        checks.action([&] { main.get()->select_page(screen::Studio); });
         auto target = [&] { return main.get()->pages().gsv.annotation_panel.editor().preview_handle(); };
         checks.until("annotation preview", 15, [target] { return target() != 0; });
         const auto annotation_scaled = [&] {
@@ -757,7 +757,7 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
         checks.until("realtime", 60, [&] { return app.realtime.ready || app.realtime.failed; });
         checks.action([&] { passed = passed && app.realtime.ready; });
     }
-    const auto open_editor = [&] { app.page = 10; };
+    const auto open_editor = [&] { main.get()->select_page(screen::Slices); };
     if (std::getenv("VOC_SLICE_WORKBENCH_CHECK")) {
         checks.action(open_editor);
         const bool analyze = std::getenv("VOC_SLICE_WORKBENCH_AUTORUN") != nullptr;
@@ -791,8 +791,8 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
     int workspace_output = -1;
     const auto content = [&]() -> auto& { return main.get()->window["body"_id]["content"_id]; };
     for (int page = 0; page < screen::Count; ++page) {
-        checks.action([&, page] { app.page = page; });
-        if (page == 2 && std::getenv("VOC_GUI_SELECT_RESULT")) {
+        checks.action([&, page] { main.get()->select_page(page); });
+        if (page == screen::Results && std::getenv("VOC_GUI_SELECT_RESULT")) {
             checks.until("output preview", 10, [&] {
                 return app.result() && app.clip_path == app.selected_result && app.clip.valid();
             });
@@ -801,15 +801,49 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
         if (page == screen::Results)
             checks.action([&] { workspace_output = content()["book"_id].current.get(); });
     }
-    checks.action([&] { output_tools[2].open(app); });
+    // 在真实页面上编辑控件并切页，检查页簿保留的实例及局部交互状态。
+    const auto search = [&]() -> auto& {
+        return main.get()->pages().library.root["libListCard"_id]["libCol"_id]["libSearchRow"_id]["libSearch"_id];
+    };
+    const auto log_auto = [&]() -> auto& {
+        return main.get()->pages().log.ui["logCol"_id]["logHead"_id]["logAuto"_id];
+    };
+    checks.action([&] { main.get()->select_page(screen::Library); });
+    checks.action([&] {
+        search().setText("保留搜索词");
+        main.get()->select_page(screen::Log);
+    });
+    checks.action([&] {
+        log_auto().onClick();
+        main.get()->select_page(screen::Library);
+    });
+    checks.action([&] {
+        if (std::string_view(search().c_str()) != "保留搜索词") {
+            std::cerr << "[voc] library search lost on page switch\n";
+            passed = false;
+        }
+        search().setText("");
+        main.get()->select_page(screen::Log);
+    });
+    checks.until("log scroll mode", 5, [&] { return log_auto().label.get() == "手动滚动"; });
+    checks.action([&] { log_auto().onClick(); });
+    checks.until("log scroll restored", 5, [&] { return log_auto().label.get() == "自动滚动"; });
+    checks.action([&] { main.get()->open(output_tools[2]); });
     checks.shot("output-gsv");
     checks.action([&] {
-        if (!output_tools[2].selected(app)) passed = false;
-        output_tools[0].open(app);
+        if (!main.get()->selected(output_tools[2])) passed = false;
+        main.get()->select_page(screen::Library);
+    });
+    checks.action([&] { content()["book"_id].select(workspace_output); });
+    checks.until("workspace clears module filter", 5, [&] {
+        return main.get()->selected(output_tools[0]);
+    });
+    checks.action([&] {
+        main.get()->open(output_tools[0]);
     });
     for (int tab = 1; tab <= 4; ++tab) {
         checks.action([&, tab] {
-            system_tools[1].open(app);
+            main.get()->open(system_tools[1]);
             main.get()->pages().settings["setTabs"_id].select(tab);
         });
         checks.shot("settings-" + std::to_string(tab));
@@ -817,7 +851,7 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
     checks.action([&] { main.get()->pages().settings["setTabs"_id].select(0); });
     // 使用工作台的真实导航目标，覆盖共享同一个页面编号的工具。
     for (int index : {2, 3, 5}) {
-        checks.action([&, index] { rvc_tools[index].open(app); });
+        checks.action([&, index] { main.get()->open(rvc_tools[index]); });
         checks.shot("rvc-" + std::to_string(rvc_tools[index].view));
     }
     // 使用真实 Combo 的绑定值，检查跨页面导航以及筛选条件。
@@ -835,10 +869,10 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
     const auto check_output = [&](Destination route, int source, std::string_view leaf, int tool, int count) {
         checks.action([&, route, source, leaf, tool, count] {
             auto& book = content()["book"_id];
-            auto& output = content()["moduleOutput"_id];
+            auto& output = main.get()->module_output();
             auto& tools = main.get()->window["toolbar"_id]["tools"_id];
             const auto& title = output.root["resListCard"_id]["resListCol"_id]["resListHead"_id]["resListTitle"_id];
-            const bool bad_route = !route.selected(app) || app.sidebar_page() != source ||
+            const bool bad_route = !main.get()->selected(route) || main.get()->sidebar_page() != source ||
                 book.pageCount() != screen::Count || book.currentTitle() != leaf ||
                 book.nav().selected.get() != book.current.get() || !tools.current.get() || *tools.current.get() != tool ||
                 tools.count.get() != tool + 1 || !output.current;
@@ -855,13 +889,13 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
     };
     checks.shot("module-rvc");
     check_output(rvc_output, screen::Conversion, "变声工具", 6, 1);
-    checks.action([&] { rvc_tools[1].open(app); });
+    checks.action([&] { main.get()->open(rvc_tools[1]); });
     checks.action([&] { main.get()->window["toolbar"_id]["seventh"_id].onClick(); });
     checks.until("RVC realtime output", 5, [&] {
-        return rvc_output.selected(app) && app.sidebar_page() == screen::Realtime &&
+        return main.get()->selected(rvc_output) && main.get()->sidebar_page() == screen::Realtime &&
                std::string_view(content()["book"_id].currentTitle()) == "实时变声";
     });
-    checks.action([&] { longcat_tools[0].open(app); });
+    checks.action([&] { main.get()->open(longcat_tools[0]); });
     checks.action([&] {
         main.get()->pages().studio["studioLeft"_id]["recentCard"_id]["recentCol"_id]
             ["recentHead"_id]["allResults"_id].onClick();
@@ -871,7 +905,7 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
     std::string remembered;
     if (std::getenv("VOC_GUI_OUTPUT_FIXTURE")) {
         checks.action([&] {
-            auto& output = content()["moduleOutput"_id];
+            auto& output = main.get()->module_output();
             const auto clip = std::ranges::find(app.results, "clip-7.wav", &ResultItem::name);
             if (!output.current || clip == app.results.end()) {
                 passed = false;
@@ -882,31 +916,31 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
             output.current->list.scroll = 64.f;
         });
     }
-    checks.action([&] { gsv_tools[0].open(app); });
+    checks.action([&] { main.get()->open(gsv_tools[0]); });
     checks.action([&] { main.get()->window["toolbar"_id]["fourth"_id].onClick(); });
     checks.shot("module-gsv");
     check_output(gsv_output, screen::Gsv, "语音工作台", 3, 1);
-    checks.action([&] { longcat_tools[1].open(app); });
+    checks.action([&] { main.get()->open(longcat_tools[1]); });
     checks.action([&] { main.get()->window["toolbar"_id]["fifth"_id].onClick(); });
     checks.until("LongCat output restoration", 5, [&] {
-        auto* state = content()["moduleOutput"_id].current;
-        return longcat_output.selected(app) && app.sidebar_page() == screen::Library &&
+        auto* state = main.get()->module_output().current;
+        return main.get()->selected(longcat_output) && main.get()->sidebar_page() == screen::Library &&
                (remembered.empty() || (state && state->list.scroll == 64.f && app.selected_result == remembered));
     });
     checks.action([&] { content()["book"_id].select(workspace_output); });
     checks.until("workspace output from sidebar", 5, [&] {
-        return output_tools[0].selected(app) && content()["book"_id].current.get() == workspace_output;
+        return main.get()->selected(output_tools[0]) && content()["book"_id].current.get() == workspace_output;
     });
     for (int tool = 0; tool <= static_cast<int>(GsvPage::DataTool::Prepare); ++tool) {
         checks.action([&, tool] {
-            gsv_tools[1].open(app);
+            main.get()->open(gsv_tools[1]);
             main.get()->pages().gsv.data_tool = static_cast<GsvPage::DataTool>(tool);
         });
         checks.shot("gsv-data-" + std::to_string(tool));
     }
-    checks.action([&] { gsv_tools[2].open(app); });
+    checks.action([&] { main.get()->open(gsv_tools[2]); });
     checks.shot("gsv-training");
-    checks.action([&] { app.page = 0; main.get()->pages().studio.compact_view = 1; });
+    checks.action([&] { main.get()->select_page(screen::Studio); main.get()->pages().studio.compact_view = 1; });
     checks.shot("page0-controls");
     // 部署样例故意只建空的龙猫模型目录。缺文件时应能直接进入对应的设置页。
     if (std::getenv("VOC_GUI_SELECT_RESULT")) {
@@ -922,12 +956,12 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
         });
         checks.action([&] {
             auto& tabs = main.get()->pages().settings["setTabs"_id];
-            if (app.page != screen::Settings || tabs.active.get() != 1) {
+            if (main.get()->current_page() != screen::Settings || tabs.active.get() != 1) {
                 std::cerr << "[voc] model settings route failed\n";
                 passed = false;
             }
             tabs.select(0);
-            longcat_tools[0].open(app);
+            main.get()->open(longcat_tools[0]);
         });
     }
     checks.action([&] {
@@ -940,14 +974,21 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
         app.cfg.light_theme = true;
     });
     checks.shot("page0-light");
-    checks.action([&] { app.page = 4; });
+    checks.action([&] { main.get()->select_page(screen::Settings); });
     checks.shot("page4-light");
     checks.action([&] {
         app.cfg.light_theme = false;
-        app.page = 0;
-        app.show_help = true;
+        main.get()->select_page(screen::Studio);
+        main.get()->show_help();
     });
     checks.shot("help");
+    checks.action([&] {
+        auto& help = main.get()->window["body"_id]["notices"_id].help;
+        if (!help.alive || help.open) {
+            std::cerr << "[voc] shortcut popup did not consume the open request\n";
+            passed = false;
+        }
+    });
     return checks.run() && passed;
 }
 

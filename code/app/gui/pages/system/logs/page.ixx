@@ -1,7 +1,8 @@
 export module voc.gui.pages.system.logs.page;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.workflows;
+import voc.gui.destinations;
 export import voc.gui.components;
 
 export extern "C++" {
@@ -34,20 +35,16 @@ inline auto layout() {
 struct LogPage {
     static constexpr int destination = screen::Log;
 
-    LogPage();
-    LogPage(const LogPage&) = delete;
-    LogPage& operator=(const LogPage&) = delete;
-    ~LogPage();
+    Mk::View<LogPage> ui;
+    auto layout() { return log_ui::layout(); }
+    void connect(AppLog& log, AppFeedback& feedback);
+    void refresh();
 
-	DesktopApp* app = nullptr;
-
-	decltype(Mk::ui::part(log_ui::layout())) root{log_ui::layout()};
-	mk::ChromeSlot chromeSlot{};
-
-	void bind(DesktopApp& a);
-	void draw(const Rect& r);
+private:
+    AppLog* log_{};
+    int level_ = -1;
+    bool follow_ = true;
 };
 
 } // namespace voc::ui
-
 }

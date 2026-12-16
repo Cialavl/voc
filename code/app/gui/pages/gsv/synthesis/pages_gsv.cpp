@@ -1,8 +1,8 @@
 // GPT-SoVITS v5 合成页：左侧模型/参考音/文本/参数，右侧运行状态与日志。
-// 引擎在 gsv_cpp 的 gsv_engine（进程内静态库），加载/编码/生成在后台线程跑（DesktopApp::poll_gsv）。
+// 引擎在 gsv_cpp 的 gsv_engine（进程内静态库），加载/编码/生成在后台线程跑（voc::App::poll_gsv）。
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import gsv;
 import voc.audio.buffer.audio_clip;
 import voc.gui.components;
@@ -139,14 +139,14 @@ bool gsv_model_dir_complete(const std::string& dir, std::string& missing) {
 GsvPage::GsvPage() = default;
 GsvPage::~GsvPage() = default;
 
-void GsvPage::bind(DesktopApp& a, AnnotationEditor& editor) {
-	app = &a;
+void GsvPage::configure() {
+	auto& a = *model_;
 	slice_panel.bind(a);
 	enhance_panel.bind(a);
 	asr_panel.bind(a);
-	annotation_panel.bind(a, editor);
+	annotation_panel.bind(a, *annotation);
 	prepare_panel.bind(a);
-	training_panel.bind(a);
+	training_panel.bind(*training);
 	data_views["gsvSliceView"_id].onClick([this] { data_tool = DataTool::Slice; });
 	data_views["gsvUvrView"_id].onClick([this] { data_tool = DataTool::Uvr; });
 	data_views["gsvDenoiseView"_id].onClick([this] { data_tool = DataTool::Denoise; });
@@ -511,7 +511,7 @@ void GsvPage::bind(DesktopApp& a, AnnotationEditor& editor) {
 	}
 }
 
-void GsvPage::select_weight(DesktopApp& a, int type, const std::string& picked) {
+void GsvPage::select_weight(SynthesisModel& a, int type, const std::string& picked) {
 	auto& selected = gsv_weight_path(a.cfg,type);
 	if (selected == picked) return;
 	if (type == 1) {
@@ -529,7 +529,7 @@ void GsvPage::select_weight(DesktopApp& a, int type, const std::string& picked) 
 	a.request_gsv_weight_reload();
 }
 
-void GsvPage::rescan_weights(DesktopApp& a) {
+void GsvPage::rescan_weights(SynthesisModel& a) {
     weight_preset_type_ = weight_index;
     weight_preset_root_ = a.cfg.gsv_root;
     weight_preset_models_ = a.cfg.gsv_models;
@@ -542,7 +542,7 @@ void GsvPage::rescan_weights(DesktopApp& a) {
     });
 }
 
-void GsvPage::poll_weights(DesktopApp& a) {
+void GsvPage::poll_weights(SynthesisModel& a) {
     auto result = weight_scan_.poll();
     if (!result) {
         if (scanning_weights_) requestFrame();
@@ -581,7 +581,7 @@ void GsvPage::cancel_reference_check() {
 	if (std::exchange(checking_reference_, false)) reference_check_.cancel();
 }
 
-void GsvPage::poll_reference_check(DesktopApp& a) {
+void GsvPage::poll_reference_check(SynthesisModel& a) {
 	if (reference_project_ && *reference_project_ != a.cfg.gsv_root) cancel_reference_check();
 	if (!checking_reference_) return;
 	auto outcome = reference_check_.poll();
@@ -617,22 +617,14 @@ void GsvPage::leave() {
 }
 
 void GsvPage::draw(const Rect& available) {
-	if (!app) return;
+	if (!model_) return;
 	annotation_panel.poll(asr_panel.last_manifest());
-	DesktopApp& a = *app;
+	SynthesisModel& a = *model_;
 	device_index = applied_device_index_ = a.cfg.gsv_device;
-	// 顶部导航切换视图，当前工具与选中状态同步。
-	if (a.gsv_view_request >= 0) {
-		view = a.gsv_view_request == 1 ? View::Data
-			: (a.gsv_view_request == 2 ? View::Training : View::Synthesis);
-		a.gsv_view_request = -1;
-		synth_tab_ = 0;   // 进入语音合成时优先显示参数
-	}
 	if (view != View::Synthesis) synth_tab_ = 0;
 	// 截图/冒烟钩子：VOC_GUI_GSV_TEXT_EDITOR=1 启动时切到「待合成文本」Tab
 	if (const char* editor = std::getenv("VOC_GUI_GSV_TEXT_EDITOR"); editor != nullptr)
 		synth_tab_ = std::atoi(editor) != 0 ? 1 : 0;
-	a.gsv_view_index = static_cast<int>(view);
 	// 截图/冒烟钩子：VOC_GUI_GSV_DATA_TOOL=0..5 指定数据工具子页签（0 切片 / 1 UVR5 / 2 降噪 / 3 识别 / 4 标注 / 5 数据集）
 	if (const char* tool = std::getenv("VOC_GUI_GSV_DATA_TOOL"); tool != nullptr) {
 		data_tool = static_cast<DataTool>(std::clamp(std::atoi(tool), 0, 5));

@@ -1,10 +1,10 @@
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 DesktopApp::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 ConversionModel::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.audio.buffer.audio_clip;
 import voc.gui.components;
 import voc.gui.platform;
@@ -40,8 +40,8 @@ WidgetStyle soft_button_style(float fs, Vec4 fill, Color32 text) {
 RvcPage::RvcPage() = default;
 RvcPage::~RvcPage() = default;
 
-void RvcPage::bind(DesktopApp& a) {
-	app = &a;
+void RvcPage::configure() {
+	auto& a = *model_;
 	device_index = a.cfg.rvc_device;
 	batch_mode_ = !a.rvc_inputs.empty() || is_directory(a.rvc_input);
 
@@ -62,9 +62,9 @@ void RvcPage::bind(DesktopApp& a) {
 		// 冒烟/截图钩子：VOC_RVC_START_TAB=1..3 启动时切到对应页面
 		if (const char* start_tab = std::getenv("VOC_RVC_START_TAB"); start_tab != nullptr) {
 			const std::string value(start_tab);
-			if (value == "tools" || value == "1") a.rvc_tab_index = 1;
-			if (value == "separate" || value == "2") a.rvc_tab_index = 2;
-			if (value == "faq" || value == "3") a.rvc_tab_index = 3;
+			if (value == "tools" || value == "1") tab_index = 1;
+			if (value == "separate" || value == "2") tab_index = 2;
+			if (value == "faq" || value == "3") tab_index = 3;
 		}
 		setup_separation();
 		setup_conversion();
@@ -92,8 +92,8 @@ void RvcPage::bind(DesktopApp& a) {
 }
 
 void RvcPage::draw(const Rect& r) {
-	if (!app) return;
-	DesktopApp& a = *app;
+	if (!model_) return;
+	ConversionModel& a = *model_;
 	device_index = a.cfg.rvc_device;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
@@ -106,20 +106,15 @@ void RvcPage::draw(const Rect& r) {
 
 	// —— 左卡内容：由顶部导航切换（转换 / 模型工具 / 音源分离 / 常见问题），页面内不再重复页签 ——
 	auto& tabs = body["rvcParamsCol"_id];
-	if (a.rvc_tab_request >= 0) {
-		a.rvc_tab_index = std::clamp(a.rvc_tab_request, 0, 3);
-		a.rvc_tab_request = -1;
-	}
-	a.rvc_tab_index = std::clamp(a.rvc_tab_index, 0, 3);
-	setVisible(tabs["rvcTabConvert"_id], a.rvc_tab_index == 0);
-	setVisible(tabs["rvcTabTools"_id], a.rvc_tab_index == 1);
-	setVisible(tabs["rvcTabSep"_id], a.rvc_tab_index == 2);
-	setVisible(tabs["rvcTabFaq"_id], a.rvc_tab_index == 3);
-	setVisible(body["rvcActions"_id], a.rvc_tab_index == 0);
-	setVisible(body["rvcToolActions"_id], a.rvc_tab_index == 1);
-	setVisible(body["rvcSepActions"_id], a.rvc_tab_index == 2);
+	setVisible(tabs["rvcTabConvert"_id], tab_index == 0);
+	setVisible(tabs["rvcTabTools"_id], tab_index == 1);
+	setVisible(tabs["rvcTabSep"_id], tab_index == 2);
+	setVisible(tabs["rvcTabFaq"_id], tab_index == 3);
+	setVisible(body["rvcActions"_id], tab_index == 0);
+	setVisible(body["rvcToolActions"_id], tab_index == 1);
+	setVisible(body["rvcSepActions"_id], tab_index == 2);
 	{
-		const float scroll_h = std::max(fs * 3.f, r.h - fs * (a.rvc_tab_index == 3 ? 2.f : 5.f));
+		const float scroll_h = std::max(fs * 3.f, r.h - fs * (tab_index == 3 ? 2.f : 5.f));
 		const auto setup_scroll = [&](auto& scroll) {
 			scroll.height = scroll_h;
 			scroll.border = false;
@@ -137,8 +132,8 @@ void RvcPage::draw(const Rect& r) {
 
 	if (catalog_root_ != a.cfg.rvc_root || catalog_model_ != a.cfg.rvc_model) refresh_inference_models();
 	poll_inference_models();
-    if (!scanning_catalog_ && catalog_index_ != applied_catalog_index_ && !a.rvc_runner.busy()) {
-		a.rvc_runner.unload_model();
+    if (!scanning_catalog_ && catalog_index_ != applied_catalog_index_ && !a.converting()) {
+		a.unload_model();
 		a.cfg.rvc_model = catalog_paths_[catalog_index_];
 		a.cfg.rvc_index.clear();
 		a.dirty_settings = true;
@@ -147,13 +142,13 @@ void RvcPage::draw(const Rect& r) {
 	}
 	auto& model_menu = cvt["rvcModelMenu"_id];
 	model_menu.spacing = fs * kFormGapEm;
-	setEnabled(model_menu, !a.rvc_runner.busy());
+	setEnabled(model_menu, !a.converting());
 	setEnabled(model_menu["rvcModelUnload"_id], !a.cfg.rvc_model.empty());
 	apply_button_style(model_menu["rvcModelRefresh"_id], style_secondary(p, fs), fs);
 	apply_button_style(model_menu["rvcModelUnload"_id], style_secondary(p, fs), fs);
 	auto& mode = cvt["rvcConvertMode"_id];
 	style_action_row(mode, fs);
-	setEnabled(mode, !a.rvc.running && !app->files.busy());
+	setEnabled(mode, !a.rvc.running && !model_->files.busy());
 	apply_button_style(mode["rvcSingleMode"_id], batch_mode_ ? style_secondary(p, fs) : style_primary(p, fs), fs);
 	apply_button_style(mode["rvcBatchMode"_id], batch_mode_ ? style_primary(p, fs) : style_secondary(p, fs), fs);
 	cvt["rvcInput"_id].label = batch_mode_ ? "输入音频（可多选）" : "输入音频";

@@ -1,11 +1,11 @@
 // RVC 实时变声页：参数/设备编辑（左卡）+ 运行状态统计（右卡）。
-// 引擎与线程在 src/audio/realtime_host（DesktopApp::start_realtime / poll_realtime 驱动）。
+// 引擎与线程在 src/audio/realtime_host（RealtimeModel::start_realtime / poll_realtime 驱动）。
 //
 // 布局约定（与其它页一致）：控件是持久化静态树，卡片内用 ScrollArea；
 // 行内控件通过 静态 ID 下标 逐层取；数值滑条绑定 AppConfig 字段或页面 shadow。
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.rvc.realtime.page_realtime;
 import voc.gui.platform;
@@ -53,8 +53,8 @@ int RealtimePage::preferred_index(const std::vector<std::string>& items,
 RealtimePage::RealtimePage() = default;
 RealtimePage::~RealtimePage() = default;
 
-void RealtimePage::bind(DesktopApp& a) {
-	app = &a;
+void RealtimePage::configure() {
+	auto& a = *model_;
 
 	// 数值 shadow（cfg 里是 double，滑条绑定 float）
 	block_time_ = static_cast<float>(a.cfg.rt_block_time);
@@ -380,9 +380,9 @@ void RealtimePage::bind(DesktopApp& a) {
 
 void RealtimePage::reload_devices(bool refresh) {
 	(void)refresh;
-	if (!app) return;
+	if (!model_) return;
 	const std::string host = hostapi_items_.empty()
-		? app->cfg.rt_hostapi
+		? model_->cfg.rt_hostapi
 		: hostapi_items_[static_cast<std::size_t>(std::clamp(hostapi_index_, 0,
 			static_cast<int>(hostapi_items_.size()) - 1))];
     device_scan_pending_ = true;
@@ -398,9 +398,9 @@ void RealtimePage::poll_devices() {
     devices_loaded_ = true;
     if (!done->first) { devices_error_ = "设备枚举失败"; return; }
     hostapi_items_ = std::move(done->first->first);
-    auto saved = std::ranges::find(hostapi_items_, app->cfg.rt_hostapi);
+    auto saved = std::ranges::find(hostapi_items_, model_->cfg.rt_hostapi);
     if (saved == hostapi_items_.end()) {
-        hostapi_items_.push_back(app->cfg.rt_hostapi);
+        hostapi_items_.push_back(model_->cfg.rt_hostapi);
         saved = std::prev(hostapi_items_.end());
     }
     applied_hostapi_ = hostapi_index_ = static_cast<int>(saved - hostapi_items_.begin());
@@ -416,21 +416,21 @@ void RealtimePage::poll_devices() {
     };
     populate(devices_.inputs, input_items_, input_ptrs_);
     populate(devices_.outputs, output_items_, output_ptrs_);
-	input_index_ = preferred_index(input_items_, input_ptrs_, app->cfg.rt_input_device, devices_.default_input_name);
-	output_index_ = preferred_index(output_items_, output_ptrs_, app->cfg.rt_output_device, devices_.default_output_name);
+	input_index_ = preferred_index(input_items_, input_ptrs_, model_->cfg.rt_input_device, devices_.default_input_name);
+	output_index_ = preferred_index(output_items_, output_ptrs_, model_->cfg.rt_output_device, devices_.default_output_name);
 	applied_input_ = -1;
 	applied_output_ = -1;
 }
 
 void RealtimePage::apply_device_choices() {
-	if (!app) return;
+	if (!model_) return;
 	bool dirty = false;
 	if (!hostapi_items_.empty()) {
 		const int index = std::clamp(hostapi_index_, 0, static_cast<int>(hostapi_items_.size()) - 1);
 		if (applied_hostapi_ != index) {
-			app->cfg.rt_hostapi = hostapi_items_[static_cast<std::size_t>(index)];
+			model_->cfg.rt_hostapi = hostapi_items_[static_cast<std::size_t>(index)];
 			applied_hostapi_ = index;
-            app->dirty_settings = true;
+            model_->dirty_settings = true;
             reload_devices(true);
             return;
 		}
@@ -438,7 +438,7 @@ void RealtimePage::apply_device_choices() {
 	if (!device_scan_pending_ && !devices_.inputs.empty()) {
 		const int index = std::clamp(input_index_, 0, static_cast<int>(devices_.inputs.size()) - 1);
 		if (applied_input_ != index) {
-			app->cfg.rt_input_device = devices_.inputs[static_cast<std::size_t>(index)].name;
+			model_->cfg.rt_input_device = devices_.inputs[static_cast<std::size_t>(index)].name;
 			applied_input_ = index;
 			dirty = true;
 		}
@@ -446,17 +446,17 @@ void RealtimePage::apply_device_choices() {
 	if (!device_scan_pending_ && !devices_.outputs.empty()) {
 		const int index = std::clamp(output_index_, 0, static_cast<int>(devices_.outputs.size()) - 1);
 		if (applied_output_ != index) {
-			app->cfg.rt_output_device = devices_.outputs[static_cast<std::size_t>(index)].name;
+			model_->cfg.rt_output_device = devices_.outputs[static_cast<std::size_t>(index)].name;
 			applied_output_ = index;
 			dirty = true;
 		}
 	}
-	if (dirty) app->dirty_settings = true;
+	if (dirty) model_->dirty_settings = true;
 }
 
 void RealtimePage::draw(const Rect& r) {
-	if (!app) return;
-	DesktopApp& a = *app;
+	if (!model_) return;
+	RealtimeModel& a = *model_;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 	const bool running = a.realtime.running || a.realtime.loading;

@@ -1,6 +1,6 @@
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.gsv.data_tools.enhancement.page_gsv_enhance;
 import voc.gui.pages.gsv.gsv_i18n;
@@ -32,7 +32,7 @@ std::string weight_extension(const std::filesystem::path& path) {
 	return text;
 }
 
-void set_folder_row(auto& row, DesktopApp& app, const char* label, std::string& path, bool open = true) {
+void set_folder_row(auto& row, DataFiles& app, const char* label, std::string& path, bool open = true) {
 	row.label = label;
 	row.valueFn = [&path] { return path; };
 	row.showOpen = open;
@@ -42,7 +42,7 @@ void set_folder_row(auto& row, DesktopApp& app, const char* label, std::string& 
 	};
 }
 
-void set_model_row(DesktopApp& app, auto& row, const char* label, std::string& path, const char* hint,
+void set_model_row(DataFiles& app, auto& row, const char* label, std::string& path, const char* hint,
 	std::vector<FileDialog::Filter> filters, std::function<void()> on_change = {}) {
 	row.label = label;
 	row.showOpen = false;
@@ -66,7 +66,7 @@ void set_slider(auto& slider, int& value, int minimum, int maximum, const char* 
 
 } // namespace
 
-void GsvEnhancePanel::bind(DesktopApp& app) {
+void GsvEnhancePanel::bind(DataFiles& app) {
 	app_ = &app;
 	models_dir_ = app.cfg.gsv_uvr.empty() ? AppConfig::auto_gsv_uvr() : app.cfg.gsv_uvr;
 	project_root_ = app.cfg.gsv_root;

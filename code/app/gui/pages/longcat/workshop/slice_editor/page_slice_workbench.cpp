@@ -1,7 +1,7 @@
 module voc.gui.pages.longcat.workshop.slice_editor.page_slice_workbench;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import gsv;
 import voc.audio.buffer.audio_clip;
 import voc.audio.codec;
@@ -44,8 +44,8 @@ std::optional<std::int64_t> read_position(std::string_view text) {
 
 SliceWorkbenchPage::SliceWorkbenchPage() = default;
 
-void SliceWorkbenchPage::bind(DesktopApp& a) {
-    app = &a;
+void SliceWorkbenchPage::configure() {
+    auto& a = *model_;
     raw_dir = a.slice_input.empty() ? a.cfg.raw_dir : a.slice_input;
     output_dir = a.slice_output.empty() ? path_join(path_join(a.cfg.output_dir, "longcat"), "slices") : a.slice_output;
     if (const char* value = std::getenv("VOC_SLICE_WORKBENCH_RAW"); value && *value) raw_dir = value;
@@ -68,10 +68,10 @@ void SliceWorkbenchPage::bind(DesktopApp& a) {
     raw.valueFn = [this] { return raw_dir.empty() ? std::string("（未设置）") : raw_dir; };
     raw.showOpen = false;
     raw.onBrowse = [this] {
-        app->files.pick_folder([this](const std::string& path) {
+        model_->files.pick_folder([this](const std::string& path) {
             if (path.empty()) return;
             raw_dir = path;
-            app->slice_input = path;
+            model_->slice_input = path;
             rescan_characters();
             character.clear();
             character_index = 0;
@@ -86,10 +86,10 @@ void SliceWorkbenchPage::bind(DesktopApp& a) {
     output.valueFn = [this] { return output_dir.empty() ? std::string("（未设置）") : output_dir; };
     output.showOpen = false;
     output.onBrowse = [this] {
-        app->files.pick_folder([this](const std::string& path) {
+        model_->files.pick_folder([this](const std::string& path) {
             if (path.empty()) return;
             output_dir = path;
-            app->slice_output = path;
+            model_->slice_output = path;
         }, "选择切片输出目录");
     };
 
@@ -103,9 +103,9 @@ void SliceWorkbenchPage::bind(DesktopApp& a) {
     auto& reload = role_row["swReloadScript"_id];
     reload.onClick([this] {
         load_script();
-        if (!script_error.empty()) app->toast(script_error);
-        else if (script_blocks.empty()) app->toast("未找到原文，请把 TXT 放在音频旁");
-        else app->toast(std::format("已读取 {} 段原文", script_blocks.size()));
+        if (!script_error.empty()) model_->toast(script_error);
+        else if (script_blocks.empty()) model_->toast("未找到原文，请把 TXT 放在音频旁");
+        else model_->toast(std::format("已读取 {} 段原文", script_blocks.size()));
     });
     force.name = "仅识别音频";
     force.checked = &force_asr;
@@ -139,10 +139,10 @@ void SliceWorkbenchPage::bind(DesktopApp& a) {
     denoise_row.showOpen = false;
     denoise_row.valueFn = [this] { return denoise_weight.empty() ? std::string("（未找到，请选择 pytorch_model.bin）") : denoise_weight; };
     denoise_row.onBrowse = [this] {
-        app->files.pick_file([this](const std::string& path) {
+        model_->files.pick_file([this](const std::string& path) {
             if (path.empty()) return;
             denoise_weight = path;
-            app->toast("已设置降噪权重");
+            model_->toast("已设置降噪权重");
         }, "选择 FRCRN 降噪权重", {{"PyTorch 权重", "*.bin"}, {"所有文件", "*.*"}});
     };
 
@@ -156,7 +156,7 @@ void SliceWorkbenchPage::bind(DesktopApp& a) {
             audio_next_path.clear();
             audio_pending_action = 0;
             audio_thread.cancel();
-        } else app->cancel_slicing();
+        } else model_->cancel_slicing();
     });
 
     auto& play_row = controls["swPlayRow"_id];
@@ -210,9 +210,9 @@ void SliceWorkbenchPage::bind(DesktopApp& a) {
     grow(controls["swPreCfgRow"_id]["swPreCfgGrow"_id]);
     footer["swExportLongcat"_id].onClick([this] {
         if (!project.valid() || project.cuts.empty()) return;
-        const std::string voices_root = app->cfg.voices_dir;
+        const std::string voices_root = model_->cfg.voices_dir;
         if (voices_root.empty()) {
-            app->toast("音色库目录未设置");
+            model_->toast("音色库目录未设置");
             return;
         }
         if (exporting) return;
@@ -227,7 +227,7 @@ void SliceWorkbenchPage::bind(DesktopApp& a) {
     });
     footer["swExportGsv"_id].onClick([this] {
         if (!project.valid()) return;
-        app->files.pick_folder([this](const std::string& path) {
+        model_->files.pick_folder([this](const std::string& path) {
             if (path.empty()) return;
             if (exporting) return;
             exporting = true;
@@ -251,7 +251,7 @@ void SliceWorkbenchPage::bind(DesktopApp& a) {
         });
     });
     footer["swLoadJson"_id].onClick([this] {
-        app->files.pick_file([this](const std::string& path) {
+        model_->files.pick_file([this](const std::string& path) {
             import_cuts(path);
         }, "加载切点 JSON", {{"切点文件", "*.json"}, {"所有文件", "*.*"}});
     });
@@ -283,7 +283,7 @@ void SliceWorkbenchPage::bind(DesktopApp& a) {
             button.onClick([this, &input, delta] {
                 if (const auto pos = read_position(input.text))
                     input.text = display_position(*pos + delta * (SliceProject::kEditRate / 1000));
-                else app->toast("请输入有效的毫秒数");
+                else model_->toast("请输入有效的毫秒数");
             });
         };
         nudge(row["back50"_id], -50);
@@ -296,7 +296,7 @@ void SliceWorkbenchPage::bind(DesktopApp& a) {
         row["listen"_id].onClick([this, &input] {
             const auto pos = read_position(input.text);
             if (!pos || *pos < 0 || *pos > SliceProject::sample(project.duration())) {
-                app->toast("试听位置超出音频范围");
+                model_->toast("试听位置超出音频范围");
                 return;
             }
             const double edge = SliceProject::seconds(*pos);
@@ -333,7 +333,7 @@ void SliceWorkbenchPage::begin_edit(SliceAction action) {
     if (split) {
         draft.first = SliceProject::sample(playhead);
         if (playhead - cut.start < .05 || cut.end - playhead < .05) {
-            app->toast("请将播放头移到选中区间内，两侧各留至少 50 ms");
+            model_->toast("请将播放头移到选中区间内，两侧各留至少 50 ms");
             draft = {};
             return;
         }
@@ -358,7 +358,7 @@ void SliceWorkbenchPage::commit_edit() {
     if (draft.action == SliceAction::Adjust) {
         const auto first = read_position(controls["swFirst"_id]["ms"_id].text);
         const auto last = read_position(controls["swLast"_id]["ms"_id].text);
-        if (!first || !last) { app->toast("请输入有效的毫秒数"); return; }
+        if (!first || !last) { model_->toast("请输入有效的毫秒数"); return; }
         draft.first = *first;
         draft.last = *last;
     }
@@ -367,7 +367,7 @@ void SliceWorkbenchPage::commit_edit() {
     Undo before{project.cuts, selected};
     std::string error;
     if (!project.apply(draft, selected, error)) {
-        app->toast(error);
+        model_->toast(error);
         if (draft.action == SliceAction::MergePrevious || draft.action == SliceAction::Remove) draft = {};
         return;
     }

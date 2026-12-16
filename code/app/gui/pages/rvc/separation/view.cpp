@@ -1,10 +1,10 @@
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 DesktopApp::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 ConversionModel::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.audio.buffer.audio_clip;
 import voc.gui.components;
 import voc.gui.platform;
@@ -25,27 +25,27 @@ using namespace rvc_page;
 void RvcPage::setup_separation() {
 	auto& col = root["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcParamsCol"_id]["rvcTabSep"_id]["rvcSepWrap"_id]["rvcSepScroll"_id]["rvcSepCol"_id];
 	col["rvcSepTitle"_id].title = "PyMSS 音源分离";
-	separation_models_ = app->cfg.gsv_uvr.empty() ? std::string{} : path_join(app->cfg.gsv_uvr, "roformer");
+	separation_models_ = model_->cfg.gsv_uvr.empty() ? std::string{} : path_join(model_->cfg.gsv_uvr, "roformer");
 	if (!is_directory(separation_models_))
 		separation_models_ = path_join(AppConfig::auto_gsv_uvr(), "roformer");
 	if (!is_directory(separation_models_))
-		separation_models_ = path_join(app->cfg.rvc_root, "assets/pymss_weights");
-	separation_primary_ = path_join(path_join(app->cfg.output_dir, "rvc"), "separation");
+		separation_models_ = path_join(model_->cfg.rvc_root, "assets/pymss_weights");
+	separation_primary_ = path_join(path_join(model_->cfg.output_dir, "rvc"), "separation");
 	const auto file_row = [this](auto& row, std::string& value, const char* label, const char* filter) {
 		row.label = label;
 		row.valueFn = [&value] { return value; };
 		row.showOpen = false;
 		row.onBrowse = [this, &value, label, filter] {
-			app->files.pick_file([&value](const std::string& path) { value = path; }, label, {{label, filter}});
+			model_->files.pick_file([&value](const std::string& path) { value = path; }, label, {{label, filter}});
 		};
 	};
 	const auto folder_row = [this](auto& row, std::string& value, const char* label, bool open) {
 		row.label = label;
 		row.valueFn = [&value] { return value; };
 		row.showOpen = open;
-		row.onOpen = [this, &value] { if (!value.empty()) open_path(*app, value); };
+		row.onOpen = [this, &value] { if (!value.empty()) open_path(*model_, value); };
 		row.onBrowse = [this, &value, label] {
-			app->files.pick_folder([&value](const std::string& path) { value = path; }, label);
+			model_->files.pick_folder([&value](const std::string& path) { value = path; }, label);
 		};
 	};
 	auto& input = col["rvcSepInput"_id];
@@ -57,14 +57,14 @@ void RvcPage::setup_separation() {
 	};
 	input.showOpen = false;
 	input.onBrowse = [this] {
-		app->files.pick_files([this](std::vector<std::string> paths) {
+		model_->files.pick_files([this](std::vector<std::string> paths) {
 			separation_input_.clear();
 			separation_inputs_ = std::move(paths);
 		}, "选择一个或多个输入音频", {{kInputFilters, kInputPatterns}});
 	};
 	auto& input_dir = col["rvcSepInputDir"_id];
 	input_dir.onClick([this] {
-		app->files.pick_folder([this](const std::string& path) {
+		model_->files.pick_folder([this](const std::string& path) {
 			separation_input_ = path;
 			separation_inputs_.clear();
 		}, "选择输入目录");
@@ -110,8 +110,8 @@ void RvcPage::setup_separation() {
 	bitrate.mx = 320;
 	auto& actions = root["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcSepActions"_id];
 	actions["rvcSepStart"_id].onClick([this] { start_separation(); });
-	actions["rvcSepOpen"_id].onClick([this] { open_path(*app, path_parent(separation_primary_)); });
-	actions["rvcSepStop"_id].onClick([this] { app->rvc_separation.cancel(); });
+	actions["rvcSepOpen"_id].onClick([this] { open_path(*model_, path_parent(separation_primary_)); });
+	actions["rvcSepStop"_id].onClick([this] { model_->rvc_separation.cancel(); });
 }
 
 void RvcPage::draw_separation(float fs) {
@@ -120,7 +120,7 @@ void RvcPage::draw_separation(float fs) {
 	auto& input_dir = col["rvcSepInputDir"_id];
 	setSizeOverrides(input_dir, {.fixedH = fs * 1.8f});
 	apply_button_style(input_dir, style_secondary(pal(), fs), fs);
-	const bool busy = app->rvc_separation.snapshot().running;
+	const bool busy = model_->rvc_separation.snapshot().running;
 	const auto style_path = [&](auto& row) {
 		setSizeOverrides(row, {.fixedHEm = 3.15f});
 		setEnabled(row, !busy);
@@ -178,10 +178,10 @@ void RvcPage::start_separation() {
 	static constexpr SeparationFormat formats[] = {SeparationFormat::Wav, SeparationFormat::Flac,
 		SeparationFormat::Mp3, SeparationFormat::M4a};
 	request.device = devices[std::clamp(separation_device_, 0, 2)];
-	request.device_index = app->cfg.rvc_device_index;
+	request.device_index = model_->cfg.rvc_device_index;
 	request.format = formats[std::clamp(separation_format_, 0, 3)];
 	request.bitrate = separation_bitrate_;
-	app->rvc_separation.start(std::move(request));
+	model_->rvc_separation.start(std::move(request));
 }
 
 } // namespace voc::ui

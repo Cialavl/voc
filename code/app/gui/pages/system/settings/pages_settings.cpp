@@ -1,7 +1,7 @@
 // 模型路径、推理设备与资源检查按业务集中显示。生成参数在声音克隆工作区。
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.system.settings.page;
 import voc.gui.platform;
@@ -72,8 +72,8 @@ std::string model_path_text(const std::string& current, const std::string& auto_
 SettingsPage::SettingsPage() = default;
 SettingsPage::~SettingsPage() = default;
 
-void SettingsPage::bind(DesktopApp& a) {
-	app = &a;
+void SettingsPage::configure() {
+	auto& a = *model_;
 	// 数值镜像初始化（cfg 是 double，控件要 float/int）
 	scale_percent = a.cfg.font_scale * 100.0f;
 	min_conf = static_cast<float>(a.cfg.min_confidence * 100.0);
@@ -207,7 +207,7 @@ void SettingsPage::bind(DesktopApp& a) {
 			auto& c = a.cfg;
 			switch (business) {
 			case Clone:
-				if (a.runner.busy() || a.run.active() || a.factory.active()) return;
+				if (a.editing_locked()) return;
 				if (const auto dir = AppConfig::auto_models_dir(); dir != c.models_dir) {
 					c.models_dir = dir;
 					a.invalidate_engine("模型目录已恢复自动");
@@ -260,7 +260,7 @@ void SettingsPage::bind(DesktopApp& a) {
 			row.onBrowse = [&a, field, toast_text, reload_engine, label] {
 				a.files.pick_folder([&a, field, toast_text, reload_engine](const std::string& path) {
 					if (path.empty()) return;
-					if (reload_engine && (a.runner.busy() || a.run.active() || a.factory.active())) {
+					if (reload_engine && a.editing_locked()) {
 						a.toast("请等当前任务结束后再修改模型目录");
 						return;
 					}
@@ -650,8 +650,8 @@ void SettingsPage::bind(DesktopApp& a) {
 // ============================ 绘制（逐帧同步 + 布局） ============================
 
 void SettingsPage::draw(const Rect& r) {
-	if (!app) return;
-	DesktopApp& a = *app;
+	if (!model_) return;
+	SettingsModel& a = *model_;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
@@ -724,7 +724,7 @@ void SettingsPage::draw(const Rect& r) {
 	const auto& cfg = a.cfg;
 	const bool clone = group == Clone, gsv = group == Synthesis, rvc = group == Conversion;
 	const bool asr = group == Recognition, enhance = group == Enhancement;
-	const bool busy = a.runner.busy() || a.engine.loading() || a.run.active() || a.factory.active();
+	const bool busy = a.editing_locked() || a.engine.loading();
 	const bool can_edit = clone ? !busy : gsv ? !a.gsv.active() : true;
 	auto& title = col["modelTitle"_id];
 	auto& head = title["heading"_id];

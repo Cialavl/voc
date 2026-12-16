@@ -2,7 +2,7 @@ export module voc.gui.pages.gsv.data_tools.enhancement.page_gsv_enhance;
 import std;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.tasks.tasks;
 export import gsv;
 export import voc.gui.components;
@@ -79,7 +79,7 @@ inline auto layout() {
 } // namespace gsv_enhance_ui
 
 struct GsvEnhancePanel {
-	void bind(DesktopApp& app);
+	void bind(DataFiles& app);
 	void draw(const Rect& rect, bool uvr);
 	void leave_presets();
 
@@ -87,7 +87,7 @@ struct GsvEnhancePanel {
 
 private:
 	decltype(Mk::ui::part(gsv_enhance_ui::layout())) panel_{gsv_enhance_ui::layout()};
-	DesktopApp* app_{};
+	DataFiles* app_{};
 	bool uvr_ = true;
 	std::vector<std::string> uvr_inputs_, denoise_inputs_;
 	std::string models_dir_, project_root_, project_uvr_, uvr_weight_, config_, denoise_weight_;

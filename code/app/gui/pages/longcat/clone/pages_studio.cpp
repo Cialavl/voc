@@ -4,16 +4,15 @@
 //   - 布局/控件全部走 mkui（HBox/VBox/Card/Spacer/Label/Button/SliderInt/SliderF/Combo/
 //     ProgressBar/InputTextMultiline/InputTextString/TextLink/TextWrapped/ChildRegion），
 //     不直接调用底层图形 API；
-//   - 输入控件事件驱动：onChange 直接写 DesktopApp（台词 / 输出名）或标记 dirty，不再每帧快照比较；
-//     外部对 DesktopApp 的改动（打开 / 示例 / 清空 / 粘贴 / 拖入 / 换音色）在 draw 开头同步进控件；
+//   - 输入控件事件驱动：onChange 直接写 StudioModel（台词 / 输出名）或标记 dirty，不再每帧快照比较；
+//     外部对 StudioModel 的改动（打开 / 示例 / 清空 / 粘贴 / 拖入 / 换音色）在 draw 开头同步进控件；
 //   - 自绘（头像 / chips / 徽章 / 最近生成行 / 阶段条 / 模型状态行）只出现在 ChildRegion.body
 //     渲染回调里，回调内复用 ui/widgets.h 的绘制函数；
 //   - 控件对象长期存活在 root 里，状态由 wg2 按控件 ID 登记，不每帧临时构造。
 //
 import std;
 import mkui;
-import voc.gui.desktop_state;
-import voc.gui.destinations;
+import voc.gui.page_models;
 import voc.gui.components;
 import voc.gui.pages.longcat.clone.page_studio;
 import voc.gui.platform;
@@ -47,7 +46,7 @@ std::string clipboard_text() {
 
 // ============================ 回调（自绘） ============================
 
-void preview_voice(DesktopApp& app) {
+void preview_voice(StudioModel& app) {
 	const VoiceProfile* v = app.voice();
 	const std::string src = v ? path_join(v->dir, "source.wav") : std::string();
 	const bool playing = app.clip_playing && !src.empty() && app.clip_path == src;
@@ -69,7 +68,7 @@ void preview_voice(DesktopApp& app) {
 	}
 }
 
-void click_recent(DesktopApp& app, const ResultItem& r) {
+void click_recent(StudioModel& app, const ResultItem& r) {
 	if (app.clip_playing && app.clip_path == r.path) {
 		stop_playback();
 		app.clip_playing = false;
@@ -80,7 +79,7 @@ void click_recent(DesktopApp& app, const ResultItem& r) {
 	app.select_result(r.path);
 }
 
-void play_last(DesktopApp& app) {
+void play_last(StudioModel& app) {
 	const ResultItem* r = app.result();
 	if (app.clip_playing) {
 		stop_playback();
@@ -93,12 +92,12 @@ void play_last(DesktopApp& app) {
 	}
 }
 
-void open_output_dir(DesktopApp& app) {
+void open_output_dir(StudioModel& app) {
 	open_path(app, path_join(app.cfg.output_dir, "longcat"));
 }
 
 // 当前音色信息区：头像 + 名称 + chips + 参考台词/音频（自绘，ChildRegion.body 内调用）
-void draw_voice_body(DesktopApp& app) {
+void draw_voice_body(StudioModel& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -151,7 +150,7 @@ void draw_voice_body(DesktopApp& app) {
 }
 
 // 最近生成列表：前 3 条自绘行，点击播放并选中（自绘，ChildRegion.body 内调用）
-void draw_recent_body(DesktopApp& app) {
+void draw_recent_body(StudioModel& app) {
 	if (app.results.empty()) return;
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
@@ -204,7 +203,7 @@ void draw_recent_body(DesktopApp& app) {
 }
 
 // 运行状态徽标：右上角 chip（自绘，ChildRegion.body 内调用）
-void draw_state_chip(DesktopApp& app) {
+void draw_state_chip(StudioModel& app) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -246,7 +245,7 @@ void draw_state_chip(DesktopApp& app) {
 }
 
 // 模型状态行：状态点 + 标题（第一行）+ 模型包摘要（第二行）（自绘，ChildRegion.body 内调用）
-void draw_model_info(DesktopApp& app, const ModelStatus& scan) {
+void draw_model_info(StudioModel& app, const ModelStatus& scan) {
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const float fs = metrics::fontSize();
@@ -291,7 +290,7 @@ void draw_model_info(DesktopApp& app, const ModelStatus& scan) {
 		title_color = rgba(p.warning);
 	}
 
-	// 摘要：优先用扫描到的 dit 包名（尺寸不符时才补 LT/TL）；扫描不到时退回 DesktopApp::model_summary()
+	// 摘要：优先用扫描到的 dit 包名（尺寸不符时才补 LT/TL）；扫描不到时退回 StudioModel::model_summary()
 	std::string summary;
 	if (!scan.package.empty()) {
 		summary = scan.package;
@@ -354,7 +353,7 @@ void draw_stage_stepper(Canvas& dl, const Rect& r, int stage, bool running, floa
 	}
 }
 
-void draw_stage_body(DesktopApp& app) {
+void draw_stage_body(StudioModel& app) {
 	const float fs = metrics::fontSize();
 	const Vec2 cp = metrics::cursorScreenPos();
 	const Vec2 avail = metrics::availRegion();
@@ -417,9 +416,9 @@ void ScriptEditor::draw(const Rect& r) {
 StudioPage::StudioPage() = default;
 StudioPage::~StudioPage() = default;
 
-void StudioPage::bind(DesktopApp& a) {
-	app = &a;
-	DesktopApp* ap = &a;
+void StudioPage::configure() {
+	auto& a = *model_;
+	StudioModel* ap = &a;
 
 	auto flat = [](auto& box) {
 		box.marginX = 0.0f;
@@ -499,7 +498,7 @@ void StudioPage::bind(DesktopApp& a) {
 	voiceHead["previewVoice"_id].onClick([&a] { preview_voice(a); });
 
 	auto& gotoLibrary = voiceHead["gotoLibrary"_id];
-	gotoLibrary.onClick([&a] { a.page = screen::Library; });
+	gotoLibrary.onClick([this] { onLibrary(); });
 
 	auto& voiceBody = voiceCol["voiceBody"_id];
 	voiceBody.idname = "vocVoiceBody";
@@ -522,7 +521,7 @@ void StudioPage::bind(DesktopApp& a) {
 
 	auto& allResults = recentHead["allResults"_id];
 	allResults.label = "全部记录 →";
-	allResults.onClick = [&a] { longcat_output.open(a); };
+	allResults.onClick = [this] { onResults(); };
 
 	auto& recentBody = recentCol["recentBody"_id];
 	recentBody.idname = "vocRecentBody";
@@ -624,7 +623,7 @@ void StudioPage::bind(DesktopApp& a) {
 	flat(outputCol);
 	outputCol["outputTitle"_id].title = "输出文件";
 
-	// 输出文件名：InputTextString 走原生 CallbackResize，长度不再受限；onChange 直接写回 DesktopApp。
+	// 输出文件名：InputTextString 走原生 CallbackResize，长度不再受限；onChange 直接写回 StudioModel。
 	// name 留空 = 无可见标签；frameWidthFor 对空标签不扣宽，输入框铺满卡片。
 	auto& outName = outputCol["outName"_id];
 	outName.name = "";
@@ -664,7 +663,7 @@ void StudioPage::bind(DesktopApp& a) {
 	modelInfo.padding = Vec2(0.0f, 0.0f);
 	modelInfo.flags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
 	setStretch(modelInfo, 1.0f);
-	modelInfo.body = [this](const Vec2&) { if (app) draw_model_info(*app, app->models.longcat); };
+	modelInfo.body = [this](const Vec2&) { if (model_) draw_model_info(*model_, model_->models.longcat); };
 
 	auto& modelLoad = modelRow["modelLoad"_id];
 	setSizeOverrides(modelLoad, {.fixedWEm = 5.8f, .fixedHEm = 1.32f});   // 在 2em 高的模型行里垂直居中（按钮自然高 = 1.32em）
@@ -746,8 +745,8 @@ void StudioPage::bind(DesktopApp& a) {
 // ============================ 绘制（逐帧同步 + 布局） ============================
 
 void StudioPage::draw(const Rect& r) {
-	if (!app) return;
-	DesktopApp& a = *app;
+	if (!model_) return;
+	StudioModel& a = *model_;
 	const float fs = metrics::fontSize();
 	const Palette& p = pal();
 
@@ -850,7 +849,7 @@ void StudioPage::draw(const Rect& r) {
 	auto& modelInfo = modelRow["modelInfo"_id];
 	modelInfo.height = fs * 2.0f;
 
-	// —— 台词：DesktopApp 是唯一来源；打开 / 示例 / 清空 / 粘贴 / 拖入等外部改动在这里同步 ——
+	// —— 台词：StudioModel 是唯一来源；打开 / 示例 / 清空 / 粘贴 / 拖入等外部改动在这里同步 ——
 	// （用户输入由 editor.onChange 直接写回 app.script，不需要逐帧双向同步）
 	auto& editor = scriptCol["scriptEdit"_id];
 	if (a.script != editor.text()) editor.setText(a.script);
@@ -877,7 +876,7 @@ void StudioPage::draw(const Rect& r) {
 	preview.label = voice_playing ? "停止" : "试听";
 	apply_button_style(preview, voice_playing ? style_toggle(p, fs, true) : style_ghost(p, fs), fs);
 	auto& picker = voiceHead["voicePicker"_id];
-	const bool can_switch = !a.runner.busy() && !a.engine.loading() && !a.run.active() && !a.factory.active();
+	const bool can_switch = a.can_select_voice();
 	if (voice_revision != a.library_revision || last_voice != a.selected_voice) {
 		voice_revision = a.library_revision;
 		last_voice = a.selected_voice;

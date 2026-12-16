@@ -1,7 +1,7 @@
 export module voc.gui.pages.longcat.voice_library.page_library;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 export import voc.gui.components;
 
 export extern "C++" {
@@ -82,12 +82,15 @@ struct LibraryPage {
     LibraryPage& operator=(const LibraryPage&) = delete;
     ~LibraryPage();
 
-	DesktopApp* app = nullptr;
+	using Model = LibraryModel;
+	Model* model_{};
+    std::string character;
+    std::function<void()> onStudio;
 
 	decltype(Mk::ui::part(library_ui::layout())) root{library_ui::layout()};
 	Mk::wg2::ChromeSlot chromeSlot{};
 
-	void bind(DesktopApp& a);
+	void configure();
 	void draw(const Rect& r);
 };
 

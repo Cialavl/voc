@@ -1,7 +1,7 @@
 export module voc.gui.pages.rvc.training.page_train;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 export import voc.gui.components;
 export import voc.gui.shared_page_layout_templates.form_with_results;
 export import voc.workflows.conversion.speaker_manifest;
@@ -259,7 +259,9 @@ struct TrainPage {
     TrainPage& operator=(const TrainPage&) = delete;
     ~TrainPage();
 
-	DesktopApp* app = nullptr;
+	using Model = TrainingModel;
+	Model* model_{};
+	std::function<void()> onConversion;
 	int device_index = 0;
 	int applied_device_index_ = -1;
 	int applied_f0_method_ = 0;
@@ -278,7 +280,7 @@ struct TrainPage {
 	decltype(Mk::ui::part(train_ui::layout())) root{train_ui::layout()};
 	Mk::wg2::ChromeSlot chromeSlot{};
 
-	void bind(DesktopApp& a);
+	void configure();
 	void draw(const Rect& r);
 
 private:

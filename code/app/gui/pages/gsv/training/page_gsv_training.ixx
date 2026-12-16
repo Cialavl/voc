@@ -2,7 +2,7 @@ export module voc.gui.pages.gsv.training.page_gsv_training;
 import std;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 export import gsv;
 export import voc.gui.components;
 export import voc.gui.shared_page_layout_templates.form_with_results;
@@ -93,14 +93,14 @@ inline auto layout() {
 } // namespace gsv_training_ui
 
 struct GsvTrainingPanel {
-    void bind(DesktopApp& app);
+    void bind(GsvTrainingModel& app);
     void draw(const Rect& rect, const std::string& suggested_dataset);
 
     void visitChildren(auto visit) { visit(panel_); }
 
 private:
     decltype(Mk::ui::part(gsv_training_ui::layout())) panel_{gsv_training_ui::layout()};
-    DesktopApp* app_{};
+    GsvTrainingModel* app_{};
     std::string checkpoint_name_, weights_name_;
 
     struct Parameters {

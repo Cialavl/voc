@@ -1,7 +1,7 @@
 export module voc.gui.pages.rvc.realtime.page_realtime;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 export import voc.gui.components;
 export import voc.inference.service.rvc;
 
@@ -159,7 +159,8 @@ struct RealtimePage {
     RealtimePage& operator=(const RealtimePage&) = delete;
     ~RealtimePage();
 
-	DesktopApp* app = nullptr;
+	using Model = RealtimeModel;
+	Model* model_{};
 
 	// —— 设备列表缓存（重载按钮/启动时刷新；下拉显示友好名）——
 	audio::RealtimeDeviceList devices_;
@@ -196,7 +197,7 @@ struct RealtimePage {
 	decltype(Mk::ui::part(realtime_ui::layout())) root{realtime_ui::layout()};
 	Mk::wg2::ChromeSlot chromeSlot{};
 
-	void bind(DesktopApp& a);
+	void configure();
 	void draw(const Rect& r);
 
 private:

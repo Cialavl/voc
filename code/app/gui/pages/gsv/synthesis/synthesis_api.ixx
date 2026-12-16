@@ -2,7 +2,7 @@ export module voc.gui.pages.gsv.synthesis;
 import std;
 import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 export import voc.gui.components;
 export import voc.gui.pages.gsv.data_tools.annotation.page_gsv_annotation;
 export import voc.gui.pages.gsv.data_tools.dataset.page_gsv_prepare;
@@ -263,7 +263,8 @@ struct GsvPage {
     GsvPage& operator=(const GsvPage&) = delete;
     ~GsvPage();
 
-	DesktopApp* app = nullptr;
+	using Model = SynthesisModel;
+	Model* model_{};
 
 	// Combo 的绑定值（shadow）：0 = v5turbo，1 = v5dev；split 0..5 = cut0..cut5
 	// steps: 0 = 模型默认，1..4 = 4/8/16/32 步；cfg: 0 = 模型默认，1..3 = 0/1.0/1.3
@@ -327,11 +328,17 @@ struct GsvPage {
         visit(training_panel);
     }
 
-	void bind(DesktopApp& a, AnnotationEditor& editor);
+	GsvTrainingModel* training{};
+    AnnotationEditor* annotation{};
+    void select_view(int index) {
+        view = index == 1 ? View::Data : index == 2 ? View::Training : View::Synthesis;
+        synth_tab_ = 0;
+    }
+    void configure();
 	void draw(const Rect& r);
 	void leave();
-	void rescan_weights(DesktopApp& a);
-    void poll_weights(DesktopApp& a);
+	void rescan_weights(SynthesisModel& a);
+    void poll_weights(SynthesisModel& a);
     std::string weight_preset_models_, weight_preset_training_base_;
     bool scanning_weights_ = false;
     tasks::Latest<std::vector<assets::WeightCandidate>> weight_scan_;
@@ -344,8 +351,8 @@ struct GsvPage {
     std::uint64_t reference_request_ = 0;
     bool checking_reference_ = false;
     void cancel_reference_check();
-    void poll_reference_check(DesktopApp& a);
-	void select_weight(DesktopApp& a, int type, const std::string& picked);
+    void poll_reference_check(SynthesisModel& a);
+	void select_weight(SynthesisModel& a, int type, const std::string& picked);
 };
 
 } // namespace voc::ui

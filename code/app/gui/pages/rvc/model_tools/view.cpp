@@ -1,10 +1,10 @@
 // RVC 变声页：左侧资源/参数，右侧运行状态与日志。
-// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 DesktopApp::start_rvc() 的后台线程里跑。
+// 引擎在 backend/models/torch/rvc/common（合并自 rvc_cpp），转换在 ConversionModel::start_rvc() 的后台线程里跑。
 // 页面只做：路径选择 / 参数滑条 / 按钮事件 / 状态展示。
 module voc.gui.pages.rvc.page_rvc;
 import std;
 import mkui;
-import voc.gui.desktop_state;
+import voc.gui.page_models;
 import voc.audio.buffer.audio_clip;
 import voc.gui.components;
 import voc.gui.platform;
@@ -82,7 +82,7 @@ std::string default_tool_output(const std::string& output_dir, const std::string
 
 void RvcPage::setup_model_tools() {
 	auto& tools = root["rvcParamsCard"_id]["rvcParamsBody"_id]["rvcParamsCol"_id]["rvcTabTools"_id]["rvcToolTabWrap"_id]["rvcToolScroll"_id]["rvcToolCol"_id];
-	auto& a = *app;
+	auto& a = *model_;
 	auto& merge_group = tools["rvcMergeGroup"_id];
 	auto& merge_body = merge_group["rvcMergeToolBody"_id];
 	auto& extract_group = tools["rvcExtractGroup"_id];

@@ -39,7 +39,7 @@ mkvoc/
 
 [主程序入口](../code/app/main.cpp)在无参数时启动工作台，有子命令时进入 [CLI](../code/app/cli/)。[GUI](../code/app/gui/) 使用本地安装的 `Mk::mkui` 模块，由 SDL3 管理窗口、Vulkan 渲染界面。
 
-[App](../code/app/gui/application.cpp) 管理应用状态和窗口生命周期。[主窗口](../code/app/gui/windows/main_window.cpp)和[标注窗口](../code/app/gui/windows/annotation_window.cpp)各自挂载由 MKUI Builder 声明的控件树。主窗口通过 PageBook 组织页面和导航。主题与公共组件统一颜色、字号、间距、DPI、焦点和禁用状态。宽窄窗口、滚动、波形编辑、深浅主题与多语种字体的验收见[工作台设计与验证](工作台设计与验证.md)。
+[桌面入口](../code/app/gui/application.cpp) 创建主窗口并运行事件循环。主窗口持有业务工作流、对话框和校对编辑器，各页面通过 MKUI 连接所需业务接口。[主窗口](../code/app/gui/windows/main_window.cpp)和[标注窗口](../code/app/gui/windows/annotation_window.cpp)各自挂载由 MKUI Builder 声明的控件树。主窗口通过 PageBook 组织页面和导航。主题与公共组件统一颜色、字号、间距、DPI、焦点和禁用状态。宽窄窗口、滚动、波形编辑、深浅主题与多语种字体的验收见[工作台设计与验证](工作台设计与验证.md)。
 
 ## 3. 基础能力、后台任务与音频
 
