@@ -124,8 +124,11 @@ void draw_voice_body(DesktopApp& app) {
 		float x = text_x;
 		auto one_chip = [&](const std::string& label, Color32 fg, Color32 bg) {
 			if (label.empty()) return;
-			const float w = chip_width(label, fs * 0.72f);
-			chip(dl, Rect{x, y + fs * 0.1f, w, fs * 1.35f}, label, fg, bg, fs * 0.72f);
+			const float font = fs * .72f;
+			const auto shown = fit_text(label, text_x + text_w - x - font * 1.1f, font);
+			if (shown.empty()) return;
+			const float w = chip_width(shown, font);
+			chip(dl, Rect{x, y + fs * 0.1f, w, fs * 1.35f}, shown, fg, bg, font);
 			x += w + fs * 0.35f;
 		};
 		one_chip(v->character, rgba(p.accent), rgba(p.accent_soft));
@@ -477,7 +480,6 @@ void StudioPage::bind(DesktopApp& a) {
 
 	// —— 当前音色卡 ——
 	auto& voiceCard = left["voiceCard"_id];
-	setSizeOverrides(voiceCard, {.fixedHEm = 8.6f});
 
 	auto& voiceCol = voiceCard["voiceCol"_id];
 	flat(voiceCol);
@@ -501,7 +503,6 @@ void StudioPage::bind(DesktopApp& a) {
 	voiceBody.border = false;
 	voiceBody.padding = Vec2(0.0f, 0.0f);
 	voiceBody.flags = mk::winflags::NoBackground | mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
-	setSizeOverrides(voiceBody, {.fixedHEm = 4.75f});
 	voiceBody.body = [ap](const Vec2&) { draw_voice_body(*ap); };
 
 	// —— 最近生成卡 ——
@@ -820,11 +821,14 @@ void StudioPage::draw(const Rect& r) {
     setSizeOverrides(right, {.fixedW = run_width});
     const float view_bar = compact ? fs * 2.7f : 0.f;
     const float body_em = (r.h - view_bar) / fs;
-    setSizeOverrides(voiceCard, {.fixedHEm = a.voice() ? 8.1f : 5.8f});
+    // 头像、场景标签和参考台词共需 4.82em。卡片还要计入标题、间距和两侧内边距。
+    const float voice_body_em = a.voice() ? 4.85f : 2.7f;
+    setSizeOverrides(voiceCol["voiceBody"_id], {.fixedHEm = voice_body_em});
+    setSizeOverrides(voiceCard, {.fixedH = voice_body_em * fs + 1.9f * fs + voiceCol.spacing + 2 * voiceCard.paddingY});
     setSizeOverrides(recentCard, {.fixedHEm = a.results.empty() ? 4.65f : std::clamp(body_em * .22f, 5.6f, 8.2f)});
     // 只有剩余高度足以同时容纳音色卡、完整台词卡和最近生成时才显示最近生成；
     // 矮窗（如 800×720 且已选音色）隐藏它，把高度留给台词编辑区，避免编辑框压住计数和底部按钮。
-    setVisible(recentCard, body_em > 26.5f);
+    setVisible(recentCard, body_em > 27.2f);
     setSizeOverrides(voiceHead, {.fixedHEm = 1.9f});
     setSizeOverrides(scriptFoot, {.fixedHEm = 1.5f});
     const float run_height = std::clamp((r.h - view_bar) * .42f, fs * 10.6f, fs * 14.f);
@@ -842,7 +846,7 @@ void StudioPage::draw(const Rect& r) {
     setSizeOverrides(outputCard, {.fixedH = std::max(scroll_height, fs * 6.5f)});
     setVisible(paramsCol["paramsTitle"_id], false);
     setVisible(outputCol["outputTitle"_id], false);
-	// 自绘区尺寸跟随字号（voiceBody 高度用 sizeOf 的 4.75em 固定）
+	// 自绘区尺寸跟随字号
 	auto& stateChip = runHead["runStateChip"_id];
 	stateChip.height = fs * 1.7f;
 	auto& modelInfo = modelRow["modelInfo"_id];

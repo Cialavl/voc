@@ -150,9 +150,93 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         if (std::abs(value - sweep.base_font) > 0.05f)
             fail(std::format("窗口尺寸变化改变了字号：{:.2f} -> {:.2f} px", sweep.base_font, value));
     };
+    Mk::wg2::LayoutFrame latest;
+    auto trace = main.getWindow()->onLayoutIssue([&](const Mk::wg2::LayoutFrame& frame) { latest = frame; });
+    const auto find = [&](std::string_view id) -> const Mk::wg2::LayoutRecord* {
+        const Mk::wg2::LayoutRecord* found{};
+        for (const auto& record : latest.records) {
+            if (!record.path.ends_with(id)) continue;
+            if (found) fail(std::format("帧 {} 控件重复 {}", latest.frame, id));
+            found = &record;
+        }
+        return found;
+    };
+    const auto verify_actions = [&](std::initializer_list<std::string_view> ids, std::string_view name) {
+        for (const auto id : ids) {
+            const auto* node = find(id);
+            if (!node || !node->hit || !node->submitted || node->hit->w < 1 || node->hit->h < 1 ||
+                node->hit->w + 1 < node->submitted->w || node->hit->h + 1 < node->submitted->h) {
+                fail(std::format("{} 帧 {} 操作不可完整命中 {}", name, latest.frame, id));
+                continue;
+            }
+            for (const auto& issue : latest.issues) {
+                if (issue.node >= latest.records.size()) continue;
+                const auto& target = latest.records[issue.node];
+                if (&target == node || issue.node == node->parent ||
+                    (issue.sibling < latest.records.size() && &latest.records[issue.sibling] == node))
+                    fail(std::format("{} 帧 {} 布局问题 {} {} 差值 {:.2f}×{:.2f}", name, latest.frame,
+                        int(issue.kind), target.path, issue.excess.w, issue.excess.h));
+            }
+            for (const auto& peer : latest.records) {
+                if (!peer.hit || &peer == node) continue;
+                const auto a = *node->hit, b = *peer.hit;
+                if (std::min(a.x + a.w, b.x + b.w) - std::max(a.x,b.x) > .5f &&
+                    std::min(a.y + a.h, b.y + b.h) - std::max(a.y,b.y) > .5f)
+                    fail(std::format("{} 帧 {} 点击冲突 {} {}", name, latest.frame, node->path, peer.path));
+            }
+        }
+    };
+    bool show_progress{};
+    const auto verify_split = [&](bool library, std::string_view name) {
+        const auto* list = find(library ? "/libListCard" : "/resListCard");
+        const auto* detail = find(library ? "/libDetailCard" : "/resPreviewCard");
+        if (!list || !detail) {
+            fail(std::format("{} 帧 {} 缺少列表或详情卡片", name, latest.frame));
+            return;
+        }
+        const auto a = list->allocated, b = detail->allocated;
+        const bool horizontal = a.x + a.w <= b.x && std::abs(a.y - b.y) < .5f;
+        const bool stacked = a.y + a.h <= b.y && std::abs(a.x - b.x) < .5f;
+        const float width = std::max(a.x + a.w, b.x + b.w) - a.x;
+        if ((!horizontal && !stacked) || (width < 39.f * list->fontSize - .5f && !stacked) ||
+            (width > 40.f * list->fontSize && !horizontal))
+            fail(std::format("{} 帧 {} 分栏方向或间距错误", name, latest.frame));
+        if (show_progress) {
+            const auto* bar = find(library ? "/libProgress" : "/resProgress");
+            if (!bar || bar->clip.w < 1 || bar->clip.h < 1)
+                fail(std::format("{} 帧 {} 播放进度条不可见", name, latest.frame));
+        }
+    };
     const auto shot_and_verify = [&](const std::string& name, int width, int height) {
         checks.shot(name);
         checks.action([&, name, width, height] {
+            if (name.ends_with("-output") || name.ends_with("-restored")) {
+                verify_split(false, name);
+                verify_actions({"/resOpenDir", "/resRefresh", "/resPlay", "/resOpenFolder", "/resDelete"}, name);
+            }
+            if (name.ends_with("-library")) {
+                verify_split(true, name);
+                const auto* list = find("/libList");
+                if (!list || list->clip.h + 1 < list->fontSize * 3.6f)
+                    fail(std::format("{} 音色列表不足一行", name));
+                if (const auto* card = find("/libDetailCard"); card && card->allocated.h >= 19 * card->fontSize) {
+                    const auto* text = find("/libText");
+                    if (!text || text->clip.h + 1 < text->fontSize * 4.4f)
+                        fail(std::format("{} 参考台词不可见", name));
+                    verify_actions({"/libOpenDir"}, name);
+                }
+                verify_actions({"/libRescan", "/libPlay", "/libUse"}, name);
+            }
+            if (name.ends_with("-studio")) {
+                const auto* body = find("/voiceBody");
+                if (!body || body->clip.h + 1 < body->fontSize * 4.82f)
+                    fail("当前音色的参考台词行被裁剪");
+                auto* edit = find("/scriptEditInput");
+                auto* count = find("/scriptMeta");
+                if (!edit || !count || edit->clip.h <= 0 || count->clip.h <= 0 ||
+                    edit->clip.y + edit->clip.h > count->clip.y + .5f)
+                    fail("台词编辑区域和统计行发生重叠或不可见");
+            }
             const auto path = voc::path_join(directory, name + ".bmp");
             if (!bitmap_matches(path, width, height))
                 fail(std::format("{} 不是完整的 {}x{} 客户区截图", name, width, height));
@@ -251,6 +335,39 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
     });
     shot_and_verify("resize-1600x960-restored", 1600, 960);
 
+    // 单轴变化及选中音色。仅注入播放中的界面状态，不依赖系统音频设备。
+    main.getWindow()->onFrame([&] {
+        if (show_progress) app.clip_playing = true;
+    });
+    checks.action([&] { show_progress = true; });
+    animate(1600, 720, "short output");
+    shot_and_verify("resize-1600x720-output", 1600, 720);
+    animate(800, 1040, "tall output");
+    shot_and_verify("resize-800x1040-output", 800, 1040);
+    animate(1600, 960, "restore output");
+    checks.action([&] {
+        show_progress = false;
+        app.clip_playing = false;
+        if (app.library.voices.empty()) { fail("缺少音色夹具"); return; }
+        app.select_voice(app.library.voices.front().dir);
+        app.page = screen::Library;
+    });
+    checks.until("selected voice", 10, [&] {
+        return app.voice() && app.clip_path == path_join(app.voice()->dir, "source.wav") && app.clip.valid();
+    });
+    checks.action([&] { show_progress = true; });
+    for (const auto [width,height] : {std::pair{1600,720}, {1100,800}, {1000,760}, {800,720}, {800,1040}}) {
+        animate(width, height, "library");
+        shot_and_verify(std::format("resize-{}x{}-library", width, height), width, height);
+        if (width == 800 && height == 720) {
+            checks.action([&] { app.page = screen::Studio; });
+            shot_and_verify("resize-800x720-studio", width, height);
+            checks.action([&] { app.page = screen::Library; });
+        }
+    }
+    checks.action([&] { show_progress = false; app.clip_playing = false; output_tools[0].open(app); });
+    animate(1600, 960, "restore after library");
+
     // 最小窗口约束：系统拖拽查询到的最小客户区与手动低于下限的 SetWindowPos 都必须被钳制。
     checks.action([&] {
         RECT window{}, client{};
@@ -260,9 +377,13 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
         }
         const int frame_w = (window.right - window.left) - (client.right - client.left);
         const int frame_h = (window.bottom - window.top) - (client.bottom - client.top);
-        const float scale = std::clamp(app.cfg.font_scale, 0.85f, 1.30f);
-        const int min_w = static_cast<int>(std::lround(800.0f * scale));
-        const int min_h = static_cast<int>(std::lround(720.0f * scale));
+        const float scale = main.getWindow()->fontSize() / 24.f;
+        const auto bounds = main.getWindow()->clientSizeLimits();
+        const Mk::ClientPixels expected{int(std::ceil(800.f * scale)), int(std::ceil(720.f * scale))};
+        if (bounds.requested != expected)
+            fail("主窗最小客户区未跟随实际字号");
+        const int min_w = std::min(expected.width, bounds.available.width);
+        const int min_h = std::min(expected.height, bounds.available.height);
         MINMAXINFO limits{};
         SendMessageW(sweep.hwnd, WM_GETMINMAXINFO, 0, reinterpret_cast<LPARAM>(&limits));
         if (limits.ptMinTrackSize.x - frame_w < min_w || limits.ptMinTrackSize.y - frame_h < min_h) {
@@ -292,8 +413,8 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<MainWindow> main, Deskto
                 sweep.min_font, sweep.max_font, sweep.base_font));
         if (sweep.max_gap_ms > 1500.0)
             fail(std::format("逐帧缩放出现长时间停顿：最大帧间隔 {:.1f} ms", sweep.max_gap_ms));
-        if (sweep.animation_frames != 132)
-            fail(std::format("逐帧动画步数异常：期望 132，实际 {}", sweep.animation_frames));
+        if (sweep.animation_frames != 434)
+            fail(std::format("逐帧动画步数异常：期望 434，实际 {}", sweep.animation_frames));
         if (!client_is(sweep.hwnd, sweep.start_w, sweep.start_h))
             fail(std::format("缩放结束后未恢复初始客户区 {}x{}", sweep.start_w, sweep.start_h));
         std::println("[voc] resize smoothness: {} animated frames, max frame gap {:.2f} ms, font {:.2f}..{:.2f} px",
@@ -333,15 +454,27 @@ bool run_gui_checks(Mk::WindowRef<MainWindow> main, DesktopApp& app, const std::
         }
     });
     // 关闭窗口尺寸自适应后，设置页的“界面缩放”仍须显式触发整体缩放并在重置后恢复。
-    checks.action([&] { app.cfg.font_scale = probe_scale; });
+    Mk::WindowLayout before_zoom{};
+    checks.action([&] { before_zoom = main.getWindow()->layoutState(); app.cfg.font_scale = probe_scale; });
     checks.until("manual UI scale", 5, [&, probe_font = base_font * probe_scale / original_scale] {
         const float actual = main.getWindow()->fontSize();
-        if (std::abs(actual - probe_font) <= 0.05f) return true;
-        return false;
+        const auto bounds = main.getWindow()->clientSizeLimits();
+        const auto size = main.getWindow()->layoutState();
+        const float ratio = actual / 24.f;
+        return std::abs(actual - probe_font) <= 0.05f &&
+            bounds.requested == Mk::ClientPixels{int(std::ceil(800.f * ratio)), int(std::ceil(720.f * ratio))} &&
+            size.width >= std::min(bounds.requested.width, bounds.available.width) &&
+            size.height >= std::min(bounds.requested.height, bounds.available.height);
     });
     checks.action([&] { app.cfg.font_scale = original_scale; });
     checks.until("manual UI scale reset", 5, [&, base_font] {
         return std::abs(main.getWindow()->fontSize() - base_font) <= 0.05f;
+    });
+    // 提高缩放会即时抬高客户区下限，缩放还原后显式恢复夹具尺寸。
+    checks.action([&] { main.getWindow()->restoreLayout(before_zoom); });
+    checks.until("restore after zoom", 5, [&] {
+        const auto size = main.getWindow()->layoutState();
+        return size.width == before_zoom.width && size.height == before_zoom.height;
     });
     if (const char* manifest = std::getenv("VOC_GUI_ANNOTATION_LIST")) {
         checks.action([&, list = std::string(manifest)] {

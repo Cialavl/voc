@@ -511,12 +511,9 @@ void ResultsPage::draw(const Rect& r) {
 	listHead["resListTitle"_id].subtitle = subtitle;
 	apply_secondary_style(listHead["resOpenDir"_id], fs);
 	apply_secondary_style(listHead["resRefresh"_id], fs);
-	// 操作按钮按文案固定宽度，空间不足时只压缩左侧标题，绝不让两个按钮重叠。
-	const auto pin_header_button = [fs](auto& button) {
-		mk::setSizeOverrides(button, {.fixedW = mk::metrics::textSize(button.label.get()).x + fs * 0.76f});
-	};
-	pin_header_button(listHead["resOpenDir"_id]);
-	pin_header_button(listHead["resRefresh"_id]);
+	mk::setShrinkPriority(listHead["resListTitle"_id], 1);
+	mk::setSizeOverrides(listHead["resOpenDir"_id], {.requireFullText = true});
+	mk::setSizeOverrides(listHead["resRefresh"_id], {.requireFullText = true});
 
 	auto& previewCard = root["resPreviewCard"_id];
 	style_card(previewCard, fs);
@@ -524,14 +521,19 @@ void ResultsPage::draw(const Rect& r) {
 	previewCol.spacing = fs * 0.55f;
 	auto& previewBody = previewCol["resPreviewBody"_id];
 	previewBody.spacing = fs * 0.55f;
-	// 窄窗或矮窗改用上下分栏的紧凑预览：保留文件名、元信息、波形、试听与操作，
-	// 收起次要详情行并压缩波形高度，避免中等窗口的横向布局挤压标题按钮或详情行。
-	const bool stacked = r.w < fs * 39.f || r.h < fs * 26.5f;
-	mk::setVisible(previewBody["resEngine"_id], !stacked);
-	mk::setVisible(previewBody["resRate"_id], !stacked);
-	mk::setVisible(previewBody["resWhere"_id], !stacked);
-	mk::setVisible(previewBody["resFill"_id], !stacked);
-	mk::setVisible(previewBody["resPath"_id], !stacked);
+	// 两栏的宽度预算与详情高度分别决策。紧凑模式先缩波形，保留操作行。
+	const float header = mk::hintOf(listHead["resOpenDir"_id], {}).w
+		+ mk::hintOf(listHead["resRefresh"_id], {}).w + fs * 8.f;
+	const auto split = mk::responsiveSplit(r, listCard, previewCard, {
+		.gap = fs * .8f, .firstFraction = .56f, .firstStackedFraction = .48f,
+		.firstMinimum = {std::max(header, fs * 21.2f), fs * 6.f},
+		.secondMinimum = {fs * 17.f, fs * 11.62f}});
+	const bool compact = split.second.h < fs * 26.5f;
+	mk::setVisible(previewBody["resEngine"_id], !compact);
+	mk::setVisible(previewBody["resRate"_id], !compact);
+	mk::setVisible(previewBody["resWhere"_id], !compact);
+	mk::setVisible(previewBody["resFill"_id], !compact);
+	mk::setVisible(previewBody["resPath"_id], !compact);
 
 	// 预览显隐：有选中记录 → 预览内容；否则 → 空状态
 	mk::setVisible(previewBody, sel != nullptr);
@@ -589,20 +591,14 @@ void ResultsPage::draw(const Rect& r) {
 
 	if (visible.empty()) mk::layout(listCard, r);
 	else {
-		Rect list = r;
-		auto preview = stacked ? cut_bottom(list, r.h * .52f, fs * .8f)
-			: cut_right(list, std::min(r.w * .44f, fs * 29.f), fs * .8f);
-		if (stacked) {
-			// 紧凑排版：容器和外层操作行不再叠加默认 WindowPadding，把高度留给波形和按钮。
+		if (compact) {
 			previewCol.marginX = previewCol.marginY = 0.0f;
 			previewBody.marginX = previewBody.marginY = 0.0f;
 			auto& actionsRow = previewBody["resActions"_id];
 			actionsRow.marginX = actionsRow.marginY = 0.0f;
 			previewBody.spacing = fs * 0.25f;
-			const float inner_h = std::max(0.0f, preview.h - fs * 0.76f * 2.0f);
-			const float fixed_h = fs * (kNameRowH + kMetaRowH + kPlayerRowH + 1.60f) + 4.0f * previewBody.spacing;
-			const float wave_h = std::clamp(inner_h - fixed_h - fs * 0.10f, fs * 1.5f, fs * kWaveRowH);
-			mk::setSizeOverrides(previewBody["resWave"_id], {.fixedH = wave_h});
+			mk::setSizeOverrides(previewBody["resWave"_id],
+				{.minHEm = 1.5f, .maxHEm = kWaveRowH, .prefHEm = kWaveRowH, .shrinkPriority = 1});
 			mk::setSizeOverrides(actionsRow, {.fixedH = fs * 1.60f});
 		} else {
 			previewCol.marginX = previewCol.marginY = -1.0f;
@@ -612,8 +608,8 @@ void ResultsPage::draw(const Rect& r) {
 			mk::setSizeOverrides(actionsRow, {});
 			mk::setSizeOverrides(previewBody["resWave"_id], {.fixedHEm = kWaveRowH});
 		}
-		mk::layout(listCard, list);
-		mk::layout(previewCard, preview);
+		mk::layout(listCard, split.first);
+		mk::layout(previewCard, split.second);
 	}
 	visible.clear();
 	mk::layout(confirm, r);

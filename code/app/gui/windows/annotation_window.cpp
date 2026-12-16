@@ -48,7 +48,7 @@ struct AnnotationWindow {
 
     void init() {
         // 与主窗口一致：调整窗口大小只重排控件，不缩放标注窗口的字号和元素。
-        window.host().setAutoScaleFont(false);
+        window.host().setScalePolicy({});
         configure_locale_font(window.host());
         window.host().setVsync(true);
         window.setFrameLimit(60.f);
@@ -429,6 +429,7 @@ void AnnotationEditor::open(std::string input, std::string output, bool in_place
     auto job = std::make_shared<Session>();
     auto child = std::make_unique<Mk::Window<AnnotationWindow>>(
         *parent_, Mk::Floating{}.size(width, height).center());
+    if (auto policy = parent_->host().scalePolicy()) child->host().setScalePolicy(*policy);
     auto* screen = &child->business();
     screen->main = parent_->endpoint<CloseMainWindow>();
     screen->session = job;

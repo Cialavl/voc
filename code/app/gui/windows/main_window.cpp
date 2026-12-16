@@ -12,11 +12,11 @@ import voc.foundation.text;
 namespace voc::ui {
 using Mk::ui::operator""_id;
 namespace {
-void apply_minimum_window_size(float scale) {
-    // 设计基准 800×720 客户区；手动放大界面时同步提高下限，避免把控件压到不可读。
-    const float layout_scale = std::clamp(scale, 0.85f, 1.30f);
-    set_window_minimum_client_size(static_cast<int>(std::lround(800.0f * layout_scale)),
-        static_cast<int>(std::lround(720.0f * layout_scale)));
+void sync_client_minimum(Mk::WindowCore& host) {
+    // 以实际字号 24 px 时的 800×720 为基准。只在字号变化时更新，拖动边框不改下限。
+    const float scale = host.fontSize() / 24.f;
+    const Mk::ClientPixels minimum{int(std::ceil(800.f * scale)), int(std::ceil(720.f * scale))};
+    if (minimum != host.minimumClientSize()) host.setMinimumClientSize(minimum);
 }
 }
 MainWindow::MainWindow(DesktopApp& app, AnnotationEditor& annotation) : app_(&app), annotation_(&annotation) {}
@@ -24,9 +24,8 @@ MainWindow::MainWindow(DesktopApp& app, AnnotationEditor& annotation) : app_(&ap
 void MainWindow::init() {
     auto& app = *app_;
     auto& host = window.host();
-    // 窗口尺寸变化只调整布局可用空间，不按尺寸比例缩放字号和控件几何；
-    // 整体界面缩放只由设置页的 font_scale 显式触发 rescale。
-    host.setAutoScaleFont(false);
+    host.setScalePolicy({.designFontSize = kDesignFontSize, .userScale = app.cfg.font_scale});
+    sync_client_minimum(host);
     host.setVsync(true);
     window.addAuxFont(.85f);
     configure_locale_font(host);
@@ -57,7 +56,6 @@ void MainWindow::init() {
         pages_.reset();
     });
     set_native_window(host.nativeWindowHandle());
-    apply_minimum_window_size(app.cfg.font_scale);
     apply_native_window_theme(app.cfg.light_theme);
     apply_window_icon();
 
@@ -131,9 +129,9 @@ void MainWindow::refresh() {
     }
     if (font_scale_ != app.cfg.font_scale) {
         font_scale_ = app.cfg.font_scale;
-        window.host().rescale(kDesignFontSize * mk::dpiScale() * font_scale_);
-        apply_minimum_window_size(font_scale_);
+        window.host().setScalePolicy({.designFontSize = kDesignFontSize, .userScale = font_scale_});
     }
+    sync_client_minimum(window.host());
     pages_->gsv.annotation_panel.poll_editor();
     const auto bounds = window.contentRect();
     const auto fs = mk::metrics::fontSize();

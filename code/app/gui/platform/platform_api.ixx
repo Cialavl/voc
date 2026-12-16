@@ -49,8 +49,6 @@ public:
 // 原生窗口外观（Windows 标题栏 / 边框跟随应用主题）
 namespace voc::ui {
 void set_native_window(std::uintptr_t handle);   // MKUI 的 Win32 原生窗口句柄
-// 主窗口最小客户区（物理像素），同时作用于边框拖拽和程序化 SetWindowPos；标题栏/边框额外尺寸自动计入。
-void set_window_minimum_client_size(int width, int height);
 bool main_window_has_pointer();
 void apply_window_icon();
 void configure_locale_font(Mk::WindowCore& window);

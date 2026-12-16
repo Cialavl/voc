@@ -308,28 +308,34 @@ void LibraryPage::draw(const Rect& r) {
 	if (!app) return;
 	DesktopApp& a = *app;
 	const float fs = metrics::fontSize();
-	// 与下方上下分栏条件一致：窄窗改用上下分栏紧凑布局；横向两栏在 1000×760 已验证不重叠。
-	const bool stacked = r.w < fs * 39.f;
-
 	// —— 逐帧同步：字号相关几何（字体缩放后跟随）；卡片内外边距统一走 style_card ——
 	root.spacing = fs * 0.9f;
 
 	auto& listCard = root["libListCard"_id];
 	style_card(listCard, fs);
-	listCard["libCol"_id].spacing = fs * 0.55f;
 
 	auto& detailCard = root["libDetailCard"_id];
 	style_card(detailCard, fs);
-	detailCard["libDetailCol"_id].spacing = stacked ? fs * 0.30f : fs * 0.55f;
+	const auto split = mk::responsiveSplit(r, listCard, detailCard, {
+		.gap = fs * .8f, .firstFraction = .57f, .firstStackedFraction = .40f,
+		.firstMinimum = {fs * 20.f, fs * 11.4f}, .secondMinimum = {fs * 18.2f, fs * 10.62f}});
+	const bool compact = split.second.h < fs * 23.f;
+	const bool showDetails = split.second.h >= fs * 19.f;
+	detailCard["libDetailCol"_id].spacing = compact ? fs * 0.30f : fs * 0.55f;
 
 	auto& listCol = listCard["libCol"_id];
 	auto& detailCol = detailCard["libDetailCol"_id];
+	// 搜索、筛选和至少一个完整音色行同时保留。先收起重复边距，再把副标题并入标题。
+	const bool compactList = split.first.h < fs * 15.f;
+	const bool singleTitle = split.first.h < fs * 12.5f;
+	listCol.marginY = listCol["libHead"_id].marginY = compactList ? 0.f : -1.f;
+	listCol.spacing = fs * (compactList ? .25f : .55f);
 	listCol["libHead"_id].spacing = fs * 0.45f;
 	detailCol["libActions"_id].spacing = fs * 0.55f;
 	detailCol["libBottom"_id].spacing = fs * 0.55f;
-	// 窄窗去掉容器与外层操作行叠加的 WindowPadding；宽窗保持原布局。
-	detailCol.marginX = detailCol.marginY = stacked ? 0.0f : -1.0f;
-	detailCol["libActions"_id].marginX = detailCol["libActions"_id].marginY = stacked ? 0.0f : -1.0f;
+	// 紧凑详情去掉容器与外层操作行叠加的 WindowPadding；宽窗保持原布局。
+	detailCol.marginX = detailCol.marginY = compact ? 0.0f : -1.0f;
+	detailCol["libActions"_id].marginX = detailCol["libActions"_id].marginY = compact ? 0.0f : -1.0f;
 
 	// —— 标题行：音色数量随扫描结果变化 ——
 	int usable = 0;
@@ -337,10 +343,12 @@ void LibraryPage::draw(const Rect& r) {
 		if (v.usable()) ++usable;
 	// 标题行宽度有限：只放总数/可用数；缺参考音的数量在列表里用徽章体现
 	std::string lib_subtitle = std::to_string(a.library.voices.size()) + " 个音色 · 可用 " + std::to_string(usable);
-	listCol["libHead"_id]["libTitle"_id].subtitle = lib_subtitle;
+	auto& title = listCol["libHead"_id]["libTitle"_id];
+	title.title = singleTitle ? "音色库 · " + lib_subtitle : "音色库";
+	title.subtitle = singleTitle ? "" : lib_subtitle;
 	apply_secondary_style(listCol["libHead"_id]["libRescan"_id], fs);
-	mk::setSizeOverrides(listCol["libHead"_id]["libRescan"_id],
-		{.fixedW = mk::metrics::textSize(listCol["libHead"_id]["libRescan"_id].label.get()).x + fs * 0.76f});
+	mk::setShrinkPriority(listCol["libHead"_id]["libTitle"_id], 1);
+	mk::setSizeOverrides(listCol["libHead"_id]["libRescan"_id], {.requireFullText = true});
 
 	// —— 搜索框：控件编辑已由 onChange 写回 app.search_buf；这里只把外部改动反向灌回控件 ——
 	{
@@ -360,9 +368,10 @@ void LibraryPage::draw(const Rect& r) {
 	setVisible(detailCol["libWave"_id], hasVoice);
 	setVisible(detailCol["libPlayer"_id], hasVoice);
 	setVisible(detailCol["libActions"_id], hasVoice);
-	setVisible(detailCol["libText"_id], hasVoice && !stacked);
-	// 窄窗上下分栏时详情卡只分到约半屏高：隐藏次要的目录行与长台词，保留身份、波形和核心操作。
-	setVisible(detailCol["libBottom"_id], hasVoice && !stacked);
+	setVisible(detailCol["libText"_id], hasVoice && showDetails);
+	setSizeOverrides(detailCol["libText"_id], {.minHEm = 4.4f});
+	// 详情卡高度不足时：隐藏次要的目录行与长台词，保留身份、波形和核心操作。
+	setVisible(detailCol["libBottom"_id], hasVoice && showDetails);
 
 	// 试听按钮：文案随播放状态切换；「设为当前音色」在音色不可用时禁用
 	const std::string src = hasVoice ? path_join(v->dir, "source.wav") : std::string();
@@ -410,23 +419,18 @@ void LibraryPage::draw(const Rect& r) {
 
 	if (a.library.voices.empty()) layout(listCard, r);
 	else {
-		Rect list = r;
-		auto detail = stacked ? cut_bottom(list, r.h * .52f, fs * .8f)
-			: cut_right(list, std::min(r.w * .43f, fs * 27.f), fs * .8f);
-		if (stacked && hasVoice) {
-			const float inner_h = std::max(0.0f, detail.h - fs * 0.76f * 2.0f);
-			const float fixed_h = fs * (3.1f + 1.9f + 1.6f) + 3.0f * detailCol.spacing;
+		if (compact && hasVoice) {
 			setSizeOverrides(detailCol["libHeadInfo"_id], {.fixedH = fs * 3.1f});
 			setSizeOverrides(detailCol["libWave"_id],
-				{.fixedH = std::clamp(inner_h - fixed_h, fs * 1.6f, fs * 4.2f)});
+				{.minHEm = 1.6f, .maxHEm = 4.2f, .prefHEm = 4.2f, .shrinkPriority = 1});
 			setSizeOverrides(detailCol["libActions"_id], {.fixedH = fs * 1.6f});
 		} else {
 			setSizeOverrides(detailCol["libHeadInfo"_id], {.fixedHEm = 3.4f});
 			setSizeOverrides(detailCol["libWave"_id], {.fixedHEm = 4.2f});
 			setSizeOverrides(detailCol["libActions"_id], {});
 		}
-		layout(listCard, list);
-		layout(detailCard, detail);
+		layout(listCard, split.first);
+		layout(detailCard, split.second);
 	}
 }
 
@@ -528,7 +532,9 @@ void draw_voice_list(DesktopApp& app, ScrollList& list) {
 
 		Rect body = row;
 		cut_left(body, fs * 3.45f);
-		body = inset(body, 0.0f, fs * 0.55f, fs * 0.4f, fs * 0.55f);
+		const char* state = v.usable() ? "可用" : (v.has_profile ? "缺音频" : "缺 profile");
+		const float cw = chip_width(state, fs * 0.72f);
+		body = inset(body, 0.0f, fs * 0.55f, cw + fs * 1.05f, fs * 0.55f);
 
 		text_clipped(dl, Rect{body.x, body.y, body.w, body.h * 0.5f}, v.name, rgba(p.text), fs * 0.95f);
 		char sub[160];
@@ -536,8 +542,6 @@ void draw_voice_list(DesktopApp& app, ScrollList& list) {
 		else std::snprintf(sub, sizeof(sub), "%s · %.1f 秒", v.scene.c_str(), v.seconds);
 		text_clipped(dl, Rect{body.x, body.y + body.h * 0.5f, body.w, body.h * 0.5f}, sub, rgba(p.text_dim), fs * 0.76f);
 
-		const char* state = v.usable() ? "可用" : (v.has_profile ? "缺音频" : "缺 profile");
-		const float cw = chip_width(state, fs * 0.72f);
 		chip(dl, Rect{row.x + row.w - cw - fs * 0.55f, row.y + (row.h - fs * 1.32f) * 0.5f, cw, fs * 1.32f}, state,
 			v.usable() ? rgba(p.success) : rgba(p.warning),
 			v.usable() ? rgba(Vec4(p.success.x, p.success.y, p.success.z, 0.12f))
