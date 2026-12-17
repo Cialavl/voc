@@ -11,11 +11,7 @@ import voc.foundation.text;
 namespace voc::ui {
 using Mk::ui::operator""_id;
 
-void Workbench::sync_status(float width) {
-    PageStatus state;
-    const int current_id = current_page();
-    if (current_id == screen::ModuleResults) state = module_output().status();
-    else catalog_ui::visit(window.find("book"_id), current_id, [&](auto& page) { state = page.status(); });
+void Workbench::sync_status(float width, PageStatus state) {
     if (state.text.empty()) state.text = prefs.feedback.status;
     if (state.busy) state.dot = rgba(pal().accent);
     auto& status = window["status"_id];

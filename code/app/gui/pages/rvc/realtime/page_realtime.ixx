@@ -86,26 +86,45 @@ inline auto actionsUI() {
     return row("rtActions"_id).children(button("rtStart"_id, "开始实时变声"), button("rtStop"_id, "停止"));
 }
 
-inline auto paramsColUI() {
+struct DeviceSelector {
+    Mk::View<DeviceSelector> ui;
+    auto layout() {
+        return column("deviceFields"_id).margin(0).children(
+            customWidget("rtAudioTitle"_id, [] { return SectionTitle{}; }),
+            label("rtHostapiLabel"_id, "设备类型（hostapi）"),
+            widget<mk::SearchCombo<"rtHostapi">>(),
+            checkBox("rtExclusive"_id),
+            label("rtInputLabel"_id, "输入设备（录音）"),
+            widget<mk::SearchCombo<"rtInput">>(),
+            label("rtOutputLabel"_id, "输出设备（播放）"),
+            widget<mk::SearchCombo<"rtOutput">>(),
+            row("rtDeviceActions"_id).children(
+                button("rtReloadDevices"_id, "重载设备列表"),
+                spacer("rtDeviceActionsGrow"_id)),
+            label("rtSrLabel"_id, "采样率类型"),
+            widget<Choice<"rtSrMode">>(),
+            label("rtSrInfo"_id, ""));
+    }
+    void connect(WorkspaceSettings& prefs);
+    void refresh(WorkspaceSettings& prefs, bool running);
+    bool pending = false;
+
+private:
+    using Devices = std::pair<std::vector<std::string>, audio::RealtimeDeviceList>;
+    std::unique_ptr<tasks::Latest<Devices>> scan = std::make_unique<tasks::Latest<Devices>>();
+    audio::RealtimeDeviceList devices;
+    int host = 0, input = 0, output = 0;
+    bool loaded = false;
+    void reload(const AppConfig& cfg);
+};
+
+inline auto paramsColUI(WorkspaceSettings& prefs) {
     return column("rtParamsCol"_id).children(
         customWidget("rtTitle"_id, [] { return SectionTitle{}; }),
         customWidget("rtModelTitle"_id, [] { return SectionTitle{}; }),
         customWidget("rtModel"_id, [] { return PathRow{}; }),
         customWidget("rtIndex"_id, [] { return PathRow{}; }),
-        customWidget("rtAudioTitle"_id, [] { return SectionTitle{}; }),
-        label("rtHostapiLabel"_id, "设备类型（hostapi）"),
-        combo("rtHostapi"_id),
-        checkBox("rtExclusive"_id),
-        label("rtInputLabel"_id, "输入设备（录音）"),
-        combo("rtInput"_id),
-        label("rtOutputLabel"_id, "输出设备（播放）"),
-        combo("rtOutput"_id),
-        row("rtDeviceActions"_id).children(
-            button("rtReloadDevices"_id, "重载设备列表"),
-            spacer("rtDeviceActionsGrow"_id)),
-        label("rtSrLabel"_id, "采样率类型"),
-        combo("rtSrMode"_id),
-        label("rtSrInfo"_id, ""),
+        component("devices"_id, DeviceSelector{}).connect(prefs),
         customWidget("rtGeneralTitle"_id, [] { return SectionTitle{}; }),
         thresholdHeadUI(),
         sliderF("rtThreshold"_id),
@@ -118,35 +137,35 @@ inline auto paramsColUI() {
         rmsHeadUI(),
         sliderF("rtRmsMix"_id),
         label("rtF0Label"_id, "音高算法（f0）"),
-        combo("rtF0"_id),
+        widget<Choice<"rtF0">>(),
         customWidget("rtPerfTitle"_id, [] { return SectionTitle{}; }),
         blockHeadUI(),
-        sliderF("rtBlock"_id),
+        widget<mk::SliderScalar<"rtBlock", double>>(),
         crossfadeHeadUI(),
-        sliderF("rtCrossfade"_id),
+        widget<mk::SliderScalar<"rtCrossfade", double>>(),
         extraHeadUI(),
-        sliderF("rtExtra"_id),
+        widget<mk::SliderScalar<"rtExtra", double>>(),
         row("rtDenoiseRow"_id).children(
             checkBox("rtIDenoise"_id),
             checkBox("rtODenoise"_id),
             spacer("rtDenoiseGrow"_id)),
         customWidget("rtRunTitle"_id, [] { return SectionTitle{}; }),
         label("rtModeLabel"_id, "功能（官方 function）"),
-        combo("rtMode"_id),
+        widget<Choice<"rtMode">>(),
         colored("rtHintColor"_id, textWrapped("rtHint"_id)),
         spacer("rtParamsFill"_id));
 }
 
-inline auto paramsRootUI() {
-    return column("rtParamsRoot"_id).children(scroll("rtParamsScroll"_id, paramsColUI()));
+inline auto paramsRootUI(WorkspaceSettings& prefs) {
+    return column("rtParamsRoot"_id).children(scroll("rtParamsScroll"_id, paramsColUI(prefs)));
 }
 
-inline auto paramsBodyUI() {
-    return column("rtParamsBody"_id).children(paramsRootUI(), actionsUI());
+inline auto paramsBodyUI(WorkspaceSettings& prefs) {
+    return column("rtParamsBody"_id).children(paramsRootUI(prefs), actionsUI());
 }
 
-inline auto layout() {
-    return row("rtRoot"_id).children(card("rtParamsCard"_id).child(paramsBodyUI()));
+inline auto layout(WorkspaceSettings& prefs) {
+    return row("rtRoot"_id).children(card("rtParamsCard"_id).child(paramsBodyUI(prefs)));
 }
 
 } // namespace realtime_ui
@@ -156,43 +175,11 @@ struct RealtimePage {
     PageStatus status();
     Monitor monitor() const;
 
-    using Devices = std::pair<std::vector<std::string>, audio::RealtimeDeviceList>;
-    using DeviceScan = tasks::Latest<Devices>;
-
-	// —— 设备列表缓存（重载按钮/启动时刷新；下拉显示友好名）——
-	audio::RealtimeDeviceList devices_;
-	std::string devices_error_;
-	bool devices_loaded_ = false;
-
-    bool device_scan_pending_ = false;
-    void poll_devices();
-	std::vector<std::string> hostapi_items_;
-	std::vector<const char*> hostapi_ptrs_;
-	std::vector<std::string> input_items_;
-	std::vector<const char*> input_ptrs_;
-	std::vector<std::string> output_items_;
-	std::vector<const char*> output_ptrs_;
-	int hostapi_index_ = 0;
-	int applied_hostapi_ = -1;
-	int input_index_ = 0;
-	int applied_input_ = -1;
-	int output_index_ = 0;
-	int applied_output_ = -1;
-	int sr_mode_index_ = 0;
-	int applied_sr_mode_ = -1;
-	int f0_index_ = 0;
-	int applied_f0_ = -1;
-	int mode_index_ = 0;
-	int applied_mode_ = -1;
-	// 双精度参数 → float 滑条 shadow（mkui 滑条绑定 float*）
-	float block_time_ = 0.25f;
-	float crossfade_ = 0.05f;
-	float extra_time_ = 2.5f;
-	bool applied_exclusive_ = false;
-
+    explicit RealtimePage(WorkspaceSettings& settings) : prefs(settings) {}
+    WorkspaceSettings& prefs;
     Mk::View<RealtimePage> ui;
-    auto layout() { return realtime_ui::layout(); }
-    void connect(WorkspaceSettings& prefs, DialogService& files);
+    auto layout() { return realtime_ui::layout(prefs); }
+    void connect(DialogService& files);
     void refresh();
     void notify(const auto& signal) { service_->notify(signal); }
     void poll(bool completed) {
@@ -205,15 +192,6 @@ private:
     std::unique_ptr<RealtimeConversion> service_;
 
     DialogService* files_{};
-    Mk::EventSubscription ready_;
-    std::unique_ptr<DeviceScan> device_job_ = std::make_unique<DeviceScan>();
-    void load_defaults();
-
-	void reload_devices(bool refresh = false);
-	void apply_device_choices();
-	int preferred_index(const std::vector<std::string>& items,
-		const std::vector<const char*>& ptrs, const std::string& configured,
-		const std::string& default_name) const;
 };
 
 } // namespace voc::ui

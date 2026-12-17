@@ -16,17 +16,11 @@ namespace voc::ui {
 using Mk::ui::operator""_id;
 using namespace annotation;
 
-struct Preview {
-    gsv::core::DecodedAudio audio;
-    Peaks peaks;
-};
-
 struct AnnotationWindow {
     std::string title = gsv_caption("GPT-SoVITS 标注");
     Mk::Sender<CloseMainWindow> main;
     std::shared_ptr<Session> session;
     mk::MultiSelectModel selection;
-    float fraction = 0.f;
     Page page;
     std::optional<Action> pending = Action::Open;
     std::string message;
@@ -34,12 +28,6 @@ struct AnnotationWindow {
     bool close_after = false, exit_after = false, discard = false;
     int text_id = 0;
     int check_step = 0;
-    Playback playback;
-    std::optional<Preview> clip;
-    std::size_t cursor = 0;
-    bool decoding = false, autoplay = false;
-    tasks::Latest<Preview> decode;
-
     AnnotationWindow(Mk::Sender<CloseMainWindow> parent, std::shared_ptr<Session> job, bool in_place,
                      Mk::ScalePolicy scale)
         : main(std::move(parent)), session(std::move(job)), write_back(in_place), policy(scale) {}
@@ -48,7 +36,8 @@ struct AnnotationWindow {
     Mk::View<AnnotationWindow> window;
     auto layout() { return annotation_ui::layout(); }
     auto& items() { return window["review"_id]["content"_id]["manifest"_id]["items"_id]; }
-    auto& detail() { return window["review"_id]["content"_id]["editor"_id]["detail"_id]; }
+    auto& detail() const { return window["review"_id]["content"_id]["editor"_id]["detail"_id]; }
+    auto& wave() const { return detail()["wave"_id]; }
     auto& dialogs() { return window["dialogs"_id]; }
 
     void init() {
@@ -121,7 +110,7 @@ struct AnnotationWindow {
         playbackBar["split"_id].onClick([this] { submit(Action::Split); });
         detail()["edits"_id]["merge"_id].onClick([this] { submit(Action::Merge); });
         detail()["edits"_id]["delete"_id].onClick([this] { submit(Action::Delete); });
-        scrub.value = &fraction;
+        scrub.value = &wave().fraction;
         scrub.format = "%.5f";
         scrub.hideValue = true;
         scrub.onChange = [this](float value) { seek(value); };
@@ -161,26 +150,10 @@ struct AnnotationWindow {
         window.requestFrame();
     }
 
-    void stop() {
-        if (auto pos = playback.position()) cursor = *pos;
-        playback.stop();
-        autoplay = false;
-        if (decoding) decode.cancel();
-        decoding = false;
-    }
+    void stop() { wave().stop(); }
 
     void load_clip() {
-        if (page.rows.empty() || decoding) return;
-        decoding = true;
-        decode.submit([path = page.rows[page.focus].preview](std::stop_token stop) {
-            Preview preview;
-            if (stop.stop_requested()) return preview;
-            preview.audio = gsv::core::decode_audio(path);
-            if (preview.audio.samples.empty() || preview.audio.sample_rate <= 0)
-                throw std::runtime_error(gsv_caption("此音频没有可用采样"));
-            if (!stop.stop_requested()) preview.peaks = compute_peaks(preview.audio.samples, 460);
-            return preview;
-        });
+        if (!page.rows.empty()) wave().load(page.rows[page.focus].preview);
     }
 
     void text_changed() {
@@ -189,26 +162,23 @@ struct AnnotationWindow {
     }
 
     void select(std::size_t index) {
-        stop();
-        clip.reset();
+        wave().reset();
         page.focus = index;
         ++text_id;
-        cursor = 0;
         status({});
         load_clip();
     }
 
     void play() {
         if (page.rows.empty()) return;
-        if (!clip) {
-            autoplay = true;
+        if (!wave().clip) {
+            wave().autoplay = true;
             load_clip();
             status(gsv_caption("正在解码试听音频"));
             return;
         }
-        if (cursor >= clip->audio.samples.size()) cursor = 0;
         try {
-            playback.start(clip->audio, cursor);
+            wave().start();
             status(gsv_caption("正在播放"));
         } catch (const std::exception& e) {
             status(e.what(), true);
@@ -216,9 +186,8 @@ struct AnnotationWindow {
     }
 
     void seek(float fraction) {
-        if (!clip) return;
-        playback.stop();
-        cursor = static_cast<std::size_t>(std::clamp<double>(fraction, 0., 1.) * clip->audio.samples.size());
+        if (!wave().clip) return;
+        wave().move_to(fraction);
         status({});
     }
 
@@ -249,12 +218,12 @@ struct AnnotationWindow {
             return;
         }
         if (action == Action::Split) {
-            if (request.selected.size() != 1 || request.selected.front() != request.focus || !clip ||
-                cursor == 0 || cursor >= clip->audio.samples.size()) {
+            if (request.selected.size() != 1 || request.selected.front() != request.focus || !wave().clip ||
+                wave().cursor == 0 || wave().cursor >= wave().clip->audio.samples.size()) {
                 status(gsv_caption("请选中一条音频并设置试听位置"), true);
                 return;
             }
-            request.seconds = static_cast<double>(cursor) / clip->audio.sample_rate;
+            request.seconds = static_cast<double>(wave().cursor) / wave().clip->audio.sample_rate;
         }
         stop();
         pending = action;
@@ -276,7 +245,7 @@ struct AnnotationWindow {
             if (!page.rows.empty()) selection.setSelected(static_cast<int>(page.focus), true);
             items()["rows"_id].scrollTo = static_cast<int>(page.focus);
             select(page.focus);
-        } else if (!clip && !close_after) {
+        } else if (!wave().clip && !close_after) {
             load_clip();
         }
         switch (action) {
@@ -294,24 +263,24 @@ struct AnnotationWindow {
         if (pending) {
             if (auto reply = session->poll()) receive(std::move(*reply));
         }
-        if (auto result = decode.poll()) {
-            decoding = false;
+        if (auto result = wave().decode.poll()) {
+            wave().decoding = false;
             try {
                 if (result->second) std::rethrow_exception(result->second);
-                clip = std::move(result->first);
-                if (std::exchange(autoplay, false)) play();
+                wave().clip = std::move(result->first);
+                if (std::exchange(wave().autoplay, false)) play();
             } catch (const std::exception& e) {
-                autoplay = false;
+                wave().autoplay = false;
                 status(e.what(), true);
             }
             window.requestFrame();
         }
-        if (auto pos = playback.position()) {
-            cursor = *pos;
-            if (!playback.active()) status(gsv_caption("播放已停止"));
+        if (auto pos = wave().playback.position()) {
+            wave().cursor = *pos;
+            if (!wave().playback.active()) status(gsv_caption("播放已停止"));
         }
         present();
-        if (playback.active() || decoding || pending) window.requestFrame();
+        if (wave().playback.active() || wave().decoding || pending) window.requestFrame();
     }
 
     void present();
@@ -366,7 +335,7 @@ void AnnotationWindow::present() {
     mk::setEnabled(paging["prev"_id], page.first > 0);
     mk::setEnabled(paging["next"_id], page.first + page.rows.size() < page.total);
 
-    auto& wave = detail()["wave"_id];
+    auto& audio = wave();
     auto& transcript = detail()["transcript"_id];
     auto* row = ready ? &page.rows[page.focus] : nullptr;
     detail()["filename"_id].text = row ? row->name : gsv_caption(pending ? "正在读取清单" : "清单为空");
@@ -376,19 +345,16 @@ void AnnotationWindow::present() {
     detail()["heading"_id]["index"_id].text = row ? gsv_format("第 {} 条", page.first + page.focus + 1) : "";
     transcript.value = row ? &row->text : nullptr;
     transcript.revision = text_id;
-    fraction = clip ? static_cast<float>(static_cast<double>(cursor) / clip->audio.samples.size()) : 0.f;
-    wave.peaks = clip ? &clip->peaks : nullptr;
-    wave.fraction = fraction;
-    wave.decoding = decoding;
-    mk::setEnabled(detail()["seek"_id], clip.has_value());
-    transport["time"_id].text = clip ? gsv_format("{:.3f} 秒 / {:.3f} 秒",
-        static_cast<double>(cursor) / clip->audio.sample_rate,
-        static_cast<double>(clip->audio.samples.size()) / clip->audio.sample_rate) : "";
-    apply_button_style(transport["play"_id], style_toggle(p, fs, playback.active()), fs);
+    audio.fraction = audio.clip ? static_cast<float>(static_cast<double>(audio.cursor) / audio.clip->audio.samples.size()) : 0.f;
+    mk::setEnabled(detail()["seek"_id], audio.clip.has_value());
+    transport["time"_id].text = audio.clip ? gsv_format("{:.3f} 秒 / {:.3f} 秒",
+        static_cast<double>(audio.cursor) / audio.clip->audio.sample_rate,
+        static_cast<double>(audio.clip->audio.samples.size()) / audio.clip->audio.sample_rate) : "";
+    apply_button_style(transport["play"_id], style_toggle(p, fs, audio.playback.active()), fs);
     apply_button_style(transport["stop"_id], secondary, fs);
     apply_button_style(transport["split"_id], secondary, fs);
-    mk::setEnabled(transport["stop"_id], playback.active() || decoding);
-    mk::setEnabled(transport["split"_id], clip && selection.size() == 1 && selection.contains(static_cast<int>(page.focus)));
+    mk::setEnabled(transport["stop"_id], audio.playback.active() || audio.decoding);
+    mk::setEnabled(transport["split"_id], audio.clip && selection.size() == 1 && selection.contains(static_cast<int>(page.focus)));
     apply_button_style(edits["merge"_id], secondary, fs);
     auto danger = style_ghost(p, fs);
     danger.text = p.danger;
@@ -413,7 +379,7 @@ void AnnotationWindow::respond(AnnotationPrompt::Choice choice) {
         break;
     case AnnotationPrompt::Choice::Cancel:
         exit_after = false;
-        if (!clip) load_clip();
+        if (!wave().clip) load_clip();
         break;
     case AnnotationPrompt::Choice::None: break;
     }
@@ -498,7 +464,7 @@ float AnnotationEditor::preview_font_size() const {
 
 std::uintptr_t AnnotationEditor::preview_handle() const {
     const auto* screen = live();
-    if (!screen || !screen->clip || screen->pending) return 0;
+    if (!screen || !screen->wave().clip || screen->pending) return 0;
     auto* host = window_->weak().getWindow();
     return host ? host->nativeWindowHandle() : 0;
 }
@@ -511,12 +477,11 @@ bool AnnotationEditor::exercise() {
     auto& step = view->check_step;
     switch (step) {
     case 0:
-        if (page.total != 11 || page.first != 0 || !view->clip) return false;
-        view->detail()["wave"_id].peaks = nullptr;
-        view->clip.reset();
+        if (page.total != 11 || page.first != 0 || !view->wave().clip) return false;
+        view->wave().clip.reset();
         view->detail()["playback"_id]["play"_id].onClick();
         view->detail()["playback"_id]["stop"_id].onClick();
-        if (view->decoding || view->autoplay) return false;
+        if (view->wave().decoding || view->wave().autoplay) return false;
         view->items()["paging"_id]["next"_id].onClick();
         break;
     case 1:
@@ -524,13 +489,13 @@ bool AnnotationEditor::exercise() {
         view->detail()["edits"_id]["delete"_id].onClick();
         break;
     case 2:
-        if (page.first || page.total != 10 || !view->clip) return false;
+        if (page.first || page.total != 10 || !view->wave().clip) return false;
         view->select(0);
         view->selection.clear();
         view->selection.setSelected(0, true);
         break;
     case 3:
-        if (!view->clip) return false;
+        if (!view->wave().clip) return false;
         view->detail()["seek"_id].onChange(.5f);
         view->detail()["playback"_id]["split"_id].onClick();
         break;
@@ -544,7 +509,7 @@ bool AnnotationEditor::exercise() {
         view->detail()["edits"_id]["merge"_id].onClick();
         break;
     case 5:
-        if (page.total != 10 || page.rows.front().text != "samplesample" || !view->clip) return false;
+        if (page.total != 10 || page.rows.front().text != "samplesample" || !view->wave().clip) return false;
         page.rows.front().text = "sample revised";
         view->text_changed();
         if (!view->request_main_close()) return false;

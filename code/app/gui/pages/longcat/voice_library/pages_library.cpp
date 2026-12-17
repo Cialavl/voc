@@ -177,7 +177,13 @@ void LibraryPage::init() {
 	chips.padding = Vec2(0.f, 0.f);
 	chips.border = false;
 	chips.flags = regionFlags;
-	chips.body = [this](const Vec2&) { draw_chips(roles, character); };
+	auto& choices = listCol["libList"_id];
+    search.onChange = [&choices](const auto&) { choices.changed = true; };
+    chips.body = [&chips, &choices](const Vec2&) {
+        const auto before = chips.selected;
+        draw_chips(chips.roles, chips.selected);
+        if (before != chips.selected) choices.changed = true;
+    };
 	setSizeOverrides(chips, {.fixedHEm = kChipsRowH});
 
 	// 音色列表：行是动态数据（头像 / 名称 / 状态 chip）→ ChildRegion 里自绘 + ListClipper 裁剪
@@ -186,16 +192,14 @@ void LibraryPage::init() {
 	list.padding = Vec2(0.f, 0.f);
 	list.border = false;
     list.flags = mk::winflags::NoBackground;
-    list.body = [this, &a, &search](const Vec2&) {
-        const auto text = trim_copy(search.c_str());
-        if (query != text || listed_role != character || revision != a.library_revision) {
-            query = text;
-            listed_role = character;
-            indices = filtered_indices(a.library, query, listed_role);
-            if (revision == a.library_revision) mk::backend::SetScrollY(0.f);
-            revision = a.library_revision;
+    list.body = [&chips, &list, &a, &search](const Vec2&) {
+        if (list.changed || list.revision != a.library_revision) {
+            list.indices = filtered_indices(a.library, trim_copy(search.c_str()), chips.selected);
+            if (list.revision == a.library_revision) mk::backend::SetScrollY(0.f);
+            list.revision = a.library_revision;
+            list.changed = false;
         }
-        draw_voice_list(a, indices);
+        draw_voice_list(a, list.indices);
     };
 	setStretch(list, 1.0f);
 	setSizeOverrides(list, {.minHEm = kVoiceRowH});
@@ -342,14 +346,16 @@ void LibraryPage::draw(const Rect& r) {
 
 	// —— 标题行：音色数量随扫描结果变化 ——
     auto& title = head["libTitle"_id];
-    if (revision != a.library_revision) {
-        roles = characters(a.library);
-        if (std::ranges::find(roles, character) == roles.end()) character.clear();
+    auto& filters = listCol["libChips"_id];
+    auto& rows = listCol["libList"_id];
+    if (rows.revision != a.library_revision) {
+        filters.roles = characters(a.library);
+        if (std::ranges::find(filters.roles, filters.selected) == filters.roles.end()) filters.selected.clear();
         const auto usable = std::ranges::count_if(a.library.voices, [](const auto& voice) { return voice.usable(); });
-        lib_subtitle = std::format("{} 个音色 · 可用 {}", a.library.voices.size(), usable);
+        rows.subtitle = std::format("{} 个音色 · 可用 {}", a.library.voices.size(), usable);
     }
     title.title = "音色库";
-    title.subtitle = lib_subtitle;
+    title.subtitle = rows.subtitle;
 	auto& rescan = head["libRescan"_id];
 	apply_secondary_style(rescan, fs);
 	setShrinkPriority(title, 1);
@@ -358,7 +364,7 @@ void LibraryPage::draw(const Rect& r) {
 	apply_search_style(listCol["libSearchRow"_id]["libSearch"_id], fs);
 
 	// —— 角色筛选行：库里有角色才显示 ——
-	setVisible(listCol["libChips"_id], !roles.empty());
+	setVisible(listCol["libChips"_id], !filters.roles.empty());
 	// 实测搜索、筛选和一行音色占用的空间。没有筛选项时不预留空行。
 	const auto& listArea = a.library.voices.empty() ? r : split.first;
 	LayoutCandidate listPlan;
@@ -371,7 +377,7 @@ void LibraryPage::draw(const Rect& r) {
 	if (listPlan.measureAtWidth(listCard, listArea.w).h > listArea.h) {
 		configureList(true);
 		if (listPlan.measureAtWidth(listCard, listArea.w).h > listArea.h) {
-			title.title += " · " + lib_subtitle;
+			title.title += " · " + rows.subtitle;
 			title.subtitle.clear();
 		}
 	}

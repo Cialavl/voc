@@ -40,6 +40,7 @@ void AppLog::append_log(std::string text, int level) {
 	l.level = level;
 	l.at = now();
 	log_lines.push_back(std::move(l));
+    ++revision;
 	while (log_lines.size() > capacity) log_lines.pop_front();
 }
 

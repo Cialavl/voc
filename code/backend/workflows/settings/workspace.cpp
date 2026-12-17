@@ -93,9 +93,12 @@ void WorkspaceSettings::poll_models(bool refresh_model_catalog) {
         cfg.models_dir, cfg.gsv_models, cfg.gsv_frontend, cfg.gsv_uvr, cfg.gsv_root, cfg.rvc_root,
         cfg.rvc_model, cfg.whisper_model, cfg.vad_model, cfg.ctc_model, cfg.gsv_training_base,
         cfg.rvc_index, cfg.ctc_vocab, cfg.gsv_ref_wav};
-    if (encoder_ != cfg.encoder || gsv_version_ != cfg.gsv_version || !std::ranges::equal(paths, model_paths_)) {
+    if (encoder_ != cfg.encoder || gsv_version_ != cfg.gsv_version || rvc_f0_ != cfg.rvc_f0_method ||
+        rvc_device_ != cfg.rvc_device || !std::ranges::equal(paths, model_paths_)) {
         std::ranges::copy(paths, model_paths_.begin());
         encoder_ = cfg.encoder;
+        rvc_f0_ = cfg.rvc_f0_method;
+        rvc_device_ = cfg.rvc_device;
         gsv_version_ = cfg.gsv_version;
         models = {};
         refresh_models();

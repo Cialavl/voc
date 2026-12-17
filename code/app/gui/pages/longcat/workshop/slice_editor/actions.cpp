@@ -81,16 +81,15 @@ SliceWorkbenchPage::Transcript read_transcript(const std::string& root, const st
 }
 
 void SliceWorkbenchPage::rescan_characters() {
-    characters.clear();
-    character_items.clear();
+    roles().items = std::vector<std::string>{};
     script_job.cancel();
     reading_script = false;
     script_path.clear();
     script_error.clear();
     script_blocks.clear();
     rebuild_links();
-    scanning_roles = true;
-    role_scan.submit([dir = raw_dir](std::stop_token) { return scan_roles(dir); });
+    roles().scanning = true;
+    roles().scan->submit([dir = fields()["swRaw"_id].path()](std::stop_token) { return scan_roles(dir); });
 }
 
 void SliceWorkbenchPage::load_script(const std::string& media, bool notify) {
@@ -98,33 +97,28 @@ void SliceWorkbenchPage::load_script(const std::string& media, bool notify) {
     script_error.clear();
     script_blocks.clear();
     rebuild_links();
-    text_scroll = 0.f;
+    script_view().text_scroll = 0.f;
     show_excluded = false;
     reading_script = true;
     notify_script = notify;
     auto source = media.empty() ? project.audio.source_path : media;
-    if (source == processed_media) source.clear();
-    script_job.submit([raw = project.raw_dir.empty() ? raw_dir : project.raw_dir,
-                       role = character, source](std::stop_token) {
+    if (source == preprocessing().media) source.clear();
+    script_job.submit([raw = project.raw_dir.empty() ? fields()["swRaw"_id].path() : project.raw_dir,
+                       role = roles().character(), source](std::stop_token) {
         return read_transcript(raw, role, source);
     });
 }
 
 void SliceWorkbenchPage::poll_sources() {
-    if (scanning_roles) {
-        if (auto result = role_scan.poll()) {
-            scanning_roles = false;
+    if (roles().scanning) {
+        if (auto result = roles().scan->poll()) {
+            roles().scanning = false;
             if (!result->first) {
                 last_error = "读取角色失败：" + task_error(result->second);
                 return;
             }
-            characters = std::move(*result->first);
-            if (!character.empty() && std::ranges::find(characters, character) == characters.end())
-                characters.push_back(character);
-            character_items.clear();
-            for (const auto& name : characters) character_items.push_back(name.c_str());
-            const auto item = std::ranges::find(characters, character);
-            character_index = item == characters.end() ? 0 : static_cast<int>(item - characters.begin());
+            roles().populate(std::move(*result->first), project.character);
+            if (!roles().items.get().empty() && project.character.empty()) load_script();
         }
     }
     if (!reading_script) return;
@@ -137,7 +131,7 @@ void SliceWorkbenchPage::poll_sources() {
         script_blocks = std::move(result->first->blocks);
     } else script_error = "读取台词失败：" + task_error(result->second);
     rebuild_links();
-    center_text_selection = true;
+    script_view().center_text_selection = true;
     if (!notify_script) return;
     if (!script_error.empty()) workshop.settings.feedback.toast(script_error);
     else if (script_blocks.empty()) workshop.settings.feedback.toast("未找到原文，请把 TXT 放在音频旁");
@@ -168,11 +162,11 @@ void SliceWorkbenchPage::focus_row(int index) {
         select_cut(index, true);
         if (selected_row() < 0) review_only = false;
     }
-    center_text_selection = true;
+    script_view().center_text_selection = true;
     show_excluded = false;
     playhead = cut.start;
-    if (cut.start < view_start || cut.end > view_start + view_span)
-        view_start = std::clamp(cut.start - .2 * view_span, 0., std::max(0., project.duration() - view_span));
+    if (cut.start < axis().view_start || cut.end > axis().view_start + axis().view_span)
+        axis().view_start = std::clamp(cut.start - .2 * axis().view_span, 0., std::max(0., project.duration() - axis().view_span));
     requestFrame();
 }
 
@@ -185,13 +179,13 @@ void SliceWorkbenchPage::select_script(int block) {
         return;
     }
     focus_row(row);
-    center_text_selection = false;
-    last_interval_selected = -2;
+    script_view().center_text_selection = false;
+    intervals_view().last_interval_selected = -2;
 }
 
 void SliceWorkbenchPage::start_analysis() {
-    if (workshop.slice.running || preprocess_running || asr_running || preparing_analysis) return;
-    if (draft.row >= 0 || importing || audio_loading || scanning_roles || scanning_presets) return;
+    if (workshop.slice.running || preprocessing().running || asr_running || preparing_analysis) return;
+    if (draft.row >= 0 || importing || audio_loading || roles().scanning || presets().scanning) return;
     draft_cuts.clear();
     draft_done = 0;
     draft_total = 0;
@@ -200,12 +194,12 @@ void SliceWorkbenchPage::start_analysis() {
     const std::uint64_t generation = ++analysis_generation;
     preparing_analysis = true;
     last_error.clear();
-    const std::string raw = raw_dir;
-    const std::string out = output_dir;
-    const std::string current_character = character;
-    const int current_index = character_index;
+    const std::string raw = fields()["swRaw"_id].path();
+    const std::string out = fields()["swOutput"_id].path();
+    const std::string current_character = roles().character();
+    const int current_index = roles().index;
     const bool force = force_asr;
-    const bool use_preprocess = use_uvr || use_denoise;
+    const bool use_preprocess = preprocessing().use_uvr || preprocessing().use_denoise;
     const bool project_valid = project.valid();
     const FileIdentity identity = source_identity;
     const auto snapshot = project;   // 只读快照：pcm 是 shared_ptr，拷贝很轻
@@ -285,33 +279,26 @@ void SliceWorkbenchPage::poll_analysis_prepare() {
     }
     // 过期结果（目录/输出目录已切换，或提交了更新的请求）直接丢弃，不写回界面。
     if (!slice_analysis::accept_analysis_generation(analysis_generation, prep.generation) ||
-        prep.raw_dir != raw_dir || prep.output_dir != output_dir)
+        prep.raw_dir != fields()["swRaw"_id].path() || prep.output_dir != fields()["swOutput"_id].path())
         return;
     apply_analysis_prep(std::move(prep));
 }
 
 void SliceWorkbenchPage::apply_analysis_prep(AnalysisPrep prep) {
-    role_scan.cancel();
+    roles().scan->cancel();
     script_job.cancel();
-    scanning_roles = reading_script = false;
-    characters = std::move(prep.characters);
-    character_items.clear();
-    for (const auto& name : characters) character_items.push_back(name.c_str());
-    if (characters.empty()) {
+    roles().scanning = reading_script = false;
+    roles().populate(std::move(prep.characters), prep.character);
+    if (roles().items.get().empty()) {
         last_error = "目录下没有角色子文件夹";
         return;
-    }
-    if (!prep.character.empty()) {
-        const auto it = std::ranges::find(characters, prep.character);
-        character = prep.character;
-        character_index = it == characters.end() ? 0 : static_cast<int>(it - characters.begin());
     }
     // 后台已读好原稿：直接替换脚本状态（不再在 UI 线程读文件/扫目录）。
     script_path = prep.transcript.path;
     script_error = prep.transcript.error;
     script_blocks = std::move(prep.transcript.blocks);
     rebuild_links();
-    center_text_selection = true;
+    script_view().center_text_selection = true;
     if (!prep.force_asr && !script_error.empty()) {
         last_error = script_error;
         return;
@@ -321,10 +308,10 @@ void SliceWorkbenchPage::apply_analysis_prep(AnalysisPrep prep) {
         return;
     }
     if (!prep.snapshot_path.empty()) workshop.settings.feedback.toast("已保留精修快照：" + prep.snapshot_path);
-    processed_media.clear();
+    preprocessing().media.clear();
     stop_preview();
     last_error.clear();
-    preprocess_text_path = prep.text_path;
+    preprocessing().text_path = prep.text_path;
     if (prep.use_preprocess) {
         start_preprocess(prep.media_path, prep.text_path);
         return;
@@ -340,7 +327,8 @@ void SliceWorkbenchPage::apply_analysis_prep(AnalysisPrep prep) {
 
 void SliceWorkbenchPage::start_alignment() {
     was_analyzing = true;
-    if (!workshop.start_slicing(raw_dir, output_dir, {character, project.audio.source_path, preprocess_text_path, project.pcm})) {
+    if (!workshop.start_slicing(fields()["swRaw"_id].path(), fields()["swOutput"_id].path(),
+            {roles().character(), project.audio.source_path, preprocessing().text_path, project.pcm})) {
         was_analyzing = false;
         last_error = "切片线程启动失败";
     }
@@ -348,14 +336,13 @@ void SliceWorkbenchPage::start_alignment() {
 
 void SliceWorkbenchPage::refresh_uvr_presets() {
     const auto& configured = workshop.settings.cfg.gsv_uvr;
-    if (use_uvr && scanned_uvr_dir != configured) {
-        scanned_uvr_dir = configured;
-        scanning_presets = true;
-        uvr_preset_names.clear();
-        uvr_preset_ptrs.clear();
-        uvr_preset_paths.clear();
-        preset_job.submit([configured](std::stop_token stop) {
-            Presets values;
+    if (preprocessing().use_uvr && presets().directory != configured) {
+        presets().directory = configured;
+        presets().scanning = true;
+        presets().items = std::vector<std::string>{};
+        presets().paths.clear();
+        presets().scan->submit([configured](std::stop_token stop) {
+            UvrPicker::Presets values;
             const auto dir = configured.empty() ? AppConfig::auto_gsv_uvr() : configured;
             if (is_directory(dir)) {
                 for (const auto& preset : gsv::train::list_uvr_presets(to_path(dir))) {
@@ -366,80 +353,81 @@ void SliceWorkbenchPage::refresh_uvr_presets() {
             return values;
         });
     }
-    if (!scanning_presets) return;
-    auto result = preset_job.poll();
+    if (!presets().scanning) return;
+    auto result = presets().scan->poll();
     if (!result) return;
-    scanning_presets = false;
+    presets().scanning = false;
     if (!result->first) {
         last_error = "读取 UVR 预设失败：" + task_error(result->second);
         return;
     }
+    std::vector<std::string> labels;
     for (auto& [name, path] : *result->first) {
-        uvr_preset_names.push_back(std::move(name));
-        uvr_preset_paths.push_back(std::move(path));
+        labels.push_back(std::move(name));
+        presets().paths.push_back(std::move(path));
     }
-    for (const std::string& name : uvr_preset_names) uvr_preset_ptrs.push_back(name.c_str());
-    uvr_preset_index = std::clamp(uvr_preset_index, 0, std::max(0, static_cast<int>(uvr_preset_names.size()) - 1));
+    presets().items = std::move(labels);
+    presets().index = std::clamp(presets().index, 0, std::max(0, static_cast<int>(presets().items.get().size()) - 1));
 }
 
 void SliceWorkbenchPage::start_preprocess(const std::string& media, const std::string& text_path) {
-    if (preprocess_running) return;
+    if (preprocessing().running) return;
     if (media.empty()) {
         last_error = "该角色目录下没有可解码的媒体文件";
         return;
     }
-    if (use_uvr) {
+    if (preprocessing().use_uvr) {
         refresh_uvr_presets();
-        if (uvr_preset_paths.empty()) {
+        if (presets().paths.empty()) {
             last_error = "UVR 模型目录里没有可用预设，请检查设置里的 GSV UVR 目录";
             return;
         }
     }
-    const std::string denoise_weights = denoise_weight;
-    if (use_denoise && !path_exists(denoise_weights)) {
+    const std::string denoise_weights = fields()["swDenoiseWeight"_id].path();
+    if (preprocessing().use_denoise && !path_exists(denoise_weights)) {
         last_error = "降噪模型不存在：" + denoise_weights;
         return;
     }
-    preprocess_running = true;
-    preprocess_text_path = text_path;
+    preprocessing().running = true;
+    preprocessing().text_path = text_path;
     phase = std::make_shared<Phase>();
     phase->set("预处理准备中");
-    processed_media.clear();
-    const std::string role = character;
-    const std::string output_root = output_dir;
-    const bool do_uvr = use_uvr;
-    const bool do_denoise = use_denoise;
-    const std::size_t preset_index = static_cast<std::size_t>(std::clamp(uvr_preset_index, 0,
-        std::max(0, static_cast<int>(uvr_preset_paths.size()) - 1)));
-    const std::string uvr_weight = uvr_preset_paths.empty() ? std::string() : utf8_path(uvr_preset_paths[preset_index]);
-    const std::string uvr_name = uvr_preset_names.empty() ? std::string("UVR") : uvr_preset_names[preset_index];
+    preprocessing().media.clear();
+    const std::string role = roles().character();
+    const std::string output_root = fields()["swOutput"_id].path();
+    const bool do_uvr = preprocessing().use_uvr;
+    const bool do_denoise = preprocessing().use_denoise;
+    const std::size_t preset_index = static_cast<std::size_t>(std::clamp(presets().index, 0,
+        std::max(0, static_cast<int>(presets().paths.size()) - 1)));
+    const std::string uvr_weight = presets().paths.empty() ? std::string() : utf8_path(presets().paths[preset_index]);
+    const std::string uvr_name = presets().items.get().empty() ? std::string("UVR") : presets().items.get()[preset_index];
     const std::string uvr_device_value = workshop.settings.cfg.uvr_device == 0 ? "cpu" : (workshop.settings.cfg.uvr_device == 1 ? "cuda" : "auto");
     const std::string denoise_device_value = workshop.settings.cfg.denoise_device == 0 ? "cpu" : (workshop.settings.cfg.denoise_device == 1 ? "cuda" : "auto");
     slice_analysis::PreprocessRequest request{media, role, output_root, denoise_weights, do_uvr, do_denoise,
         uvr_weight, uvr_name, uvr_device_value, denoise_device_value};
-    preprocess_job.submit([phase = phase, request = std::move(request)](std::stop_token token) {
+    preprocessing().job->submit([phase = phase, request = std::move(request)](std::stop_token token) {
         return slice_analysis::preprocess(request, token, [phase](std::string text) { phase->set(std::move(text)); });
     });
 }
 
 void SliceWorkbenchPage::poll_preprocess() {
-    if (!preprocess_running) return;
-    auto result = preprocess_job.poll();
+    if (!preprocessing().running) return;
+    auto result = preprocessing().job->poll();
     if (!result) return;
-    preprocess_running = false;
+    preprocessing().running = false;
     if (!result->first) {
         last_error = "预处理失败：" + task_error(result->second);
         was_analyzing = false;
         return;
     }
-    processed_media = std::move(*result->first);
-    if (processed_media.empty()) {
+    preprocessing().media = std::move(*result->first);
+    if (preprocessing().media.empty()) {
         last_error = "预处理结果为空";
         return;
     }
     // 只在本次预处理音频就绪后派发一次，不能在旧 PCM 上先启动 ASR。
     reset_loaded_audio_state();
-    begin_audio_load(processed_media, preprocess_text_path.empty() ? 1 : 2);
+    begin_audio_load(preprocessing().media, preprocessing().text_path.empty() ? 1 : 2);
 }
 
 void SliceWorkbenchPage::start_asr_analysis() {
@@ -461,7 +449,7 @@ void SliceWorkbenchPage::start_asr_analysis() {
     phase->set("ASR 识别中（加载模型）");
     asr_job.submit([phase = phase, pcm = project.pcm, model = workshop.settings.cfg.whisper_model,
         use_gpu = workshop.settings.cfg.asr_gpu, vad = workshop.settings.cfg.vad_model,
-        cache = path_join(output_dir, ".asr-cache")](std::stop_token token) {
+        cache = path_join(fields()["swOutput"_id].path(), ".asr-cache")](std::stop_token token) {
         return slice_analysis::transcribe(*pcm, model, use_gpu, token,
             [phase](std::string text) { phase->set(std::move(text)); }, vad, cache);
     });
@@ -530,16 +518,15 @@ void SliceWorkbenchPage::poll_audio_load() {
     project.pcm = std::move(decoded.pcm);
     project.audio = std::move(decoded.info);
     source_identity = decoded.identity;
-    peak_values = std::move(decoded.peaks);
-    spectrum_levels.clear();
-    spectrum = std::move(decoded.spectrum);
-    spectrum_columns = decoded.columns;
-    spectrum_bands = 12;
-    if (project.character.empty()) project.character = character;
-    if (project.raw_dir.empty()) project.raw_dir = raw_dir;
+    axis().peak_values = std::move(decoded.peaks);
+    axis().spectrum_levels.clear();
+    axis().spectrum = std::move(decoded.spectrum);
+    axis().spectrum_columns = decoded.columns;
+    if (project.character.empty()) project.character = roles().character();
+    if (project.raw_dir.empty()) project.raw_dir = fields()["swRaw"_id].path();
     if (!project.cuts.empty()) project.recheck();
-    view_start = 0.0;
-    view_span = std::max(kMinSpan, project.duration());
+    axis().view_start = 0.0;
+    axis().view_span = std::max(kMinSpan, project.duration());
     playhead = 0.0;
     last_error.clear();
     if (action == 1) start_asr_analysis();
@@ -547,7 +534,7 @@ void SliceWorkbenchPage::poll_audio_load() {
 }
 
 void SliceWorkbenchPage::import_cuts(const std::string& path) {
-    if (path.empty() || preparing_analysis || audio_loading || asr_running || preprocess_running || workshop.slice.running) return;
+    if (path.empty() || preparing_analysis || audio_loading || asr_running || preprocessing().running || workshop.slice.running) return;
     importing = true;
     import_job.submit([path](std::stop_token) {
         SliceProject imported;
@@ -565,19 +552,18 @@ void SliceWorkbenchPage::reset_loaded_audio_state() {
     project = SliceProject{};
     script_rows.assign(script_blocks.size(), -1);
     linked_blocks = 0;
-    peak_values.clear();
-    spectrum.clear();
-    spectrum_levels.clear();
-    spectrum_columns = 0;
-    spectrum_bands = 12;
+    axis().peak_values.clear();
+    axis().spectrum.clear();
+    axis().spectrum_levels.clear();
+    axis().spectrum_columns = 0;
     draft_cuts.clear();
     draft_done = 0;
     draft_total = 0;
     draft_stage = 0;
     selected = -1;
     playhead = 0.0;
-    view_start = 0.0;
-    view_span = kMinSpan;
+    axis().view_start = 0.0;
+    axis().view_span = kMinSpan;
     last_analysis_summary.clear();
     last_error.clear();
 }
@@ -588,12 +574,12 @@ void SliceWorkbenchPage::cancel_analysis() {
         return;
     }
     if (preparing_analysis) prepare_job.cancel();
-    if (preprocess_running) preprocess_job.cancel();
+    if (preprocessing().running) preprocessing().job->cancel();
     if (asr_running) asr_job.cancel();
     if (audio_loading) decode_job.cancel();
     ++analysis_generation;
     audio_pending_action = 0;
-    preparing_analysis = preprocess_running = asr_running = audio_loading = false;
+    preparing_analysis = preprocessing().running = asr_running = audio_loading = false;
     was_analyzing = false;
     last_analysis_summary = "分析已取消";
 }
@@ -624,28 +610,27 @@ void SliceWorkbenchPage::import_result() {
     draft_done = 0;
     draft_total = 0;
     draft_stage = 0;
-    if (character.empty() && !characters.empty())
-        character = characters[static_cast<std::size_t>(std::clamp(character_index, 0, static_cast<int>(characters.size()) - 1))];
+    const auto character = roles().character();
     if (character.empty()) return;
     std::string error;
-    if (!project.import_slice_output(output_dir, character, error)) {
+    if (!project.import_slice_output(fields()["swOutput"_id].path(), character, error)) {
         last_error = error;
         return;
     }
     reset_editing();
     last_analysis_summary = std::format("分析完成 · {} 个切片", project.cuts.size());
-    const std::string media = processed_media.empty() ? find_media(path_join(raw_dir, character)) : processed_media;
+    const std::string media = preprocessing().media.empty() ? find_media(path_join(fields()["swRaw"_id].path(), character)) : preprocessing().media;
     load_script(media);
     if (!media.empty()) begin_audio_load(media, 0);
     selected = project.cuts.empty() ? -1 : 0;
-    center_text_selection = true;
+    script_view().center_text_selection = true;
     last_error.clear();
 }
 
 void SliceWorkbenchPage::select_cut(int index, bool center_texts) {
     if (draft.row >= 0 && index != draft.row) return;
     selected = index >= 0 && index < static_cast<int>(project.cuts.size()) ? index : -1;
-    if (center_texts) center_text_selection = true;
+    if (center_texts) script_view().center_text_selection = true;
 }
 
 int SliceWorkbenchPage::list_size() const {
@@ -664,17 +649,17 @@ int SliceWorkbenchPage::selected_row() const {
 }
 
 void SliceWorkbenchPage::stop_preview() {
-    if (playing && playing_file && workshop.voices.player.playing(playing_file->path)) workshop.voices.player.stop();
-    playing = false;
-    preparing_preview = false;
-    preview_job.cancel();
+    if (playback().playing && playback().playing_file && workshop.voices.player.playing(playback().playing_file->path)) workshop.voices.player.stop();
+    playback().playing = false;
+    playback().preparing_preview = false;
+    playback().preview_job->cancel();
 }
 
 void SliceWorkbenchPage::leave_preview() {
-    gesture = {};
-    if (!preparing_preview) return;
-    preparing_preview = false;
-    preview_job.cancel();
+    axis().gesture = {};
+    if (!playback().preparing_preview) return;
+    playback().preparing_preview = false;
+    playback().preview_job->cancel();
 }
 
 void SliceWorkbenchPage::play_selected(double speed) {
@@ -700,9 +685,9 @@ void SliceWorkbenchPage::play_range(double start, double end, double speed) {
     if (end - start < 0.05) return;
     const std::size_t begin = static_cast<std::size_t>(SliceProject::sample(start));
     const std::size_t finish = static_cast<std::size_t>(SliceProject::sample(end));
-    preparing_preview = true;
-    preview_job.submit([pcm = project.pcm, start, end, begin, finish, speed](std::stop_token stop) {
-        SlicePreview result;
+    playback().preparing_preview = true;
+    playback().preview_job->submit([pcm = project.pcm, start, end, begin, finish, speed](std::stop_token stop) {
+        slice_workbench_ui::PlaybackControls::SlicePreview result;
         result.start = start;
         result.end = end;
         const auto clip = std::span{pcm->mono}.subspan(begin, finish - begin);

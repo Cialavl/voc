@@ -52,11 +52,13 @@ struct ModelCatalog {
     std::vector<ModelFileInfo> gsv_blocks, rvc_blocks;
     AppConfig automatic;
     std::map<std::string, std::string> path_state;
-    std::string denoise;
+    std::string denoise, funasr, train_graphs;
+    bool denoise_available = false;
     bool gsv_ready = false;
     bool gsv_reference_exists = false;
 };
 
+std::string missing_gsv_model(const std::string& directory);
 ModelCatalog scan_models(const AppConfig &config);
 } // namespace voc
 

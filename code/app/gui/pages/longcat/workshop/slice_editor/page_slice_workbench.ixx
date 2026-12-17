@@ -38,6 +38,62 @@ struct TimelineGesture {
     std::optional<Seek> update(const TimelineInput& input, double duration, double& start, double& span);
 };
 
+struct SliceWorkbenchPage;
+
+struct SliceTimeline : mk::ChildRegion<"swTimeline"> {
+    std::vector<float> peak_values, spectrum;
+    int spectrum_columns = 0;
+    static constexpr int spectrum_bands = 12;
+    std::map<int, std::vector<mk::Color32>> spectrum_levels;
+    double view_start = 0, view_span = 0;
+    TimelineGesture gesture;
+    unsigned int last_timeline_frame = 0;
+    bool show_boundaries = true;
+    void paint(SliceWorkbenchPage& page, const Rect& area);
+};
+
+struct IntervalList : mk::ChildRegion<"swIntervals"> {
+    float interval_scroll = 0;
+    int last_interval_selected = -2;
+    void paint(SliceWorkbenchPage& page, const Rect& area);
+};
+
+struct ScriptList : mk::ChildRegion<"swTexts"> {
+    float text_scroll = 0, excluded_scroll = 0;
+    bool center_text_selection = false;
+    void paint(SliceWorkbenchPage& page, const Rect& area);
+};
+
+struct RolePicker : mk::SearchCombo<"swRole"> {
+    using Scan = tasks::Latest<std::vector<std::string>>;
+    std::unique_ptr<Scan> scan = std::make_unique<Scan>();
+    bool scanning = false;
+    int index = 0;
+
+    std::string character() const {
+        return index >= 0 && index < std::ssize(items.get()) ? items.get()[index] : std::string{};
+    }
+
+    void populate(std::vector<std::string> names, const std::string& preferred) {
+        const auto it = std::ranges::find(names, preferred);
+        index = static_cast<int>(it - names.begin());
+        if (it == names.end()) {
+            if (!preferred.empty()) names.push_back(preferred);
+            else index = 0;
+        }
+        items = std::move(names);
+    }
+};
+
+struct UvrPicker : mk::SearchCombo<"swUvrPreset"> {
+    using Presets = std::vector<std::pair<std::string, std::filesystem::path>>;
+    std::unique_ptr<tasks::Latest<Presets>> scan = std::make_unique<tasks::Latest<Presets>>();
+    std::optional<std::string> directory;
+    bool scanning = false;
+    std::vector<std::filesystem::path> paths;
+    int index = 0;
+};
+
 namespace slice_workbench_ui {
 using namespace Mk::ui;
 using Mk::ui::button;
@@ -46,7 +102,7 @@ using Mk::ui::card;
 inline auto roleRowUI() {
     return row("swRoleRow"_id).children(
         label("swRoleLabel"_id, "角色"),
-        combo("swRole"_id),
+        widget<RolePicker>(),
         checkBox("swForceAsr"_id),
         button("swReloadScript"_id, "重读原文"),
         button("swAnalyze"_id, "分析"),
@@ -64,9 +120,9 @@ inline auto preprocessRowUI() {
 inline auto preprocessConfigRowUI() {
     return row("swPreCfgRow"_id).children(
         label("swUvrPresetLabel"_id, "UVR 预设"),
-        combo("swUvrPreset"_id),
+        widget<UvrPicker>(),
         label("swDeviceLabel"_id, "设备"),
-        combo("swDevice"_id),
+        widget<Choice<"swDevice">>(),
         spacer("swPreCfgGrow"_id));
 }
 
@@ -84,8 +140,8 @@ inline auto playRowUI() {
 
 inline auto listsRowUI() {
     return row("swLists"_id).children(
-        childRegion("swIntervals"_id),
-        childRegion("swTexts"_id));
+        widget<IntervalList>(),
+        widget<ScriptList>());
 }
 
 inline auto reviewRowUI() {
@@ -130,17 +186,43 @@ inline auto edgeRowUI(auto id, const char* caption, const char* setHead) {
         button("head"_id, setHead), button("listen"_id, "前后连听"));
 }
 
+struct PlaybackControls {
+    decltype(Mk::ui::part(playRowUI())) root{playRowUI()};
+    mk::ChromeSlot chromeSlot{};
+    decltype(auto) operator[](auto key) & { return root[key]; }
+    bool playing = false;
+    double play_start = 0., play_duration = 0.;
+	int speed_index = 2;     // 0.5 / 0.75 / 1 / 1.25 / 1.5 / 2
+	struct SlicePreview {
+        std::shared_ptr<audio::PreviewFile> file;
+        double start{}, end{}, seconds{};
+    };
+    std::unique_ptr<tasks::Latest<SlicePreview>> preview_job = std::make_unique<tasks::Latest<SlicePreview>>();
+    std::shared_ptr<audio::PreviewFile> playing_file;
+    bool preparing_preview = false;
+};
+
+struct Preprocessing {
+    decltype(Mk::ui::part(preprocessRowUI())) root{preprocessRowUI()};
+    mk::ChromeSlot chromeSlot{};
+    decltype(auto) operator[](auto key) & { return root[key]; }
+    bool use_uvr = false, use_denoise = false;
+    bool running = false;
+    std::string media, text_path;
+    std::unique_ptr<tasks::Latest<std::string>> job = std::make_unique<tasks::Latest<std::string>>();
+};
+
 inline auto controlsUI() {
     return column("swControls"_id).children(
         customWidget("swTitle"_id, [] { return SectionTitle{}; }),
         customWidget("swRaw"_id, [] { return PathRow{}; }),
         customWidget("swOutput"_id, [] { return PathRow{}; }),
         roleRowUI(),
-        preprocessRowUI(),
+        customWidget("swPreRow"_id, [] { return Preprocessing{}; }),
         preprocessConfigRowUI(),
         customWidget("swDenoiseWeight"_id, [] { return PathRow{}; }),
-        childRegion("swTimeline"_id),
-        playRowUI(),
+        widget<SliceTimeline>(),
+        customWidget("swPlayRow"_id, [] { return PlaybackControls{}; }),
         edgeRowUI("swFirst"_id, "起点 (ms)", "播放头设为起点"),
         edgeRowUI("swLast"_id, "终点 (ms)", "播放头设为终点"),
         editRowUI(),
@@ -188,16 +270,8 @@ struct SliceWorkbenchPage {
 
 	// —— 工程/分析状态 ——
 	SliceProject project;
-	std::string raw_dir;
-	std::string output_dir;
-	std::vector<std::string> characters;
-	std::vector<const char*> character_items;
-	int character_index = 0;
-	std::string character;
 	bool was_analyzing = false;
 	std::string last_error;
-    tasks::Latest<std::vector<std::string>> role_scan;
-    bool scanning_roles = false;
     struct Transcript {
         std::string path, error;
         std::vector<std::string> blocks;
@@ -210,20 +284,7 @@ struct SliceWorkbenchPage {
     std::vector<int> script_rows;
     int linked_blocks = 0;
     int draft_selected = -1;
-    bool show_boundaries = true;
 	bool force_asr = false;
-	bool use_uvr = false;
-	bool use_denoise = false;
-	std::string denoise_weight;
-    using Presets = std::vector<std::pair<std::string, std::filesystem::path>>;
-    tasks::Latest<Presets> preset_job;
-    std::optional<std::string> scanned_uvr_dir;
-    bool scanning_presets = false;
-	std::vector<std::string> uvr_preset_names;
-	std::vector<const char*> uvr_preset_ptrs;
-	std::vector<std::filesystem::path> uvr_preset_paths;
-	int uvr_preset_index = 0;
-	int preprocess_device_index = 0;
     // 控件只在窗口线程更新。耗时任务只读输入快照，完成后交回结果。
     struct Phase {
         std::mutex mutex;
@@ -238,9 +299,7 @@ struct SliceWorkbenchPage {
         }
     };
     std::shared_ptr<Phase> phase;
-    bool preprocess_running = false, asr_running = false;
-    std::string processed_media, preprocess_text_path;
-    tasks::Latest<std::string> preprocess_job;
+    bool asr_running = false;
     tasks::Latest<std::vector<SliceCut>> asr_job;
 	std::vector<SliceCut> draft_cuts;   // 流式展示的草稿区间
 	std::string last_analysis_summary;   // 最近一次分析/导入的完成摘要，状态栏持久显示
@@ -260,38 +319,15 @@ struct SliceWorkbenchPage {
     bool audio_loading = false;
     int audio_pending_action = 0;
     FileIdentity source_identity;
-	std::vector<float> peak_values;
-	std::vector<float> spectrum;   // columns × bands 的归一化对数幅度
-	int spectrum_columns = 0;
-	int spectrum_bands = 12;
-
-	// 时间轴视图
-	double view_start = 0.0;
-	double view_span = 0.0;
 	int selected = -1;
-	TimelineGesture gesture;
-	unsigned int last_timeline_frame = 0;
 	bool review_only = false, show_excluded = false;
 	bool expand_settings = false;
-	std::map<int, std::vector<mk::Color32>> spectrum_levels;
 	bool can_edit = false;
 	SliceEdit draft;
 	struct Undo { std::vector<SliceCut> cuts; int selection; };
 	std::deque<Undo> history;
 	double playhead = 0.0;
-	bool playing = false;
-	int last_interval_selected = -2;
-	double play_start = 0.0;
-	double play_duration = 0.0;
-	int speed_index = 2;     // 0.5 / 0.75 / 1 / 1.25 / 1.5 / 2
-	struct SlicePreview {
-        std::shared_ptr<audio::PreviewFile> file;
-        double start{}, end{}, seconds{};
-    };
     void leave_preview();
-    tasks::Latest<SlicePreview> preview_job;
-    std::shared_ptr<audio::PreviewFile> playing_file;
-    bool preparing_preview = false;
     tasks::Latest<std::pair<bool, std::string>> export_job;
     bool exporting = false;
     tasks::Latest<SliceProject> import_job;
@@ -317,14 +353,16 @@ struct SliceWorkbenchPage {
     bool preparing_analysis = false;
     std::uint64_t analysis_generation = 0;
 
-	// 列表滚动
-	float interval_scroll = 0.0f;
-	float text_scroll = 0.0f;
-	bool center_text_selection = false;
-	float excluded_scroll = 0.f;
-
 	decltype(Mk::ui::part(slice_workbench_ui::layout())) root{slice_workbench_ui::layout()};
-	Mk::wg2::ChromeSlot chromeSlot{};
+    Mk::wg2::ChromeSlot chromeSlot{};
+    auto& fields() { return root["swSheet"_id]["swControls"_id]; }
+    auto& axis() { return fields()["swTimeline"_id]; }
+    auto& intervals_view() { return fields()["swLists"_id]["swIntervals"_id]; }
+    auto& script_view() { return fields()["swLists"_id]["swTexts"_id]; }
+    auto& roles() { return fields()["swRoleRow"_id]["swRole"_id]; }
+    auto& presets() { return fields()["swPreCfgRow"_id]["swUvrPreset"_id]; }
+    auto& playback() { return fields()["swPlayRow"_id]; }
+    auto& preprocessing() { return fields()["swPreRow"_id]; }
 
 	void init();
     void load_defaults();
@@ -334,6 +372,9 @@ struct SliceWorkbenchPage {
 
 private:
     friend class StartupHooks;
+    friend struct SliceTimeline;
+    friend struct IntervalList;
+    friend struct ScriptList;
 	void rescan_characters();
     void load_script(const std::string& media = {}, bool notify = false);
     void poll_sources();
@@ -359,9 +400,6 @@ private:
     void cancel_analysis();
 	void poll_audio_load();
 	void play_selected(double speed);
-	void draw_timeline(const Rect& area);
-	void draw_interval_list(const Rect& area);
-	void draw_text_list(const Rect& area);
 	void play_range(double start, double end, double speed);
 	void stop_preview();
 	void begin_edit(SliceAction action);

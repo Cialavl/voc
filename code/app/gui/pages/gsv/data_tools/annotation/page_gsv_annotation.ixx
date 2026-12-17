@@ -18,7 +18,7 @@ using Mk::ui::card;
 inline auto formUI() {
     return column("annotationForm"_id).children(
         customWidget("title"_id, [] { return SectionTitle{}; }),
-        customWidget("input"_id, [] { return PathRow{}; }),
+        customWidget("input"_id, [] { return SuggestedPath{}; }),
         customWidget("output"_id, [] { return PathRow{}; }),
         button("edit"_id, gsv_caption("打开校对窗口")),
         button("writeBack"_id, gsv_caption("打开校对窗口并写回原件")),
@@ -42,16 +42,14 @@ public:
     void poll(const std::string& asr_manifest);
     void poll_editor();
     AnnotationEditor& editor() { return editor_; }
-    void refresh(const Rect& rect, const std::string& asr_manifest);
+    void refresh(const Rect& rect);
     const std::string& saved_manifest() const { return saved_; }
-    const std::string& input_manifest() const { return input_; }
+    std::string input_manifest() const;
 
 private:
-    void load_defaults();
-    Mk::EventSubscription ready_;
     voc::WorkspaceSettings& prefs_;
-    std::string input_, output_, saved_, status_;
-    bool manual_input_ = false;
+    std::string saved_, status_;
+    bool same_document() const;
     std::string editor_project_, editor_input_, editor_output_;
     AnnotationEditor& editor_;
     AnnotationDialog& write_back_;

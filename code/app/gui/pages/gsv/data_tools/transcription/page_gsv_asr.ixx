@@ -70,10 +70,8 @@ struct GsvAsrPanel {
     std::string last_manifest() const;
 
 private:
-    void load_defaults();
-    Mk::EventSubscription ready_;
     voc::WorkspaceSettings& prefs_;
-    std::string input_, model_, ct2_model_, funasr_models_, output_, vad_;
+    Mk::EventSubscription ready_;
     std::vector<std::string> languages_;
     std::vector<const char*> language_labels_;
     std::vector<const char*> nano_language_labels_;

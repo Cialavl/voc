@@ -11,31 +11,6 @@ import voc.foundation.text;
 
 namespace voc {
 
-void RvcConversion::request_rvc_speakers(std::string model) {
-    if (model.empty()) {
-        rvc_speakers_task_.cancel();
-        return;
-    }
-    rvc_speakers_task_.submit([model = std::move(model)](std::stop_token stop)
-        -> std::expected<RvcModelSpeakerInfo, std::string> {
-        if (stop.stop_requested()) return std::unexpected("已取消读取模型说话人");
-        return inspect_rvc_model_speakers(model);
-    });
-}
-
-std::optional<std::expected<RvcModelSpeakerInfo, std::string>> RvcConversion::poll_rvc_speakers() {
-    auto outcome = rvc_speakers_task_.poll();
-    if (!outcome) return std::nullopt;
-    if (outcome->first) return std::move(outcome->first);
-    try {
-        std::rethrow_exception(outcome->second);
-    } catch (const std::exception& error) {
-        return std::unexpected(std::string(error.what()));
-    } catch (...) {
-        return std::unexpected(std::string("读取模型说话人失败"));
-    }
-}
-
 bool RvcInputs::valid() const {
     if (!complete || (!root.empty() && !is_directory(root))) return false;
     if (!prepared_dataset.empty() && !path_exists(rvc_prepared_manifest(prepared_dataset))) return false;
@@ -61,26 +36,26 @@ bool RvcInputCheck::available(RvcInputs inputs) {
     return valid_;
 }
 
-RvcInputs RvcConversion::inputs() const {
+RvcInputs RvcConversion::inputs(const Source& source) const {
     const auto& cfg = settings.cfg;
     RvcInputs input{cfg.rvc_root, {cfg.rvc_model}};
     input.complete = !cfg.rvc_root.empty();
-    if (rvc_inputs.empty()) input.files.push_back(rvc_input);
+    if (source.selected_files.empty()) input.files.push_back(source.input);
     if (!cfg.rvc_index.empty()) input.files.push_back(cfg.rvc_index);
     return input;
 }
 
-bool RvcConversion::available() {
-    return !rvc.running && !rvc_runner.busy() && validation.available(inputs());
+bool RvcConversion::available(const Source& source) {
+    return !rvc.running && !rvc_runner.busy() && validation.available(inputs(source));
 }
 
-bool RvcConversion::rvc_can_run() const {
-    return !rvc.running && !rvc_runner.busy() && inputs().valid();
+bool RvcConversion::rvc_can_run(const Source& source) const {
+    return !rvc.running && !rvc_runner.busy() && inputs(source).valid();
 }
 
-bool RvcConversion::start_rvc() {
-    if (!rvc_can_run()) {
-        if (rvc_inputs.empty() && (rvc_input.empty() || !path_exists(rvc_input)))
+bool RvcConversion::start_rvc(Source source) {
+    if (!rvc_can_run(source)) {
+        if (source.selected_files.empty() && (source.input.empty() || !path_exists(source.input)))
             settings.feedback.toast("请先选择输入音频（WAV/FLAC/MP3/M4A…）");
         else if (settings.cfg.rvc_root.empty() || !is_directory(settings.cfg.rvc_root))
             settings.feedback.toast("请先选择 RVC 包根目录（含 assets）");
@@ -94,14 +69,9 @@ bool RvcConversion::start_rvc() {
     const std::string rvc_dir = path_join(settings.cfg.output_dir, "rvc");
     ensure_directory(rvc_dir);
     // 单/批量输出路径、格式扩展名、重名后缀与设备/fp16/seed 映射全部由纯计划函数决定。
-    workflows::conversion::RvcConversionInputs plan_inputs;
-    plan_inputs.input = rvc_input;
-    plan_inputs.selected_files = rvc_inputs;
-    plan_inputs.recursive = rvc_batch_recursive;
-    plan_inputs.overwrite = rvc_batch_overwrite;
     if (const std::string seed = env_utf8("VOC_RVC_SEED"); !seed.empty())
-        plan_inputs.seed_override = std::atoll(seed.c_str());
-    auto plan = workflows::conversion::plan_rvc_conversion(settings.cfg, rvc_dir, plan_inputs);
+        source.seed_override = std::atoll(seed.c_str());
+    auto plan = workflows::conversion::plan_rvc_conversion(settings.cfg, rvc_dir, source);
     RvcOptions& options = plan.options;
     const bool selected_files = plan.selected_files;
     const bool batch = plan.batch;
@@ -145,9 +115,9 @@ bool RvcConversion::start_rvc() {
     }
     settings.save_settings();
     if (batch) {
-        settings.feedback.set_status("RVC 批量转换中 · " + (selected_files ? input_label : path_filename(rvc_input)));
+        settings.feedback.set_status("RVC 批量转换中 · " + (selected_files ? input_label : path_filename(source.input)));
     } else {
-        settings.feedback.set_status("RVC 转换中 · " + path_filename(rvc_input));
+        settings.feedback.set_status("RVC 转换中 · " + path_filename(source.input));
     }
     return true;
 }

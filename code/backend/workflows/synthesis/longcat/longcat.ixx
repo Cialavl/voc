@@ -62,7 +62,6 @@ struct LongCat {
     inference::longcat::LongCatSession runner;   // LongCat 服务会话：后台任务/事件队列由服务拥有，宿主线程 drain
     RunState run;
     EngineState engine;              // 模型加载状态（与 run 分开）
-    std::string out_name;
     // —— 模型加载（与生成分开）——
     bool load_engine(bool discard_previous = false);                         // 只加载模型 + 编码音色，不生成
     bool reload_engine();                       // 强制卸载后重新加载
@@ -72,9 +71,8 @@ struct LongCat {
     bool can_unload() const;                    // 已加载且引擎空闲 → 可卸载
     bool unload_engine();                       // 卸载模型（释放内存，保留配置）
     std::string model_summary() const;          // 例：dit_lt256_pkg · LT=256 TL=256
-    bool start_run();
+    bool start_run(const std::string& output_name);
     void cancel_run();
-    void import_script(const std::string& path);
     bool engine_ready() const;             // 模型目录就位（引擎已编进本进程）
     float estimate_seconds(const std::string& text) const;
     int estimate_chunks(const std::string& text) const;
@@ -87,15 +85,12 @@ struct LongCat {
     void poll();
     void notify(const auto& signal) {
         runner.set_completion_signal(signal);
-        script_job_.set_completion_signal(signal);
     }
 
 private:
     void voice_changed(bool reload_if_ready);
     void apply_loaded(bool ok, bool cancelled, const std::string& error);
     void flush_invalidate();
-    struct ScriptImport { std::string filename, original, text; };
-    tasks::Latest<ScriptImport> script_job_;
     bool invalidate_pending_ = false;
     std::string invalidate_reason_;
 

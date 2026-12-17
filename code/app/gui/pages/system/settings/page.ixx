@@ -14,6 +14,17 @@ using namespace Mk::ui;
 using Mk::ui::button;
 using Mk::ui::card;
 
+enum Business { Clone, Synthesis, Conversion, Recognition, Enhancement, BusinessCount };
+
+struct ModelDetails : mk::Button<"details"> {
+    std::array<bool, BusinessCount> expanded{}, had_issues{};
+
+    void update(int group, bool missing) {
+        if (missing && !had_issues[group]) expanded[group] = true;
+        had_issues[group] = missing;
+    }
+};
+
 inline auto pathsColUI() {
     return column("pathsCol"_id).children(
         customWidget("pathsHead"_id, [] { return SectionTitle{}; }),
@@ -74,19 +85,19 @@ inline auto modelLoadColUI() {
         row("deviceMain"_id).children(
             label("deviceLabel"_id, ""),
             spacer("deviceFill"_id),
-            combo("deviceChoice"_id)),
+            widget<Choice<"deviceChoice">>()),
         customWidget("sliceVad"_id, [] { return PathRow{}; }),
         customWidget("sliceCtc"_id, [] { return PathRow{}; }),
         customWidget("denoise"_id, [] { return PathRow{}; }),
         row("deviceExtra"_id).children(
             label("deviceLabel"_id, ""),
             spacer("deviceFill"_id),
-            combo("deviceChoice"_id)),
+            widget<Choice<"deviceChoice">>()),
         customWidget("mlRowGsvTrainingBase"_id, [] { return PathRow{}; }),
         row("summary"_id).children(
             label("status"_id, ""),
             spacer("statusGrow"_id),
-            button("details"_id, "")),
+            widget<ModelDetails>()),
         modelFilesUI(),
         label("hint"_id, ""),
         progressBar("modelsBar"_id),
@@ -122,9 +133,9 @@ inline auto sliceAdvancedUI() {
         label("vadPresetHint"_id, ""),
         label("vadLabel"_id, "语音段参数（秒）"),
         row("vadRow"_id).children(
-            dragF("vadPad"_id),
-            dragF("vadGap"_id),
-            dragF("vadMin"_id)),
+            widget<mk::DragScalar<"vadPad", double>>(),
+            widget<mk::DragScalar<"vadGap", double>>(),
+            widget<mk::DragScalar<"vadMin", double>>()),
         label("vadHint"_id, ""),
         spacer("sliceAdvGap"_id),
         label("engineLabel"_id, "切片引擎"),
@@ -153,7 +164,7 @@ inline auto sliceColUI() {
             label("confLabel"_id, "切片可信度门槛"),
             spacer("confGrow"_id),
             label("confValue"_id, "")),
-        sliderF("sliceConf"_id),
+        widget<mk::SliderScalar<"sliceConf", double>>(),
         label("confHint"_id, ""),
         spacer("sliceGap3"_id),
         row("sliceToggles"_id).children(
@@ -271,21 +282,13 @@ struct SettingsPage {
 
 
 	// 设置只维护一组路径和设备控件。业务切换仅改变可见性，扫描结果由工作流提供。
-	enum Business { Clone, Synthesis, Conversion, Recognition, Enhancement, BusinessCount };
-	int business = Clone;
-	std::array<bool, BusinessCount> expanded{};
-	std::array<bool, BusinessCount> had_issues{};
-	int primary_device = 0, secondary_device = 0;
+    using Business = settings_ui::Business;
+    using enum settings_ui::Business;
+    int business = Clone;
 
 	decltype(Mk::ui::part(settings_ui::layout())) root{settings_ui::layout()};
 	mk::ChromeSlot chromeSlot{};
 
-	// 数值镜像（ImGui 控件绑定 float*/int*，cfg 里是 double）
-	float scale_percent = 100.0f;
-	float min_conf = 30.0f;
-	float vad_pad = 0.02f;
-	float vad_gap = 0.15f;
-	float vad_min = 0.25f;
     void connect(LongCat& studio, const GsvState& gsv);
     void draw(const Rect& r);
 

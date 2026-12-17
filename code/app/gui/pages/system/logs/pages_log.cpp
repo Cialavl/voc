@@ -13,11 +13,9 @@ namespace voc::ui {
 PageStatus LogPage::status() {
     const auto& p = pal();
     PageStatus s;
-    int warnings = 0, errors = 0;
-    for (const LogLine& line : log_->log_lines) {
-        if (line.level == 4) ++errors;
-        else if (line.level == 3) ++warnings;
-    }
+    auto& viewer = ui["logCol"_id]["logBody"_id];
+    viewer.sync(*log_);
+    const auto warnings = viewer.warnings, errors = viewer.errors;
     s.dot = errors > 0 ? rgba(p.danger) : (warnings > 0 ? rgba(p.warning) : rgba(p.success));
     s.text = "运行日志 " + std::to_string(log_->log_lines.size()) + " 行 · 警告 " + std::to_string(warnings)
         + " · 错误 " + std::to_string(errors);
@@ -72,22 +70,14 @@ void style_toolbar_button(auto& button, float fs, bool active) {
 	apply_button_style(button, style, fs);
 }
 
-struct LogViewport {
-	std::size_t count{};
-	double last_time{};
-	bool following{};
-};
-
-void draw_log_body(const AppLog& log, int level, bool auto_scroll, LogViewport& viewport) {
+void draw_log_body(const AppLog& log, log_ui::LogViewer& viewer) {
+    viewer.sync(log);
+    auto& viewport = viewer.viewport;
+    const auto& shown = viewer.rows;
+    const bool auto_scroll = viewer.follow;
 	const Palette& p = pal();
 	Canvas dl = Canvas::window();
 	const Rect area = metrics::screenContentRect();
-
-	// 过滤后的可见日志（-1 全部 / 3 警告及以上 / 4 仅错误）
-	std::vector<const LogLine*> shown;
-	shown.reserve(log.log_lines.size());
-	for (const LogLine& line : log.log_lines)
-		if (log_matches(line, level)) shown.push_back(&line);
 
 	// 空状态：日志区占满整页，居中给一句提示 + 一句引导
 	if (shown.empty()) {
@@ -114,8 +104,8 @@ void draw_log_body(const AppLog& log, int level, bool auto_scroll, LogViewport& 
 
 	// 队列达到容量后新日志会替换首行，行数不再增长。
 	const bool follow = auto_scroll && (!viewport.following ||
-		viewport.count != shown.size() || viewport.last_time != shown.back()->at);
-	viewport = {shown.size(), shown.back()->at, auto_scroll};
+		viewport.count != shown.size() || viewport.last_time != log.log_lines[shown.back()].at);
+	viewport = {shown.size(), log.log_lines[shown.back()].at, auto_scroll};
 
 	constexpr std::string_view levels[]{"信息", "阶段", "进度", "警告", "错误", "成功"};
 	const int count = static_cast<int>(shown.size());
@@ -126,7 +116,7 @@ void draw_log_body(const AppLog& log, int level, bool auto_scroll, LogViewport& 
 	if (follow) clipper.includeItem(count - 1);
 	while (clipper.step()) {
 		for (int row = clipper.displayStart(); row < clipper.displayEnd(); ++row) {
-			const auto* line = shown[row];
+			const auto* line = &log.log_lines[shown[row]];
 			const float y = metrics::cursorScreenPos().y;
 			const auto fg = level_color(line->level);
 			if (row % 2 == 1) dl.rectFilled({area.x, y}, {area.x + area.w, y + line_h}, rgba(p.hover, .4f), fs * .2f);
@@ -150,6 +140,20 @@ void draw_log_body(const AppLog& log, int level, bool auto_scroll, LogViewport& 
 
 } // namespace
 
+void log_ui::LogViewer::sync(const AppLog& log) {
+    if (revision == log.revision && level == shown_level) return;
+    revision = log.revision;
+    shown_level = level;
+    rows.clear();
+    warnings = errors = 0;
+    for (std::size_t i = 0; i < log.log_lines.size(); ++i) {
+        const auto& line = log.log_lines[i];
+        if (line.level == 4) ++errors;
+        if (line.level == 3) ++warnings;
+        if (log_matches(line, level)) rows.push_back(i);
+    }
+}
+
 void LogPage::connect(AppLog& log, AppFeedback& feedback) {
 	log_ = &log;
 	auto& col = ui["logCol"_id];
@@ -164,21 +168,22 @@ void LogPage::connect(AppLog& log, AppFeedback& feedback) {
 		feedback.toast("日志已复制到剪贴板");
 	});
 	auto& clear = head["logClear"_id];
-	clear.onClick([&log] { log.log_lines.clear(); });
-	auto& autoScroll = head["logAuto"_id];
-	autoScroll.onClick([this] { follow_ = !follow_; });
+	clear.onClick([&log] { log.clear(); });
+	auto& body = col["logBody"_id];
+    auto& autoScroll = head["logAuto"_id];
+	autoScroll.onClick([&body] { body.follow = !body.follow; });
 
 	// 级别筛选：全部 / 警告及以上 / 仅错误
-	head["logAll"_id].onClick([this] { level_ = -1; });
-	head["logWarn"_id].onClick([this] { level_ = 3; });
-	head["logError"_id].onClick([this] { level_ = 4; });
+	head["logAll"_id].onClick([&body] { body.level = -1; });
+	head["logWarn"_id].onClick([&body] { body.level = 3; });
+	head["logError"_id].onClick([&body] { body.level = 4; });
 
 	// 日志区：ChildRegion 原生描边 + 透明底，内边距统一；行内容由渲染回调自绘
-	auto& body = col["logBody"_id];
+
 	body.idname = "vocLogBody";
 	body.border = true;
 	body.flags = mk::winflags::NoBackground;
-	body.body = [this, &log, viewport = LogViewport{}](const Vec2&) mutable { draw_log_body(log, level_, follow_, viewport); };
+    body.body = [&body, &log](const Vec2&) { draw_log_body(log, body); };
 	setStretch(body, 1.0f);   // 日志区吃满剩余高度，标题行保持自然高
 }
 
@@ -191,28 +196,25 @@ void LogPage::refresh() {
 
 	auto& head = root["logCol"_id]["logHead"_id];
 	head.spacing = fs * 0.60f;
-	int warnings = 0;
-	int errors = 0;
-	for (const LogLine& line : log_->log_lines) {
-		if (line.level == 4) ++errors;
-		if (line.level == 3 || line.level == 4) ++warnings;
-	}
+    auto& body = root["logCol"_id]["logBody"_id];
+    body.sync(*log_);
+    const int warnings = body.warnings + body.errors, errors = body.errors;
 	// 副标题只放总行数；告警计数直接标在筛选按钮上，避免标题行被截断
 	head["logTitle"_id].subtitle = std::to_string(log_->log_lines.size()) + " 行 · 实时输出";
 	head["logAll"_id].label = "全部";
 	head["logWarn"_id].label = warnings > 0 ? "警告+ " + std::to_string(warnings) : "警告+";
 	head["logError"_id].label = errors > 0 ? "错误 " + std::to_string(errors) : "错误";
-	head["logAuto"_id].label = follow_ ? "自动滚动" : "手动滚动";
+	head["logAuto"_id].label = body.follow ? "自动滚动" : "手动滚动";
 
 	// 工具按钮统一轻量样式；筛选与「自动滚动」按当前态给出强调色反馈
-	style_toolbar_button(head["logAll"_id], fs, level_ == -1);
-	style_toolbar_button(head["logWarn"_id], fs, level_ == 3);
-	style_toolbar_button(head["logError"_id], fs, level_ == 4);
+	style_toolbar_button(head["logAll"_id], fs, body.level == -1);
+	style_toolbar_button(head["logWarn"_id], fs, body.level == 3);
+	style_toolbar_button(head["logError"_id], fs, body.level == 4);
 	style_toolbar_button(head["logCopy"_id], fs, false);
 	style_toolbar_button(head["logClear"_id], fs, false);
-	style_toolbar_button(head["logAuto"_id], fs, follow_);
+	style_toolbar_button(head["logAuto"_id], fs, body.follow);
 
-	auto& body = root["logCol"_id]["logBody"_id];
+
 	body.padding = Vec2{fs * 1.0f, fs * 0.80f};
 }
 

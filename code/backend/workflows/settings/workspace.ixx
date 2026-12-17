@@ -46,7 +46,7 @@ private:
     bool saving_ = false;
     tasks::Latest<ModelCatalog> model_job_;
     std::array<std::string, 14> model_paths_;
-    int encoder_ = -1, gsv_version_ = -1;
+    int encoder_ = -1, gsv_version_ = -1, rvc_f0_ = -1, rvc_device_ = -1;
     bool scanning_models_ = false;
     double next_model_scan_ = 0.0;
 };

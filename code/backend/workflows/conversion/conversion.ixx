@@ -2,6 +2,7 @@ export module voc.workflows.conversion;
 import std;
 export import voc.training.service;
 export import voc.workflows.catalog;
+export import voc.workflows.conversion.rvc_conversion_plan;
 export import voc.inference.service.rvc;
 export import voc.inference.service.rvc.model_tools;
 export import voc.workflows.controllers.rvc_model_tool;
@@ -136,39 +137,25 @@ struct RvcConversion {
     WorkspaceSettings& settings;
     OutputHistory& history;
     RvcConversion(WorkspaceSettings& prefs, OutputHistory& output)
-        : settings(prefs), history(output), tools(prefs.log, prefs.feedback) {}
+        : settings(prefs), history(output) {}
     ~RvcConversion() {
         rvc_runner.cancel();
-        rvc_separation.cancel();
     }
     RvcRunner rvc_runner;
     RvcState rvc;
-    std::string rvc_input;   // RVC 页输入音频或目录（运行期状态，不持久化）
-    std::vector<std::string> rvc_inputs;  // 从不同目录选取的批量文件
-    // 批量转换选项（页面勾选框写入；仅运行期状态，不持久化）
-    bool rvc_batch_recursive = false;
-    bool rvc_batch_overwrite = true;
-    RvcModelToolController tools;
-    SeparationJob rvc_separation;
-    RvcInputs inputs() const;
+    using Source = workflows::conversion::RvcConversionInputs;
+    RvcInputs inputs(const Source& source) const;
     RvcInputCheck validation;
-    bool available();
-    bool rvc_can_run() const;
-    bool start_rvc();
+    bool available(const Source& source);
+    bool rvc_can_run(const Source& source) const;
+    bool start_rvc(Source source);
     void cancel_rvc();
     void poll_rvc();
-    void request_rvc_speakers(std::string model);
-    std::optional<std::expected<RvcModelSpeakerInfo, std::string>> poll_rvc_speakers();
     void probe_rvc_output_formats();
     void notify(const auto& signal) {
         validation.notify(signal);
-        rvc_speakers_task_.set_completion_signal(signal);
         rvc_runner.set_completion_signal(signal);
-        tools.runner.set_completion_signal(signal);
     }
-
-private:
-    tasks::Latest<std::expected<RvcModelSpeakerInfo, std::string>> rvc_speakers_task_;
 };
 
 struct RvcTraining {

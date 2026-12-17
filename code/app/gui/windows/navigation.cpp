@@ -135,16 +135,20 @@ void Workbench::sync_navigation(float width, float height) {
     menu_open_ = menu_choice_.value_or(width >= 60.f);
     Monitor data{};
     const bool wide = width >= (menu_open_ ? 65.f : 57.f) && height >= 29.f;
-    catalog_ui::visit(book, current, [&](auto& page) {
+    PageStatus state;
+    if (!local_output) catalog_ui::visit(book, current, [&](auto& page) {
         if constexpr (requires { page.refresh(); }) page.refresh();
+        if constexpr (std::same_as<std::remove_cvref_t<decltype(page)>, ResultsPage>) page.sync_list(routed_ != current);
+        state = page.status();
         if constexpr (requires { page.monitor(); }) {
             if (wide) data = page.monitor();
         }
     });
-    if (local_output || current == screen::Results) {
-        auto& output = local_output ? module_output() : panel<ResultsPage>();
-        output.sync_list(routed_ != current);
+    if (local_output) {
+        module_output().sync_list(routed_ != current);
+        state = module_output().status();
     }
+    sync_status(width, std::move(state));
     routed_ = current;
     const auto nav = navigation_for(sidebar_page());
     // 模块输出只替换内容区。目录保留原来的选中项，窄屏收起目录时不占宽度。

@@ -112,26 +112,26 @@ ModelFileInfo dir_block(const std::string &dir, const char *display_name, bool r
     return info;
 }
 
-std::vector<ModelFileInfo> gsv_blocks(const AppConfig &cfg) {
-    auto encp = file_block_in(cfg.gsv_models, "encp.pt", "encp.pt（或完整分片）", true);
+std::vector<ModelFileInfo> gsv_blocks(const std::string& directory) {
+    auto encp = file_block_in(directory, "encp.pt", "encp.pt（或完整分片）", true);
     if (!encp.present) {
-        const bool split = path_exists(path_join(cfg.gsv_models, "encp_s1.pt")) &&
-                           path_exists(path_join(cfg.gsv_models, "encp_s2.pt")) &&
-                           path_exists(path_join(cfg.gsv_models, "encp_bridge.pt"));
+        const bool split = path_exists(path_join(directory, "encp_s1.pt")) &&
+                           path_exists(path_join(directory, "encp_s2.pt")) &&
+                           path_exists(path_join(directory, "encp_bridge.pt"));
         if (split) {
             encp.present = true;
             encp.name = "encp（s1 / s2 / bridge）";
         }
     }
     return {
-        file_block_in(cfg.gsv_models, "ssl.pt", "ssl.pt（HuBERT 语义）", true),
-        file_block_in(cfg.gsv_models, "bert.pt", "bert.pt（BERT 文本）", true),
-        file_block_in(cfg.gsv_models, "cfm.pt", "cfm.pt（扩散 CFM）", true),
-        file_block_in(cfg.gsv_models, "vocoder.pt", "vocoder.pt（声码器）", true),
-        file_block_in(cfg.gsv_models, "vq.pt", "vq.pt（VQ 语义）", true),
-        file_block_in(cfg.gsv_models, "refprep.pt", "refprep.pt（参考音处理）", true),
+        file_block_in(directory, "ssl.pt", "ssl.pt（HuBERT 语义）", true),
+        file_block_in(directory, "bert.pt", "bert.pt（BERT 文本）", true),
+        file_block_in(directory, "cfm.pt", "cfm.pt（扩散 CFM）", true),
+        file_block_in(directory, "vocoder.pt", "vocoder.pt（声码器）", true),
+        file_block_in(directory, "vq.pt", "vq.pt（VQ 语义）", true),
+        file_block_in(directory, "refprep.pt", "refprep.pt（参考音处理）", true),
         encp,
-        file_block_in(cfg.gsv_models, "t2s.pt", "t2s.pt（T2S 声学）", true),
+        file_block_in(directory, "t2s.pt", "t2s.pt（T2S 声学）", true),
     };
 }
 
@@ -171,10 +171,17 @@ std::string file_state(const std::string &path) {
     return ec ? std::string("存在") : (std::string("就绪 · ") + format_bytes(bytes));
 }
 } // namespace
+std::string missing_gsv_model(const std::string& directory) {
+    if (!is_directory(directory)) return directory.empty() ? "模型目录" : directory;
+    for (const auto& file : gsv_blocks(directory))
+        if (file.required && !file.present) return file.name;
+    return {};
+}
+
 ModelCatalog scan_models(const AppConfig &cfg) {
     ModelCatalog result;
     result.longcat = inspect_longcat(cfg);
-    result.gsv_blocks = gsv_blocks(cfg);
+    result.gsv_blocks = gsv_blocks(cfg.gsv_models);
     result.rvc_blocks = rvc_blocks(cfg);
     result.gsv_reference_exists = path_exists(cfg.gsv_ref_wav);
     result.gsv_ready = is_directory(cfg.gsv_models) && std::ranges::all_of(result.gsv_blocks,
@@ -184,7 +191,10 @@ ModelCatalog scan_models(const AppConfig &cfg) {
     if (cfg.gsv_version != result.automatic.gsv_version)
         result.automatic.gsv_models = AppConfig::auto_gsv_models(cfg.gsv_version);
     result.automatic.gsv_version = cfg.gsv_version;
+    result.train_graphs = AppConfig::auto_gsv_train_graphs();
+    result.funasr = AppConfig::auto_asr_dir("funasr");
     result.denoise = AppConfig::auto_denoise_model(cfg.gsv_root);
+    result.denoise_available = path_exists(result.denoise);
     for (const auto &path : {path_join(cfg.models_dir, "text_encoder.pt"),
                              path_join(cfg.models_dir, "vae_decoder.pt"), cfg.gsv_models, cfg.gsv_frontend,
                              cfg.gsv_uvr, result.denoise, cfg.whisper_model, cfg.vad_model, cfg.ctc_model,

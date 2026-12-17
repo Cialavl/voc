@@ -42,8 +42,8 @@ inline auto layout(auto& owner) {
             page("synthesis"_id, "语音工作台", customWidget("studio"_id,
                 [&] { return GsvPage{owner.prefs, owner.history, files, owner.annotation}; }))),
         pageGroup("rvc"_id, "RVC").pages(
-            page("conversion"_id, "变声工具", component("convert"_id, RvcPage{}).connect(owner.prefs, owner.history, files)),
-            page("realtime"_id, "实时变声", component("live"_id, RealtimePage{}).connect(owner.prefs, files)),
+            page("conversion"_id, "变声工具", component("convert"_id, RvcPage{owner.prefs, owner.history, files})),
+            page("realtime"_id, "实时变声", component("live"_id, RealtimePage{owner.prefs}).connect(files)),
             page("training"_id, "训练", component("train"_id, TrainPage{}).connect(owner.prefs, files))),
         pageGroup("workspace"_id, "工作区").pages(
             page("results"_id, "输出", customWidget("history"_id, [&] { return ResultsPage{owner.history}; })),

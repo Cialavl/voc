@@ -34,7 +34,7 @@ inline auto actionsUI() {
 inline auto formUI() {
     return column("prepareForm"_id).children(
         customWidget("title"_id, [] { return SectionTitle{}; }),
-        customWidget("input"_id, [] { return PathRow{}; }),
+        customWidget("input"_id, [] { return SuggestedPath{}; }),
         customWidget("audioRoot"_id, [] { return PathRow{}; }),
         customWidget("output"_id, [] { return PathRow{}; }),
         experimentUI(),
@@ -63,11 +63,7 @@ struct GsvPreparePanel {
     std::string latest_dataset();
 
 private:
-    void load_defaults();
-    Mk::EventSubscription ready_;
     voc::WorkspaceSettings& prefs_;
-    std::string input_, audio_root_, output_, models_, frontend_;
-    bool manual_input_ = false;
     int device_ = 0, workers_ = 2;
 
     std::unique_ptr<DataJob> job_ = std::make_unique<DataJob>();

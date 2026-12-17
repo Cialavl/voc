@@ -34,8 +34,8 @@ inline auto formUI() {
         row("minInterval"_id).children(label("label"_id, ""), inputInt("value"_id)),
         row("hop"_id).children(label("label"_id, ""), inputInt("value"_id)),
         row("maxSilence"_id).children(label("label"_id, ""), inputInt("value"_id)),
-        row("peak"_id).children(label("label"_id, ""), sliderF("value"_id)),
-        row("alpha"_id).children(label("label"_id, ""), sliderF("value"_id)),
+        row("peak"_id).children(label("label"_id, ""), widget<mk::SliderScalar<"value", double>>()),
+        row("alpha"_id).children(label("label"_id, ""), widget<mk::SliderScalar<"value", double>>()),
         workersRowUI(),
         actionsUI(),
         progressBar("sliceProgress"_id),
@@ -56,14 +56,8 @@ struct GsvSlicePanel {
 	void refresh(const Rect& rect);
 
 private:
-	void load_defaults();
-    Mk::EventSubscription ready_;
 	voc::WorkspaceSettings& prefs_;
-	std::string input_;
-	std::string output_;
 	gsv::train::SliceOptions options_;
-	float peak_ = 0.9f;
-	float alpha_ = 0.25f;
 
 	std::unique_ptr<DataJob> job_ = std::make_unique<DataJob>();
 

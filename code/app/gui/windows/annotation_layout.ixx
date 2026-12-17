@@ -1,6 +1,9 @@
 export module voc.gui.annotation_layout;
 import std;
 import mkui;
+import gsv.core;
+import voc.tasks.tasks;
+import voc.gui.annotation_playback;
 import voc.gui.components;
 import voc.gui.pages.gsv.gsv_i18n;
 
@@ -118,12 +121,60 @@ namespace annotation_ui {
 using namespace Mk::ui;
 
 // 只有波形和动态多行输入需要自定义绘制。其余控件由 MKUI 测量和排布。
+struct Preview {
+    gsv::core::DecodedAudio audio;
+    Peaks peaks;
+};
+
 struct Wave {
     mk::ChromeSlot chromeSlot{};
-    const Peaks* peaks{};
-    bool decoding{};
+    std::optional<Preview> clip;
+    annotation::Playback playback;
+    std::size_t cursor = 0;
+    bool decoding = false, autoplay = false;
+    tasks::Latest<Preview> decode;
     float fraction{};
     std::function<void(float)> seek;
+
+    void stop() {
+        if (auto pos = playback.position()) cursor = *pos;
+        playback.stop();
+        autoplay = false;
+        if (decoding) decode.cancel();
+        decoding = false;
+    }
+
+    void load(const std::filesystem::path& path) {
+        if (decoding) return;
+        decoding = true;
+        decode.submit([path](std::stop_token stop) {
+            Preview preview;
+            if (stop.stop_requested()) return preview;
+            preview.audio = gsv::core::decode_audio(path);
+            if (preview.audio.samples.empty() || preview.audio.sample_rate <= 0)
+                throw std::runtime_error(gsv_caption("此音频没有可用采样"));
+            if (!stop.stop_requested()) preview.peaks = compute_peaks(preview.audio.samples, 460);
+            return preview;
+        });
+    }
+
+    void reset() {
+        stop();
+        clip.reset();
+        fraction = 0.f;
+        cursor = 0;
+    }
+
+    void start() {
+        if (cursor >= clip->audio.samples.size()) cursor = 0;
+        playback.start(clip->audio, cursor);
+    }
+
+    void move_to(float position) {
+        playback.stop();
+        cursor = static_cast<std::size_t>(std::clamp<double>(position, 0., 1.) * clip->audio.samples.size());
+    }
+
     mk::Size hint(const mk::Size& space) const { return {space.w, mk::metrics::fontSize() * 5.f}; }
     mk::Policy policy() const { return {}; }
     void draw(const Rect& bounds) {
@@ -131,7 +182,7 @@ struct Wave {
         auto dl = Canvas::window();
         const float fs = mk::metrics::fontSize();
         dl.rectFilled(wave, rgba(pal().panel), fs * .44f);
-        if (!peaks) {
+        if (!clip) {
             text_center(dl, wave, gsv_caption(decoding ? "正在解码试听音频" : "试听后显示时长"),
                 rgba(pal().text_dim), fs * .85f);
             return;
@@ -140,7 +191,7 @@ struct Wave {
         const auto hit = mk::hitTest("##track", wave);
         if (hit.hovered) mk::setCursor(mk::Cursor::Hand);
         if (hit.active) seek((mk::metrics::mousePos().x - track.x) / std::max(1.f, track.w));
-        waveform(dl, track, *peaks, rgba(pal().accent), fraction);
+        waveform(dl, track, clip->peaks, rgba(pal().accent), fraction);
     }
 };
 

@@ -18,12 +18,22 @@ namespace voc::ui {
 
 using namespace Mk::wg2;
 
-std::string RvcPage::faq_text(const std::string& root) {
+std::string RvcFaq::faq_text(const std::string& root) {
 	auto faq = read_text_file(path_join(root, "docs/cn/faq.md"));
 	if (faq.empty()) faq = bundled_rvc_faq;
 	faq = std::regex_replace(faq, std::regex(R"(<br\s*/?>)"), "");
 	faq = std::regex_replace(faq, std::regex(R"((^|\n)##\s+)"), "$1");
 	return faq;
+}
+
+void RvcFaq::refresh() {
+    if (directory != settings.cfg.rvc_root) {
+        directory = settings.cfg.rvc_root;
+        read.submit([dir = *directory](std::stop_token) { return faq_text(dir); });
+    }
+    auto& text = root["rvcFaqScroll"_id]["rvcFaqText"_id];
+    if (auto result = read.poll())
+        text.text = result->first ? std::move(*result->first) : "无法加载常见问题";
 }
 
 } // namespace voc::ui

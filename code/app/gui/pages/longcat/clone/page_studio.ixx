@@ -2,6 +2,7 @@ export module voc.gui.pages.longcat.clone.page_studio;
 import std;
 export import voc.workflows.longcat;
 import mkui;
+import voc.tasks.tasks;
 export import voc.gui.components;
 
 export extern "C++" {
@@ -15,6 +16,33 @@ using Mk::ui::button;
 using Mk::ui::card;
 
 inline constexpr std::size_t script_capacity = 16384;
+
+struct ScriptEditor : mk::InputTextMultiline<"scriptEditInput", script_capacity> {
+    struct Import { std::string filename, original, text; };
+    tasks::Latest<Import> reader;
+    void open(const std::string& path, const std::string& original);
+    void receive(WorkspaceSettings& settings);
+
+    std::string summary;
+    int model_length = -1;
+};
+
+struct OutputName : mk::InputTextString<"outName"> {
+    std::optional<std::string> voice;
+    void sync(const LongCat& app) {
+        if (voice == app.settings.cfg.selected_voice) return;
+        voice = app.settings.cfg.selected_voice;
+        setText(app.suggested_out_name());
+    }
+};
+
+struct VoicePicker : mk::SearchCombo<"voicePicker"> {
+    int index = -1;
+    std::optional<std::size_t> revision;
+    std::string last_voice;
+    std::vector<std::string> recent, paths;
+    void refresh(const LongCat& app);
+};
 
 inline auto scriptHeadUI() {
     return row("scriptHead"_id).children(
@@ -36,7 +64,7 @@ inline auto scriptFootUI() {
 inline auto scriptColUI() {
     return column("scriptCol"_id).children(
         scriptHeadUI(),
-        widget<mk::InputTextMultiline<"scriptEditInput", script_capacity>>(),
+        widget<ScriptEditor>(),
         scroll("fullScript"_id, textWrapped("scriptContent"_id)),
         scriptFootUI());
 }
@@ -44,7 +72,7 @@ inline auto scriptColUI() {
 inline auto voiceHeadUI() {
     return row("voiceHead"_id).children(
         label("voiceHeadLabel"_id, "当前音色"),
-        widget<mk::SearchCombo<"voicePicker">>(),
+        widget<VoicePicker>(),
         button("refreshVoices"_id, "刷新"),
         button("previewVoice"_id, "试听"),
         button("gotoLibrary"_id, "音色库"));
@@ -109,14 +137,14 @@ inline auto paramsColUI() {
         row("methodRow"_id).children(button("methodApg"_id, "APG 推荐"), button("methodCfg"_id, "CFG 经典")),
         spacer("paramsGapC"_id),
         encoderHeadUI(),
-        combo("encoder"_id),
+        widget<Choice<"encoder">>(),
         spacer("paramsFill"_id));
 }
 
 inline auto outputColUI() {
     return column("outputCol"_id).children(
         customWidget("outputTitle"_id, [] { return SectionTitle{}; }),
-        inputTextString("outName"_id),
+        widget<OutputName>(),
         ellipsisLabel("outPath"_id),
         spacer("outputFill"_id));
 }
@@ -216,25 +244,30 @@ struct StudioPage {
     StudioPage(WorkspaceSettings& prefs, VoiceCatalog& voices, OutputHistory& history, DialogService& files)
         : synthesis(prefs, voices, history), dialogs(files) {}
 
-    void notify(const auto& signal) { synthesis.notify(signal); }
+    studio_ui::ScriptEditor& script() {
+        return root["studioLeft"_id]["scriptCard"_id]["scriptCol"_id]["scriptEditInput"_id];
+    }
+    void open_script(const std::string& path) { script().open(path, synthesis.settings.cfg.script); }
+    void notify(const auto& signal) {
+        synthesis.notify(signal);
+        script().reader.set_completion_signal(signal);
+    }
     void poll(bool completed) {
         if (!completed && !synthesis.engine.loading() && !synthesis.run.active() && !synthesis.runner.busy()) return;
+        if (completed) script().receive(synthesis.settings);
         const float load = synthesis.engine.progress;
         synthesis.poll();
         invalidate_progress(load, progress.value);
     }
-    void load_defaults() { synthesis.out_name = synthesis.suggested_out_name(); }
+    bool generate() {
+        auto& name = root["studioRight"_id]["studioControls"_id]["outputTab"_id]["outputScroll"_id]
+                         ["outputCard"_id]["outputCol"_id]["outName"_id];
+        name.sync(synthesis);
+        return synthesis.start_run(name.text.get());
+    }
     decltype(auto) operator[](auto key) & { return root[key]; }
 
 	std::function<void()> onLibrary, onResults;
-	// Combo 的绑定值（shadow）：只有用户在下拉里真正改动才回写 app.settings.cfg.encoder 并 invalidate_engine，
-	// 避免 app 内部回退编码器（如 mean 文件缺失时）被误判成用户修改。
-	int encoder_index = 0;
-	int voice_index = -1;
-	std::size_t voice_revision = 0;
-	std::string last_voice;
-	std::vector<std::string> recent_voices, voice_dirs;
-
     std::function<void()> onModelSettings;
     int compact_view = 0;
 

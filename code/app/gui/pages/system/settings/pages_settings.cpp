@@ -91,12 +91,6 @@ std::string model_path_text(const std::string& current, const std::string& auto_
 void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
     studio_ = &studio;
     gsv_ = &gsv;
-	// 数值镜像初始化（cfg 是 double，控件要 float/int）
-	scale_percent = prefs.cfg.font_scale * 100.0f;
-	min_conf = static_cast<float>(prefs.cfg.min_confidence * 100.0);
-	vad_pad = static_cast<float>(prefs.cfg.vad_padding);
-	vad_gap = static_cast<float>(prefs.cfg.vad_min_gap);
-	vad_min = static_cast<float>(prefs.cfg.vad_min_speech);
 
 	root.marginX = 0.0f;
 	root.marginY = 0.0f;
@@ -255,7 +249,24 @@ void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
 		});
 		auto& summary = col["summary"_id];
 		setStretch(summary["statusGrow"_id], 1.f);
-		summary["details"_id].onClick([this] { expanded[business] = !expanded[business]; });
+		auto& details = summary["details"_id];
+		details.onClick([this, &details] { details.expanded[business] = !details.expanded[business]; });
+		col["deviceMain"_id]["deviceChoice"_id].onChange = [this](int device) {
+			switch (business) {
+			case Synthesis: prefs.cfg.gsv_device = device; break;
+			case Conversion: prefs.cfg.rvc_device = device; break;
+			case Recognition: prefs.cfg.asr_gpu = device != 0; break;
+			case Enhancement: prefs.cfg.uvr_device = device; break;
+			default: return;
+			}
+			prefs.dirty_settings = true;
+		};
+		col["deviceExtra"_id]["deviceChoice"_id].onChange = [this](int device) {
+			if (business == Conversion) prefs.cfg.rvc_train_device = device;
+			else if (business == Enhancement) prefs.cfg.denoise_device = device;
+			else return;
+			prefs.dirty_settings = true;
+		};
 		col["modelsBar"_id].fractionFn = [this] { return studio_->engine.progress; };
 		auto& actions = col["modelsActions"_id];
 		setStretch(actions["actionGrow"_id], 1.f);
@@ -311,7 +322,8 @@ void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
 			row.onOpen = [this, field] { open_path(prefs.log, prefs.feedback, prefs.cfg.*field); };
 			row.onBrowse = [this, field, filter, toast_text, label] {
 				dialogs.pick_file([this, field, toast_text](const std::string& path) {
-					if (path.empty()) return;
+					if (path.empty() || prefs.cfg.*field == path) return;
+                    if (field == &AppConfig::rvc_model) prefs.cfg.rvc_index.clear();
 					prefs.cfg.*field = path;
 					prefs.dirty_settings = true;
 					prefs.feedback.toast(std::string(toast_text) + "；记得保存设置");
@@ -419,13 +431,11 @@ void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
 		auto& conf = col["sliceConf"_id];
 		conf.name = "";
 		conf.hideValue = true;
-		conf.value = &min_conf;
-		conf.mn = 0.0f;
-		conf.mx = 100.0f;
-		conf.format = "%.0f%%";
-		conf.onChange = [this](float v) {
-			min_conf = v;
-			prefs.cfg.min_confidence = static_cast<double>(v) / 100.0;
+		conf.value = &prefs.cfg.min_confidence;
+		conf.mn = 0.;
+		conf.mx = 1.;
+		conf.format = "%.2f";
+		conf.onChange = [this](double) {
 			prefs.cfg.slice_preset = "custom";
 			prefs.dirty_settings = true;
 		};
@@ -487,38 +497,32 @@ void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
 		advCol["vadLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		auto& vadRow = advCol["vadRow"_id];
 		auto& pad = vadRow["vadPad"_id];
-		pad.value = &vad_pad;
+		pad.value = &prefs.cfg.vad_padding;
 		pad.speed = 0.005f;
 		pad.mn = 0.0f;
 		pad.mx = 0.20f;
 		pad.format = "留白 %.2f";
-		pad.onChange = [this](float v) {
-			vad_pad = v;
-			prefs.cfg.vad_padding = v;
+		pad.onChange = [this](double) {
 			prefs.cfg.vad_preset = "custom";
 			prefs.dirty_settings = true;
 		};
 		auto& gap = vadRow["vadGap"_id];
-		gap.value = &vad_gap;
+		gap.value = &prefs.cfg.vad_min_gap;
 		gap.speed = 0.005f;
 		gap.mn = 0.0f;
 		gap.mx = 1.0f;
 		gap.format = "合并 %.2f";
-		gap.onChange = [this](float v) {
-			vad_gap = v;
-			prefs.cfg.vad_min_gap = v;
+		gap.onChange = [this](double) {
 			prefs.cfg.vad_preset = "custom";
 			prefs.dirty_settings = true;
 		};
 		auto& minSpeech = vadRow["vadMin"_id];
-		minSpeech.value = &vad_min;
+		minSpeech.value = &prefs.cfg.vad_min_speech;
 		minSpeech.speed = 0.005f;
 		minSpeech.mn = 0.05f;
 		minSpeech.mx = 1.0f;
 		minSpeech.format = "最短 %.2f";
-		minSpeech.onChange = [this](float v) {
-			vad_min = v;
-			prefs.cfg.vad_min_speech = v;
+		minSpeech.onChange = [this](double) {
 			prefs.cfg.vad_preset = "custom";
 			prefs.dirty_settings = true;
 		};
@@ -576,14 +580,12 @@ void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
 
 		col["scaleInfo"_id].key = "界面缩放";
 		auto& slider = col["scale"_id];
-		slider.value = &scale_percent;
-		slider.mn = 85.0f;
-		slider.mx = 130.0f;
-		slider.format = "%.0f%%";
+		slider.value = &prefs.cfg.font_scale;
+		slider.mn = 0.85f;
+		slider.mx = 1.30f;
+		slider.format = "%.2f";
 		slider.hideValue = true;
-		slider.onChange = [this](float percent) {
-			scale_percent = percent;
-			prefs.cfg.font_scale = percent / 100.0f;
+		slider.onChange = [this](float) {
             prefs.dirty_settings = true;
 		};
 		col["scaleHint"_id].textColor = mk::ColorSlot::TextDisabled;
@@ -775,12 +777,12 @@ void SettingsPage::draw(const Rect& r) {
 	setVisible(fixed, clone);
 	fixed.key = "推理设备";
 	fixed.value = "CPU（固定）";
-	const auto device = [&](auto& row, const char* text, int& value, const char* const* items, int count) {
+	const auto device = [&](auto& row, const char* text, int value, const char* const* items, int count) {
 		row["deviceLabel"_id].text = text;
 		setStretch(row["deviceFill"_id], 1.f);
 		auto& combo = row["deviceChoice"_id];
 		setSizeOverrides(combo, {.fixedWEm = 10.f});
-		combo.current = &value;
+		combo.index = value;
 		combo.items = items;
 		combo.count = count;
 		setEnabled(combo, can_edit);
@@ -789,18 +791,15 @@ void SettingsPage::draw(const Rect& r) {
 	auto& extra = col["deviceExtra"_id];
 	setVisible(main, !clone);
 	setVisible(extra, rvc || enhance);
-	primary_device = gsv ? cfg.gsv_device : rvc ? cfg.rvc_device : asr ? int(cfg.asr_gpu) : cfg.uvr_device;
-	secondary_device = rvc ? cfg.rvc_train_device : cfg.denoise_device;
-	const int before = primary_device, extra_before = secondary_device;
-	if (gsv) device(main, "合成设备", primary_device, kDevice, 2);
+	if (gsv) device(main, "合成设备", cfg.gsv_device, kDevice, 2);
 	if (rvc) {
-		device(main, "变声设备", primary_device, kDevice, 4);
-		device(extra, "训练设备", secondary_device, kTrainDevice, 3);
+		device(main, "变声设备", cfg.rvc_device, kDevice, 4);
+		device(extra, "训练设备", cfg.rvc_train_device, kTrainDevice, 3);
 	}
-	if (asr) device(main, "Whisper 设备", primary_device, kAsrDevice, 2);
+	if (asr) device(main, "Whisper 设备", cfg.asr_gpu, kAsrDevice, 2);
 	if (enhance) {
-		device(main, "UVR5 人声分离", primary_device, kDevice, 3);
-		device(extra, "FRCRN 降噪", secondary_device, kDevice, 3);
+		device(main, "UVR5 人声分离", cfg.uvr_device, kDevice, 3);
+		device(extra, "FRCRN 降噪", cfg.denoise_device, kDevice, 3);
 	}
 
 	// 文件、总状态和加载条件共享后台扫描结果，不在绘制时读取磁盘。
@@ -850,20 +849,17 @@ void SettingsPage::draw(const Rect& r) {
 	const bool scanning = catalog.path_state.empty();
 	if (clone) missing = !model.ready;
 	if (gsv) missing = !catalog.gsv_ready;
-	if (!scanning) {
-		if (missing && !had_issues[group]) expanded[group] = true;
-		had_issues[group] = missing;
-	}
 	auto& summary = col["summary"_id];
+	auto& details = summary["details"_id];
+	if (!scanning) details.update(group, missing);
 	auto& status = summary["status"_id];
 	status.text = scanning ? "正在检查模型…" : missing ? "部分模型文件需要检查" :
 		clone ? "4 个必需文件及 DiT 包就绪" : gsv ? "合成模型文件齐全" :
 		rvc ? "基础变声文件齐全" : "已找到模型路径";
 	set_text_color(status, scanning ? p.text_dim : missing ? p.warning : p.success);
-	auto& details = summary["details"_id];
-	details.label = expanded[group] ? "收起明细" : "展开明细";
+	details.label = details.expanded[group] ? "收起明细" : "展开明细";
 	apply_button_style(details, style_ghost(p, fs), fs);
-	setVisible(files, !scanning && expanded[group]);
+	setVisible(files, !scanning && details.expanded[group]);
 	auto& hint = col["hint"_id];
 	set_text_color(hint, p.text_muted);
 	if (clone) {
@@ -905,14 +901,11 @@ void SettingsPage::draw(const Rect& r) {
 		sliceCol["slicePresetHint"_id].text = std::string("当前：")
 			+ (prefs.cfg.slice_preset == "custom" ? "自定义" : AppConfig::slice_preset_label(prefs.cfg.slice_preset));
 
-		min_conf = static_cast<float>(prefs.cfg.min_confidence * 100.0);
+		const auto min_conf = static_cast<float>(prefs.cfg.min_confidence * 100.0);
 		auto& confHead = sliceCol["confHead"_id];
 		confHead["confValue"_id].text = std::to_string(static_cast<int>(min_conf + 0.5f)) + "%";
 		set_text_color(confHead["confValue"_id], p.accent);
 
-		vad_pad = static_cast<float>(prefs.cfg.vad_padding);
-		vad_gap = static_cast<float>(prefs.cfg.vad_min_gap);
-		vad_min = static_cast<float>(prefs.cfg.vad_min_speech);
 		sliceCol["sliceToggles"_id].spacing = fs * 0.9f;
 		auto& advCol = sliceCol["sliceAdvanced"_id]["sliceAdvancedCol"_id];
 		advCol.spacing = fs * kFormGapEm;
@@ -935,7 +928,7 @@ void SettingsPage::draw(const Rect& r) {
 		apply_button_style(themeRow["themeDark"_id], style_toggle(p, fs, !prefs.cfg.light_theme), fs);
 		apply_button_style(themeRow["themeLight"_id], style_toggle(p, fs, prefs.cfg.light_theme), fs);
 
-		scale_percent = prefs.cfg.font_scale * 100.0f;
+		const float scale_percent = prefs.cfg.font_scale * 100.0f;
 		char buf[32];
 		std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(scale_percent + 0.5f));
 		lookCol["scaleInfo"_id].value = buf;
@@ -943,20 +936,6 @@ void SettingsPage::draw(const Rect& r) {
 
 	layout(root, r);
 
-	// Combo 将选择写入绑定值。只在用户改变选择时回写，避免跨页覆盖。
-	if (business != group) return;
-	if (primary_device != before) {
-		if (gsv) prefs.cfg.gsv_device = primary_device;
-		else if (rvc) prefs.cfg.rvc_device = primary_device;
-		else if (asr) prefs.cfg.asr_gpu = primary_device != 0;
-		else if (enhance) prefs.cfg.uvr_device = primary_device;
-		prefs.dirty_settings = true;
-	}
-	if (secondary_device != extra_before) {
-		if (rvc) prefs.cfg.rvc_train_device = secondary_device;
-		else if (enhance) prefs.cfg.denoise_device = secondary_device;
-		prefs.dirty_settings = true;
-	}
 }
 
 } // namespace voc::ui

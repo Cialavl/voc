@@ -27,8 +27,17 @@ inline auto headUI() {
         button("logAuto"_id, "自动滚动"));
 }
 
+struct LogViewer : mk::ChildRegion<"logBody"> {
+    struct Viewport { std::size_t count{}; double last_time{}; bool following{}; } viewport;
+    std::vector<std::size_t> rows;
+    int level = -1, shown_level = -1, warnings = 0, errors = 0;
+    bool follow = true;
+    std::optional<std::uint64_t> revision;
+    void sync(const AppLog& log);
+};
+
 inline auto layout() {
-    return card("logCard"_id).child(column("logCol"_id).children(headUI(), childRegion("logBody"_id)));
+    return card("logCard"_id).child(column("logCol"_id).children(headUI(), widget<LogViewer>()));
 }
 
 } // namespace log_ui
@@ -44,8 +53,6 @@ struct LogPage {
 
 private:
     AppLog* log_{};
-    int level_ = -1;
-    bool follow_ = true;
 };
 
 } // namespace voc::ui

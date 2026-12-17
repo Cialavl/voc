@@ -19,7 +19,7 @@ int run_realtime_check() {
 }
 
 void StartupHooks::poll_editor(SliceWorkbenchPage& editor) {
-    if (editor.scanning_roles || editor.scanning_presets) return;
+    if (editor.roles().scanning || editor.presets().scanning) return;
     if (startup_pending) {
         startup_pending = false;
         if (auto path = env_utf8("VOC_SLICE_WORKBENCH_JSON"); !path.empty()) editor.import_cuts(path);
@@ -44,7 +44,7 @@ void StartupHooks::poll_editor(SliceWorkbenchPage& editor) {
     auto output = env_utf8("VOC_SLICE_WORKBENCH_EXPORT_DIR");
     if (voices.empty() && output.empty()) return;
     checking_export = true;
-    check_export.emplace().submit([snapshot = editor.project, role = editor.character, voices, output](std::stop_token stop) {
+    check_export.emplace().submit([snapshot = editor.project, role = editor.roles().character(), voices, output](std::stop_token stop) {
         int written = 0;
         std::string error;
         if (!voices.empty() && !snapshot.export_voice_pack(voices, role, written, error)) return false;
@@ -83,25 +83,31 @@ void StartupHooks::select_start_page(Workbench& app) {
 }
 
 void StartupHooks::apply(Workbench& app) {
+    run_initial_result_checks_ = !env_utf8("VOC_GUI_SELECT_RESULT").empty() || !env_utf8("VOC_GUI_PLAY_RESULT").empty();
+    startup_pending = !env_utf8("VOC_SLICE_WORKBENCH_JSON").empty() || !env_utf8("VOC_SLICE_WORKBENCH_IMPORT_SLICES").empty();
+    export_requested = env_utf8("VOC_SLICE_WORKBENCH_VOICES_DIR").empty() && env_utf8("VOC_SLICE_WORKBENCH_EXPORT_DIR").empty();
     analysis_requested = !env_utf8("VOC_SLICE_WORKBENCH_AUTORUN").empty();
     auto& editor = app.panel<SliceWorkbenchPage>();
-    if (auto value = env_utf8("VOC_SLICE_WORKBENCH_RAW"); !value.empty()) editor.raw_dir = value;
-    if (auto value = env_utf8("VOC_SLICE_WORKBENCH_OUT"); !value.empty()) editor.output_dir = value;
+    if (auto value = env_utf8("VOC_SLICE_WORKBENCH_RAW"); !value.empty()) editor.fields()["swRaw"_id].override_path = value;
+    if (auto value = env_utf8("VOC_SLICE_WORKBENCH_OUT"); !value.empty()) editor.fields()["swOutput"_id].override_path = value;
     if (auto value = env_utf8("VOC_SLICE_WORKBENCH_FORCE_ASR"); !value.empty() && value != "0") editor.force_asr = true;
-    if (auto value = env_utf8("VOC_SLICE_WORKBENCH_UVR"); !value.empty() && value != "0") editor.use_uvr = true;
-    if (auto value = env_utf8("VOC_SLICE_WORKBENCH_DENOISE"); !value.empty() && value != "0") editor.use_denoise = true;
+    if (auto value = env_utf8("VOC_SLICE_WORKBENCH_UVR"); !value.empty() && value != "0") editor.preprocessing().use_uvr = true;
+    if (auto value = env_utf8("VOC_SLICE_WORKBENCH_DENOISE"); !value.empty() && value != "0") editor.preprocessing().use_denoise = true;
 
     // RVC 变声页的自动化钩子（与 VOC_GUI_AUTORUN 同思路，便于无人工 GUI 冒烟）
-    if (const std::string input = env_utf8("VOC_RVC_INPUT"); !input.empty())
-        app.panel<RvcPage>().service().rvc_input = input;
+    auto& source = app.panel<RvcPage>().input();
+    if (const auto input = env_utf8("VOC_RVC_INPUT"); !input.empty()) {
+        source.batch_mode = is_directory(input);
+        source.active().input = input;
+    }
     if (const std::string files = env_utf8("VOC_RVC_INPUTS"); !files.empty()) {
         std::istringstream lines(files);
         for (std::string path; std::getline(lines, path);) {
             if (!path.empty())
-                app.panel<RvcPage>().service().rvc_inputs.push_back(std::move(path));
+                source.batch.selected_files.push_back(std::move(path));
         }
-        if (!app.panel<RvcPage>().service().rvc_inputs.empty())
-            app.panel<RvcPage>().service().rvc_input.clear();
+        if (!source.batch.selected_files.empty())
+            source.batch_mode = true;
     }
     if (!env_utf8("VOC_RVC_AUTORUN").empty()) {
         pending_rvc_autorun = true;
@@ -109,9 +115,9 @@ void StartupHooks::apply(Workbench& app) {
     }
     // 目录批量冒烟钩子：VOC_RVC_INPUT 指向目录时走批量（VOC_RVC_RECURSIVE / VOC_RVC_OVERWRITE 控制选项）
     if (!env_utf8("VOC_RVC_RECURSIVE").empty())
-        app.panel<RvcPage>().service().rvc_batch_recursive = true;
+        source.batch.recursive = true;
     if (const auto overwrite = env_utf8("VOC_RVC_OVERWRITE"); !overwrite.empty())
-        app.panel<RvcPage>().service().rvc_batch_overwrite = overwrite != "0";
+        source.batch.overwrite = overwrite != "0";
     // 推理进阶参数冒烟钩子（仅测试用；正常使用走 settings.ini 持久化值）
     if (const std::string value = env_utf8("VOC_RVC_SEED"); !value.empty())
         app.prefs.cfg.rvc_seed = std::atoi(value.c_str());
@@ -249,14 +255,14 @@ void StartupHooks::apply(Workbench& app) {
     }
 }
 
-void StartupHooks::poll(Workbench& app, std::string_view results_filter) {
+void StartupHooks::poll(Workbench& app) {
     if (run_initial_result_checks_ && !app.history.initial_results_loading()) {
         run_initial_result_checks_ = false;
         auto& output = app.panel<ResultsPage>();
         // 冒烟钩子：VOC_GUI_SELECT_RESULT=1 选中第一条输出；也可填文件名片段，选中匹配项
         if (const std::string pick = env_utf8("VOC_GUI_SELECT_RESULT"); !pick.empty()) {
             const auto matches_filter = [&](const ResultItem &item) {
-                return results_filter.empty() || item.module == results_filter;
+                return output.filter.empty() || item.module == output.filter;
             };
             const ResultItem *target = nullptr;
             if (pick != "1") {
@@ -291,7 +297,8 @@ void StartupHooks::poll(Workbench& app, std::string_view results_filter) {
         }
     }
     auto& studio = app.panel<StudioPage>().synthesis;
-    auto& conversion = app.panel<RvcPage>().service();
+    auto& conversion = app.panel<RvcPage>().conversion();
+    const auto& source = app.panel<RvcPage>().input().active();
     auto& live = app.panel<RealtimePage>().service();
     auto& training = app.panel<TrainPage>().service();
     auto& synthesis = app.panel<GsvPage>().synthesis;
@@ -304,23 +311,23 @@ void StartupHooks::poll(Workbench& app, std::string_view results_filter) {
     }
     if (pending_autorun && studio.engine.ready() && !studio.run.active()) {
         pending_autorun = false;
-        studio.start_run();
+        app.panel<StudioPage>().generate();
     }
     // 冒烟钩子：RVC 参数齐备后自动转换一次
-    if (pending_rvc_autorun && !conversion.rvc.running && conversion.rvc_can_run()) {
+    if (pending_rvc_autorun && !conversion.rvc.running && conversion.rvc_can_run(source)) {
         pending_rvc_autorun = false;
-        conversion.start_rvc();
+        conversion.start_rvc(source);
     } else if (pending_rvc_autorun && !conversion.rvc.running) {
         pending_rvc_autorun = false;
         app.prefs.log.log_ui("RVC 冒烟钩子：参数不齐，未启动转换", 4);
-        app.prefs.log.log_ui("  input=" + conversion.rvc_input + " exists=" + (path_exists(conversion.rvc_input) ? "1" : "0"), 4);
+        app.prefs.log.log_ui("  input=" + source.input + " exists=" + (path_exists(source.input) ? "1" : "0"), 4);
         app.prefs.log.log_ui("  root=" + app.prefs.cfg.rvc_root + " dir=" + (is_directory(app.prefs.cfg.rvc_root) ? "1" : "0"), 4);
         app.prefs.log.log_ui("  model=" + app.prefs.cfg.rvc_model + " exists=" + (path_exists(app.prefs.cfg.rvc_model) ? "1" : "0"), 4);
         app.prefs.log.log_ui("  index=" + app.prefs.cfg.rvc_index + " rate=" + std::to_string(app.prefs.cfg.rvc_index_rate), 4);
         app.prefs.feedback.toast("RVC 冒烟钩子：参数不齐，未启动转换");
     }
     // 冒烟钩子：RVC 模型工具（merge / extract-small）——仅供自动化验证，正常使用不设置
-    if (!pending_rvc_tool_autorun.empty() && !conversion.tools.runner.busy()) {
+    if (!pending_rvc_tool_autorun.empty() && !app.panel<RvcPage>().tools().runner.busy()) {
         const std::string tool = pending_rvc_tool_autorun;
         pending_rvc_tool_autorun.clear();
         RvcModelToolOptions options;
@@ -341,7 +348,7 @@ void StartupHooks::poll(Workbench& app, std::string_view results_filter) {
             options.f0 = std::atoi(f0.c_str());
         options.force = !env_utf8("VOC_RVC_TOOL_FORCE").empty();
         app.prefs.log.log_ui("RVC 模型工具冒烟钩子：kind=" + tool, 1);
-        if (!conversion.tools.start_rvc_model_tool(std::move(options))) {
+        if (!app.panel<RvcPage>().tools().start_rvc_model_tool(std::move(options))) {
             app.prefs.log.log_ui("RVC 模型工具冒烟钩子：未启动（参数不齐或输出已存在）", 4);
         }
     }

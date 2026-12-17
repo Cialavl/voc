@@ -12,6 +12,24 @@ export extern "C++" {
 
 namespace voc::ui {
 
+struct EnhancementInput : PathRow {
+    std::vector<std::string> separation, denoise;
+    auto& paths(bool uvr) { return uvr ? separation : denoise; }
+};
+
+struct EnhancementPresets : mk::SearchCombo<"preset"> {
+    using Scan = tasks::Latest<std::vector<gsv::train::UvrPreset>>;
+    std::unique_ptr<Scan> scan = std::make_unique<Scan>();
+    std::optional<std::string> submitted, scanned;
+    std::vector<gsv::train::UvrPreset> presets;
+    std::string error;
+    int index = 0;
+
+    void refresh(const std::string& directory, bool manual);
+    void cancel();
+    const gsv::train::UvrPreset* current() const;
+};
+
 namespace gsv_enhance_ui {
 using namespace Mk::ui;
 using Mk::ui::button;
@@ -20,7 +38,7 @@ using Mk::ui::card;
 inline auto modelsUI() {
     return row("enhanceModels"_id).children(
         label("presetLabel"_id, gsv_caption("模型预设")),
-        combo("preset"_id),
+        widget<EnhancementPresets>(),
         button("refresh"_id, gsv_caption("刷新", "刷新模型路径")));
 }
 
@@ -53,7 +71,7 @@ inline auto actionsUI() {
 inline auto formUI() {
     return column("enhanceForm"_id).children(
         customWidget("title"_id, [] { return SectionTitle{}; }),
-        customWidget("input"_id, [] { return PathRow{}; }),
+        customWidget("input"_id, [] { return EnhancementInput{}; }),
         customWidget("modelsDirectory"_id, [] { return PathRow{}; }),
         modelsUI(),
         customWidget("uvrWeight"_id, [] { return PathRow{}; }),
@@ -77,7 +95,6 @@ inline auto layout() {
 } // namespace gsv_enhance_ui
 
 struct GsvEnhancePanel {
-	using PresetScan = tasks::Latest<std::vector<gsv::train::UvrPreset>>;
     explicit GsvEnhancePanel(voc::WorkspaceSettings& app) : prefs_(app) {}
     Mk::View<GsvEnhancePanel> ui;
     auto layout() { return gsv_enhance_ui::layout(); }
@@ -86,28 +103,12 @@ struct GsvEnhancePanel {
 	void leave_presets();
 
 private:
-	void load_defaults();
-    Mk::EventSubscription ready_;
 	voc::WorkspaceSettings& prefs_;
 	bool uvr_ = true;
-	std::vector<std::string> uvr_inputs_, denoise_inputs_;
-	std::string models_dir_, project_root_, project_uvr_, uvr_weight_, config_, denoise_weight_;
-	std::optional<std::string> submitted_dir_, scanned_dir_;
-	std::string vocal_dir_, instrument_dir_, denoise_dir_;
-	std::vector<gsv::train::UvrPreset> presets_;
-	std::vector<std::string> preset_labels_;
-	std::vector<const char*> preset_names_;
-	std::string preset_error_;
-	int preset_ = 0, uvr_device_ = 0, denoise_device_ = 0, format_ = 0, aggression_ = 10, bitrate_ = 192;
-	bool scan_pending_ = true;
+	int uvr_device_ = 0, denoise_device_ = 0, format_ = 0, aggression_ = 10, bitrate_ = 192;
 	bool write_vocal_ = true, write_instrument_ = true;
 
 	std::unique_ptr<DataJob> job_ = std::make_unique<DataJob>();
-	std::unique_ptr<PresetScan> preset_scan_ = std::make_unique<PresetScan>();
-
-	void refresh_presets();
-	void poll_presets();
-	const gsv::train::UvrPreset* selected_preset() const;
 	void start();
 	void cancel();
 };

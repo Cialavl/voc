@@ -17,7 +17,15 @@ public:
     void apply(Workbench& app);
     void poll_editor(SliceWorkbenchPage& editor);
     void select_start_page(Workbench& app);
-    void poll(Workbench& app, std::string_view results_filter);
+    bool pending() const {
+        return run_initial_result_checks_ || pending_autorun || pending_gsv_autorun || gsv_autorun_remaining > 0 ||
+               pending_realtime_autorun || pending_rvc_autorun || !pending_rvc_tool_autorun.empty() ||
+               !rvc_train_autorun_stages.empty();
+    }
+    bool editor_pending() const {
+        return startup_pending || checking_export || !export_requested || (analysis_requested && !autorun_started);
+    }
+    void poll(Workbench& app);
 
 private:
     bool startup_pending = true;

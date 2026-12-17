@@ -34,6 +34,8 @@ public:
 	void log_ui(std::string text, int level = 0);
 
 	std::deque<LogLine> log_lines;
+    std::uint64_t revision = 0;
+    void clear() { log_lines.clear(); ++revision; }
 
 private:
 	Clock clock_ = nullptr;

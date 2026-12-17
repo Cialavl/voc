@@ -43,9 +43,11 @@ std::optional<std::int64_t> read_position(std::string_view text) {
 
 
 void SliceWorkbenchPage::load_defaults() {
-    if (raw_dir.empty()) raw_dir = workshop.settings.cfg.raw_dir;
-    if (output_dir.empty()) output_dir = path_join(workshop.settings.cfg.output_dir, "longcat/slices");
-    denoise_weight = AppConfig::auto_denoise_model(workshop.settings.cfg.gsv_root);
+    // 工程打开后固定输入和输出。设置页改动不应让进行中的任务切换目录。
+    auto& raw = fields()["swRaw"_id];
+    auto& output = fields()["swOutput"_id];
+    if (!raw.override_path) raw.override_path = workshop.settings.cfg.raw_dir;
+    if (!output.override_path) output.override_path = path_join(workshop.settings.cfg.output_dir, "longcat/slices");
     rescan_characters();
 }
 
@@ -60,37 +62,30 @@ void SliceWorkbenchPage::init() {
     auto& raw = controls["swRaw"_id];
     raw.label = "原始素材目录";
     raw.compact = true;
-    raw.valueFn = [this] { return raw_dir.empty() ? std::string("（未设置）") : raw_dir; };
     raw.showOpen = false;
-    raw.onBrowse = [this] {
-        dialogs.pick_folder([this](const std::string& path) {
-            if (path.empty()) return;
-            raw_dir = path;
-            rescan_characters();
-            character.clear();
-            character_index = 0;
-            // 只切换目录/角色列表，不解码音频、不生成频谱；等用户点“分析”时再载入。
+    raw.onBrowse = [this, &raw] {
+        dialogs.pick_folder([this, &raw](const std::string& path) {
+            if (path.empty() || path == raw.path()) return;
+            raw.override_path = path;
             clear_loaded_audio();
+            rescan_characters();
         }, "选择原始素材目录");
     };
 
     auto& output = controls["swOutput"_id];
-    output.label = "输出目录";
     output.compact = true;
-    output.valueFn = [this] { return output_dir.empty() ? std::string("（未设置）") : output_dir; };
-    output.showOpen = false;
-    output.onBrowse = [this] {
-        dialogs.pick_folder([this](const std::string& path) {
-            if (path.empty()) return;
-            output_dir = path;
-        }, "选择切片输出目录");
-    };
+    output.folder(dialogs, workshop.settings.log, workshop.settings.feedback, "输出目录", false);
 
     auto& role_row = controls["swRoleRow"_id];
     role_row["swRoleLabel"_id].textColor = mk::ColorSlot::TextDisabled;
     auto& role = role_row["swRole"_id];
-    role.name = "";
-    role.current = &character_index;
+    role.name = "##role";
+    role.selected = &role.index;
+    role.onChange = [this, &role](int) {
+        if (project.character == role.character()) return;
+        clear_loaded_audio();
+        load_script();
+    };
     setStretch(role, 1.0f);
     auto& force = role_row["swForceAsr"_id];
     auto& reload = role_row["swReloadScript"_id];
@@ -102,34 +97,29 @@ void SliceWorkbenchPage::init() {
     pre_row["swPreLabel"_id].textColor = mk::ColorSlot::TextDisabled;
     auto& uvr_box = pre_row["swUvr"_id];
     uvr_box.name = "人声分离（UVR）";
-    uvr_box.checked = &use_uvr;
+    uvr_box.checked = &preprocessing().use_uvr;
     auto& denoise_box = pre_row["swDenoise"_id];
     denoise_box.name = "降噪（FRCRN）";
-    denoise_box.checked = &use_denoise;
+    denoise_box.checked = &preprocessing().use_denoise;
     auto& pre_cfg = controls["swPreCfgRow"_id];
     pre_cfg["swUvrPresetLabel"_id].textColor = mk::ColorSlot::TextDisabled;
     auto& preset = pre_cfg["swUvrPreset"_id];
-    preset.name = "";
-    preset.current = &uvr_preset_index;
+    preset.name = "##preset";
+    preset.selected = &presets().index;
     pre_cfg["swDeviceLabel"_id].textColor = mk::ColorSlot::TextDisabled;
     auto& device = pre_cfg["swDevice"_id];
     static const char* const kPreDevices[] = {"CPU", "CUDA", "DirectML"};
     device.name = "";
-    device.current = &preprocess_device_index;
     device.items = kPreDevices;
     device.count = 3;
 
     auto& denoise_row = controls["swDenoiseWeight"_id];
-    denoise_row.label = "降噪权重（FRCRN）";
     denoise_row.compact = true;
-    denoise_row.showOpen = false;
-    denoise_row.valueFn = [this] { return denoise_weight.empty() ? std::string("（未找到，请选择 pytorch_model.bin）") : denoise_weight; };
-    denoise_row.onBrowse = [this] {
-        dialogs.pick_file([this](const std::string& path) {
-            if (path.empty()) return;
-            denoise_weight = path;
-            workshop.settings.feedback.toast("已设置降噪权重");
-        }, "选择 FRCRN 降噪权重", {{"PyTorch 权重", "*.bin"}, {"所有文件", "*.*"}});
+    denoise_row.file(dialogs, "降噪权重（FRCRN）", "*.bin");
+    denoise_row.defaultPath = [this] { return workshop.settings.models.denoise; };
+    denoise_row.valueFn = [&denoise_row] {
+        const auto path = denoise_row.path();
+        return path.empty() ? std::string("（未找到，请选择 pytorch_model.bin）") : path;
     };
 
     auto& analyze = role_row["swAnalyze"_id];
@@ -140,18 +130,18 @@ void SliceWorkbenchPage::init() {
     auto& play_row = controls["swPlayRow"_id];
     play_row["swSettings"_id].onClick([this] { expand_settings = !expand_settings; });
     auto& play = play_row["swPlay"_id];
-    play.onClick([this] { play_selected(kSpeedValues[std::clamp(speed_index, 0, 5)]); });
+    play.onClick([this] { play_selected(kSpeedValues[std::clamp(playback().speed_index, 0, 5)]); });
     auto& stop = play_row["swStop"_id];
     stop.onClick([this] { stop_preview(); });
     play_row["swSpeedLabel"_id].textColor = mk::ColorSlot::TextDisabled;
     auto& speed = play_row["swSpeed"_id];
     speed.name = "";
-    speed.current = &speed_index;
+    speed.current = &playback().speed_index;
     speed.items = kSpeedItems;
     speed.count = 6;
     auto& boundaries = play_row["swBoundaries"_id];
     boundaries.name = "切割线";
-    boundaries.checked = &show_boundaries;
+    boundaries.checked = &axis().show_boundaries;
     auto& time_label = play_row["swTime"_id];
     time_label.textColor = mk::ColorSlot::TextDisabled;
 
@@ -160,7 +150,7 @@ void SliceWorkbenchPage::init() {
     timeline.border = false;
     timeline.padding = Vec2{0.0f, 0.0f};
     timeline.flags = mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
-    timeline.body = [this](const Vec2&) { draw_timeline(metrics::screenContentRect()); };
+    timeline.body = [this](const Vec2&) { axis().paint(*this, metrics::screenContentRect()); };
     setStretch(timeline, 1.35f);
 
     auto& lists = controls["swLists"_id];
@@ -169,13 +159,13 @@ void SliceWorkbenchPage::init() {
     intervals.idname = "##swIntervals";
     intervals.border = false;
     intervals.flags = mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
-    intervals.body = [this](const Vec2&) { draw_interval_list(metrics::screenContentRect()); };
+    intervals.body = [this](const Vec2&) { intervals_view().paint(*this, metrics::screenContentRect()); };
     setStretch(intervals, .61f);
     auto& texts = lists["swTexts"_id];
     texts.idname = "##swTexts";
     texts.border = false;
     texts.flags = mk::winflags::NoScrollbar | mk::winflags::NoScrollWithMouse;
-    texts.body = [this](const Vec2&) { draw_text_list(metrics::screenContentRect()); };
+    texts.body = [this](const Vec2&) { script_view().paint(*this, metrics::screenContentRect()); };
     setStretch(texts, .39f);
 
     auto& footer = controls["swFooter"_id];
@@ -195,7 +185,7 @@ void SliceWorkbenchPage::init() {
         }
         if (exporting) return;
         exporting = true;
-        export_job.submit([snapshot = project, voices_root, role = character](std::stop_token) {
+        export_job.submit([snapshot = project, voices_root, role = roles().character()](std::stop_token) {
             int written = 0;
             std::string error;
             if (snapshot.export_voice_pack(voices_root, role, written, error))
@@ -209,7 +199,7 @@ void SliceWorkbenchPage::init() {
             if (path.empty()) return;
             if (exporting) return;
             exporting = true;
-            export_job.submit([snapshot = project, path, role = character](std::stop_token) {
+            export_job.submit([snapshot = project, path, role = roles().character()](std::stop_token) {
                 std::string error;
                 const bool ok = snapshot.export_gsv(path, role, "zh", error);
                 return std::pair{false, ok ? std::string("已导出 GSV 音频和清单") : "导出失败：" + error};
@@ -219,6 +209,8 @@ void SliceWorkbenchPage::init() {
     footer["swSaveJson"_id].onClick([this] {
         if (!project.valid() && project.cuts.empty()) return;
         if (exporting) return;
+        const auto character = roles().character();
+        const auto output_dir = fields()["swOutput"_id].path();
         const std::string file = path_join(output_dir, (character.empty() ? std::string("slices") : character) + "_cuts.json");
         exporting = true;
         export_job.submit([snapshot = project, dir = output_dir, file](std::stop_token) {
@@ -238,8 +230,8 @@ void SliceWorkbenchPage::init() {
     filter.checked = &review_only;
     filter.onChange = [this](bool checked) {
         review_only = checked;
-        interval_scroll = 0;
-        last_interval_selected = -2;
+        intervals_view().interval_scroll = 0;
+        intervals_view().last_interval_selected = -2;
         if (checked && selected_row() < 0)
             select_cut(project.review_rows.empty() ? -1 : project.review_rows.front(), true);
     };
@@ -247,7 +239,7 @@ void SliceWorkbenchPage::init() {
     review["listen"_id].onClick([this] {
         if (selected < 0) return;
         const auto& cut = project.cuts[selected];
-        play_range(cut.start, cut.end, kSpeedValues[speed_index]);
+        play_range(cut.start, cut.end, kSpeedValues[playback().speed_index]);
     });
     review["editText"_id].onClick([this] { begin_edit(SliceAction::EditText); });
     review["adjust"_id].onClick([this] { begin_edit(SliceAction::Adjust); });
@@ -278,7 +270,7 @@ void SliceWorkbenchPage::init() {
                 return;
             }
             const double edge = SliceProject::seconds(*pos);
-            play_range(edge - 0.75, edge + 0.75, kSpeedValues[speed_index]);
+            play_range(edge - 0.75, edge + 0.75, kSpeedValues[playback().speed_index]);
         });
     };
     setup_edge(controls["swFirst"_id]);
@@ -354,7 +346,7 @@ void SliceWorkbenchPage::commit_edit() {
     if (history.size() >= 20) history.pop_front();
     history.push_back(std::move(before));
     last_analysis_summary.clear();
-    last_interval_selected = -2;
+    intervals_view().last_interval_selected = -2;
     if (review_only && selected_row() < 0) {
         const auto& rows = project.review_rows;
         const auto it = std::lower_bound(rows.begin(), rows.end(), selected);
@@ -374,22 +366,22 @@ void SliceWorkbenchPage::undo_edit() {
     project.recheck();
     rebuild_links();
     if (selected_row() < 0) review_only = false;
-    last_interval_selected = -2;
+    intervals_view().last_interval_selected = -2;
     select_cut(selected, true);
     requestFrame();
 }
 
 void SliceWorkbenchPage::reset_editing() {
     stop_preview();
-    gesture = {};
+    axis().gesture = {};
     draft = {};
     history.clear();
     draft_selected = -1;
     expand_settings = false;
     review_only = show_excluded = false;
-    last_interval_selected = -2;
-    interval_scroll = text_scroll = excluded_scroll = 0.f;
-    center_text_selection = true;
+    intervals_view().last_interval_selected = -2;
+    intervals_view().interval_scroll = script_view().text_scroll = script_view().excluded_scroll = 0.f;
+    script_view().center_text_selection = true;
 }
 
 } // namespace voc::ui

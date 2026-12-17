@@ -103,7 +103,7 @@ inline auto ampRowUI() {
     return row("trainAmpRow"_id).children(
         label("trainAmpLabel"_id, "AMP（CUDA fp16 自动混合精度）"),
         spacer("trainAmpGrow"_id),
-        combo("trainAmpMode"_id));
+        widget<Choice<"trainAmpMode">>());
 }
 
 inline auto saveEveryHeadUI() {
@@ -187,16 +187,30 @@ inline auto actionsUI() {
         button("trainUseModel"_id, "用此模型"));
 }
 
+struct SpeakerEditor {
+    decltype(Mk::ui::part(speakerEditorUI())) root{speakerEditorUI()};
+    mk::ChromeSlot chromeSlot{};
+    SpeakerManifestJob manifest;
+	std::vector<SpeakerRowDraft> speaker_rows_ = std::vector<SpeakerRowDraft>(2);
+	std::size_t speaker_row_ = 0;
+	std::string speaker_source_;
+	std::string speaker_status_;
+
+    void connect(DialogService& files);
+    void refresh(float fs, RvcTraining& training, DialogService& files);
+    void save();
+};
+
 inline auto paramsColUI() {
     return column("trainParamsCol"_id).children(
         customWidget("trainParamsTitle"_id, [] { return SectionTitle{}; }),
         customWidget("trainMedia"_id, [] { return PathRow{}; }),
         mediaDirRowUI(),
         datasetModeHeadUI(),
-        combo("trainDatasetMode"_id),
+        widget<Choice<"trainDatasetMode">>(),
         sliderInt("trainSingleSpeakerId"_id),
         customWidget("trainDataset"_id, [] { return PathRow{}; }),
-        speakerEditorUI(),
+        customWidget("trainSpeakerEditor"_id, [] { return SpeakerEditor{}; }),
         customWidget("trainOutput"_id, [] { return PathRow{}; }),
         customWidget("trainBase"_id, [] { return PathRow{}; }),
         customWidget("trainDiscriminatorBase"_id, [] { return PathRow{}; }),
@@ -227,10 +241,10 @@ inline auto paramsColUI() {
         cacheRowUI(),
         cacheBudgetRowUI(),
         deviceHeadUI(),
-        combo("trainDevice"_id),
+        widget<Choice<"trainDevice">>(),
         textWrapped("trainDeviceInfo"_id),
         label("trainF0MethodLabel"_id, "训练音高提取"),
-        combo("trainF0Method"_id),
+        widget<Choice<"trainF0Method">>(),
         label("trainShardLabel"_id, "特征提取设备（按顺序分片）"),
         inputTextString("trainFeatureDevices"_id),
         inputTextString("trainPitchDevices"_id),
@@ -256,15 +270,7 @@ struct TrainPage {
 
 
 	std::function<void()> onConversion;
-	int amp_mode_index = 0;              // AMP：0=自动（官方规则）/ 1=强制开 / 2=强制关
-	int applied_amp_mode_index_ = -1;
-	int stage_index = 0;
-
-	std::vector<SpeakerRowDraft> speaker_rows_ = std::vector<SpeakerRowDraft>(2);
-	std::size_t speaker_row_ = 0;
-	std::string speaker_source_;
-	std::string speaker_status_;
-
+    int stage_index = 0;
     Mk::View<TrainPage> ui;
     auto layout() { return train_ui::layout(); }
     void connect(WorkspaceSettings& prefs, DialogService& files);
@@ -279,12 +285,6 @@ private:
     std::unique_ptr<RvcTraining> service_;
     mk::Motion progress_;
     DialogService* files_{};
-    Mk::EventSubscription ready_;
-    std::unique_ptr<SpeakerManifestJob> speaker_manifest_ = std::make_unique<SpeakerManifestJob>();
-    void load_defaults();
-
-	void draw_speaker_editor(float fs);
-	void save_speaker_rows();
 };
 
 } // namespace voc::ui

@@ -237,6 +237,14 @@ void GsvSynthesis::prepare_gsv_frontend(bool preload) {
                 : inference::gsv_caption("参考音频不存在：") + cfg.gsv_ref_wav;
             return result;
         }
+        // 此处使用提交时的目录。工作区目录扫描可能仍在进行，不能用上次的缓存判定。
+        if (preload) {
+            const auto missing = missing_gsv_model(cfg.gsv_models);
+            if (!missing.empty()) {
+                result.error = inference::gsv_caption("模型目录不完整：") + missing;
+                return result;
+            }
+        }
         result.error = gsv_weight_path_error(workflows::gsv_plan::configured_weights(cfg));
         if (!result.error.empty()) return result;
         if (!preload) ensure_directory(path_join(cfg.output_dir, "gsv"));
@@ -457,9 +465,7 @@ void GsvSynthesis::preload_gsv_weights() {
     gsv.phase_text = inference::gsv_caption("加载权重");
     gsv.started_at = GsvState::now_seconds();
     std::string error;
-    if (error.empty() && !gsv_models_ready())
-        error = inference::gsv_caption("模型目录不完整：") + submitted_.gsv_models;
-    if (error.empty()) {
+    {
         const auto started = gsv_session_.preload(gsv_req_, weights,
                                                    path_join(path_join(submitted_.gsv_root, "out"), "bin"));
         report_gsv_fallback(started);

@@ -76,30 +76,13 @@ LongCat::~LongCat() {
 void LongCat::voice_changed(bool reload) {
     const auto* selected = voices.voice();
     if (!selected) { invalidate_engine("音色库已变化"); return; }
-    out_name = suggested_out_name();
     if ((engine.ready() || engine.loading()) && engine.voice_dir != selected->dir) {
         if (reload && engine.ready() && can_load() && reload_engine()) return;
         invalidate_engine("音色已切换");
     } else settings.feedback.set_status("已选音色 · " + selected->name);
 }
 
-void LongCat::import_script(const std::string& path) {
-    if (path.empty()) return;
-    script_job_.submit([path, original = settings.cfg.script](std::stop_token) {
-        if (!path_exists(path) || is_directory(path)) throw std::runtime_error("无法打开台词文件");
-        return ScriptImport{path_filename(path), original, read_text_file(path)};
-    });
-}
-
 void LongCat::poll() {
-    if (auto update = script_job_.poll()) {
-        if (auto& file = update->first; file && settings.cfg.script == file->original) {
-            settings.cfg.script = std::move(file->text);
-            settings.dirty_settings = true;
-            settings.feedback.toast("已载入台词：" + file->filename);
-        } else if (update->second) settings.feedback.toast("读取台词文件失败");
-        else settings.feedback.toast("台词已被编辑，保留当前内容");
-    }
     for (const auto& update : runner.drain()) apply_update(update);
     if (invalidate_pending_ && !runner.busy()) flush_invalidate();
 }
@@ -271,8 +254,7 @@ void LongCat::apply_loaded(bool ok, bool cancelled, const std::string &error) {
 }
 
 std::string LongCat::text_trimmed() const {
-    const std::string raw = settings.cfg.script;
-    return trim_copy(raw);
+    return trim_copy(settings.cfg.script);
 }
 
 float LongCat::estimate_seconds(const std::string &text) const {
@@ -298,11 +280,13 @@ std::string LongCat::suggested_out_name() const {
 }
 
 bool LongCat::can_run() const {
-    return !run.active() && !engine.loading() && engine.ready() && engine_loaded_current() &&
-           !text_trimmed().empty() && voices.voice() && voices.voice()->can_synthesize() && engine_ready();
+    if (run.active() || engine.loading() || !engine.ready() || !engine_loaded_current() || !engine_ready())
+        return false;
+    const auto* voice = voices.voice();
+    return voice && voice->can_synthesize() && settings.cfg.script.find_first_not_of(" \t\r\n\f\v") != std::string::npos;
 }
 
-bool LongCat::start_run() {
+bool LongCat::start_run(const std::string& output_name) {
     if (run.active())
         return false;
     if (engine.loading()) {
@@ -336,7 +320,7 @@ bool LongCat::start_run() {
     const std::string longcat_dir = path_join(settings.cfg.output_dir, "longcat");
     ensure_directory(longcat_dir);
 
-    std::string name = trim_copy(out_name);
+    std::string name = trim_copy(output_name);
     if (name.empty())
         name = suggested_out_name();
     if (path_extension(name) != ".wav")

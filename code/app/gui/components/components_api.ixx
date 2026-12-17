@@ -145,6 +145,24 @@ void configure(Info& root) {
 
 } // namespace field_ui
 
+// MKUI 普通下拉框借用 int*。在控件自己的绘制边界识别用户操作，
+// 初始化、刷新候选项和外部修改配置不会触发写回。
+template<mk::FixedString Id>
+struct Choice : mk::Combo<Id> {
+    int index = 0;
+    std::function<void(int)> onChange;
+
+    Choice() { this->current = &index; }
+
+    void draw(const Rect& r) {
+        auto* value = this->current.get();
+        if (!value) return;
+        const int previous = *value;
+        mk::Combo<Id>::draw(r);
+        if (*value != previous && onChange) onChange(*value);
+    }
+};
+
 struct PathRow {
     std::string label;
     std::function<std::string()> valueFn;
@@ -152,6 +170,40 @@ struct PathRow {
     std::function<void()> onBrowse;
     std::string openLabel = "打开";
     bool showOpen = true, showBrowse = true, compact = false;
+    // 临时表单由控件自己保存路径。若指定默认来源，只有用户覆盖时才保存本地值。
+    std::optional<std::string> override_path;
+    std::function<std::string()> defaultPath;
+
+    std::string path() const {
+        if (override_path) return *override_path;
+        return defaultPath ? defaultPath() : std::string{};
+    }
+
+    void folder(DialogService& files, AppLog& log, AppFeedback& feedback,
+                std::string title, bool allow_open = true) {
+        label = std::move(title);
+        showOpen = allow_open;
+        if (allow_open) onOpen = [this, &log, &feedback] {
+            const auto directory = path();
+            if (!directory.empty()) open_path(log, feedback, directory);
+        };
+        onBrowse = [this, &files] {
+            files.pick_folder([this](const std::string& picked) {
+                if (!picked.empty()) override_path = picked;
+            }, label.c_str());
+        };
+    }
+
+    void file(DialogService& files, std::string title, std::string pattern) {
+        label = std::move(title);
+        showOpen = false;
+        onBrowse = [this, &files, pattern = std::move(pattern)] {
+            files.pick_file([this](const std::string& picked) {
+                if (!picked.empty()) override_path = picked;
+            }, label.c_str(), {{label, pattern}, {"所有文件", "*.*"}});
+        };
+    }
+
     field_ui::Path root{field_ui::pathUI()};
     mk::ChromeSlot chromeSlot{};
 
@@ -160,9 +212,9 @@ struct PathRow {
     PathRow() {
         field_ui::configure(root);
         auto& content = root["content"_id];
-        content["open"_id].onClick([this] { if (onOpen) onOpen(); });
+        content["open"_id].onClick([this] { if (onOpen) onOpen(); else override_path.reset(); });
         content["browse"_id].onClick([this] { if (onBrowse) onBrowse(); });
-        content["source"_id]["value"_id].valueFn = [this] { return valueFn ? valueFn() : std::string{}; };
+        content["source"_id]["value"_id].valueFn = [this] { return valueFn ? valueFn() : path(); };
     }
 
     Size hint(const Size& avail) const {
@@ -187,16 +239,32 @@ struct PathRow {
             const float width = mk::metrics::textSize(label.c_str()).x + fs * .25f;
             mk::setSizeOverrides(caption, {.fixedW = std::min(width, bounds.w * .4f)});
         }
-        open.label = openLabel;
+        const bool can_reset = !showOpen && defaultPath && override_path && !onOpen;
+        open.label = can_reset ? "默认" : openLabel;
         mk::setVisible(caption, compact);
         mk::setVisible(title, !compact);
-        mk::setVisible(open, showOpen);
+        mk::setVisible(open, showOpen || can_reset);
         mk::setVisible(browse, showBrowse);
         mk::setStyle(open, style_ghost(pal(), fs));
         mk::setStyle(browse, style_secondary(pal(), fs));
         mk::setFixedSize(open, fs * 4.6f, fs * 1.8f);
         mk::setFixedSize(browse, fs * 4.6f, fs * 1.8f);
         mk::layout(root, bounds);
+    }
+};
+
+// 上一步的结果可随时更新。手动选过路径后，由用户决定何时恢复跟随。
+struct SuggestedPath : PathRow {
+    std::string suggestion;
+
+    void follow(const std::string& value) {
+        if (suggestion != value) suggestion = value;
+        showOpen = override_path.has_value() && !suggestion.empty();
+    }
+
+    SuggestedPath() {
+        defaultPath = [this] { return suggestion; };
+        onOpen = [this] { override_path.reset(); };
     }
 };
 

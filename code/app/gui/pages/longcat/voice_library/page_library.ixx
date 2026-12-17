@@ -22,15 +22,26 @@ inline auto listHeadUI() {
 }
 
 inline auto listSearchRowUI() {
-    return row("libSearchRow"_id).children(inputText<128>("libSearch"_id));
+    return row("libSearchRow"_id).children(inputTextString("libSearch"_id));
 }
+
+struct VoiceList : mk::ChildRegion<"libList"> {
+    std::optional<std::size_t> revision;
+    std::vector<int> indices;
+    std::string subtitle;
+    bool changed = true;
+};
+struct RoleFilter : mk::ChildRegion<"libChips"> {
+    std::string selected;
+    std::vector<std::string> roles;
+};
 
 inline auto listColUI() {
     return column("libCol"_id).children(
         listHeadUI(),
         listSearchRowUI(),
-        childRegion("libChips"_id),
-        childRegion("libList"_id));
+        widget<RoleFilter>(),
+        widget<VoiceList>());
 }
 
 inline auto detailActionsUI() {
@@ -82,11 +93,6 @@ struct LibraryPage {
 
     explicit LibraryPage(voc::VoiceCatalog& app) : catalog(app) {}
 
-    std::string character;
-    std::optional<std::size_t> revision;
-    std::vector<std::string> roles;
-    std::string query, listed_role, lib_subtitle;
-    std::vector<int> indices;
     std::function<void()> onStudio;
 
 	decltype(Mk::ui::part(library_ui::layout())) root{library_ui::layout()};

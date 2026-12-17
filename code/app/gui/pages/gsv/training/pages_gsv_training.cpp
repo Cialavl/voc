@@ -3,6 +3,7 @@ import mkui;
 import voc.gui.pages.gsv.gsv_i18n;
 import voc.gui.pages.gsv.training.page_gsv_training;
 import voc.gui.platform;
+import voc.workflows.assets.models;
 import voc.gui.theme;
 
 import voc.foundation.paths;
@@ -24,19 +25,6 @@ const char* const kDevicesGpu[] = {"CPU", "CUDA（GPU 训练模块）"};
 const char* const kAmp[] = {gsv_caption("自动"), gsv_caption("FP16 混合精度"), "FP32"};
 constexpr const char* kDeviceShort[] = {"CPU", "CUDA"};
 const char* const kAmpShort[] = {gsv_caption("自动"), "FP16", "FP32"};
-
-std::string display_path(const std::filesystem::path& path) {
-    return wide_to_utf8(path.wstring());
-}
-
-void configure_folder(voc::GsvSynthesis& app, DialogService& dialogs, auto& row, const char* label, std::string& value) {
-    row.label = label;
-    row.valueFn = [&value] { return value; };
-    row.showOpen = false;
-    row.onBrowse = [&dialogs, label, &value] {
-        dialogs.pick_folder([&value](const std::string& path) { if (!path.empty()) value = path; }, label);
-    };
-}
 
 template<class Widget, std::size_t N>
 void configure_combo(Widget& combo, const char* const (&items)[N], int& selection) {
@@ -72,56 +60,41 @@ void fit_device_row(auto& row, float width, std::span<const char* const> devices
 
 } // namespace
 
-void GsvTrainingPanel::load_defaults() {
-    auto& app = synthesis_;
-    graphs_ = AppConfig::auto_gsv_train_graphs();
-    frontend_ = app.settings.cfg.gsv_frontend.empty() ? AppConfig::auto_gsv_frontend()
-        : app.settings.cfg.gsv_frontend;
-    version_ = std::clamp(app.settings.cfg.gsv_version, 0, 1);
-    device_ = 0;
-    const auto base_root = app.settings.cfg.gsv_training_base.empty()
-        ? to_path(AppConfig::auto_gsv_training_base())
-        : to_path(app.settings.cfg.gsv_training_base);
-    bases_ = {display_path(base_root / "s2Gv5turbo.pth"), display_path(base_root / "s2Gv5dev.pth")};
-}
-
 void GsvTrainingPanel::connect(DialogService& dialogs) {
-    ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { load_defaults(); });
     auto& app = synthesis_;
     auto& scroll = ui["trainingScroll"_id];
     auto& form = scroll["trainingForm"_id];
     form.marginX = 0.f;
     auto& mode = form["trainMode"_id];
     configure_combo(mode["kind"_id], kKinds, kind_);
-    configure_combo(mode["version"_id], kVersions, version_);
+    auto& version = mode["version"_id];
+    configure_combo(version, kVersions, version.index);
+    version.onChange = [&version](int) { version.manual = true; };
     configure_combo(mode["rank"_id], kRanks, rank_);
 
     auto& dataset = form["dataset"_id];
-    dataset.label = gsv_caption("已准备的 V5 数据集");
-    dataset.valueFn = [this] { return dataset_; };
+    auto& settings = app.settings;
+    dataset.folder(dialogs, settings.log, settings.feedback, gsv_caption("已准备的 V5 数据集"), false);
     dataset.openLabel = gsv_caption("用最近");
-    dataset.onOpen = [this] { manual_dataset_ = false; };
-    dataset.onBrowse = [this, &dialogs] {
-        dialogs.pick_folder([this](const std::string& path) {
-            if (path.empty()) return;
-            manual_dataset_ = true;
-            dataset_ = path;
-        }, gsv_caption("选择已准备的 V5 数据集"));
-    };
     auto& base = form["base"_id];
     base.label = gsv_caption("S2 基础权重");
-    base.valueFn = [this] { return bases_[version_]; };
-    base.showOpen = false;
-    base.onBrowse = [this, &dialogs] {
-        dialogs.pick_file([this, version = version_](const std::string& path) {
-            if (!path.empty()) bases_[version] = path;
+    base.defaultPath = [&base, &version, &settings] {
+        const auto& path = base.overrides[version.index];
+        if (!path.empty()) return path;
+        const auto& cfg = settings.cfg.gsv_training_base.empty() ? settings.models.automatic : settings.cfg;
+        if (cfg.gsv_training_base.empty()) return std::string{};
+        return assets::pretrained_s2_path(cfg, version.index);
+    };
+    base.openLabel = gsv_caption("默认");
+    base.onOpen = [&base, &version] { base.overrides[version.index].clear(); };
+    base.onBrowse = [&base, &version, &dialogs] {
+        dialogs.pick_file([&base, index = version.index](const std::string& path) {
+            if (!path.empty()) base.overrides[index] = path;
         }, gsv_caption("选择当前 V5 版本的 S2 基础权重"), {{gsv_caption("SoVITS 权重"), "*.pth;*.ckpt"}});
     };
     auto& output = form["output"_id];
-    configure_folder(app, dialogs, output, gsv_caption("训练输出根目录", "输出文件夹路径"), output_);
-    output.valueFn = [this] { return output_.empty() ? path_join(synthesis_.settings.cfg.root, "training/gsv") : output_; };
-    output.showOpen = true;
-    output.onOpen = [this] { open_path(synthesis_.settings.log, synthesis_.settings.feedback, output_.empty() ? path_join(synthesis_.settings.cfg.root, "training/gsv") : output_); };
+    output.folder(dialogs, settings.log, settings.feedback, gsv_caption("训练输出根目录", "输出文件夹路径"));
+    output.defaultPath = [&settings] { return path_join(settings.cfg.root, "training/gsv"); };
 
     auto& schedule = form["trainSchedule"_id];
     configure_slider(schedule["epochs"_id], 1, 50);
@@ -159,22 +132,25 @@ void GsvTrainingPanel::connect(DialogService& dialogs) {
     auto& checkpoint = form["checkpoint"_id];
     checkpoint.label = gsv_caption("续训断点");
     checkpoint.showBrowse = false;
-    checkpoint.valueFn = [this] { return checkpoint_name_; };
     checkpoint.onOpen = [this] {
-        std::string path;
-        path = synthesis_.gsv_training_status().output;
+        const auto path = synthesis_.gsv_training_status().output;
         open_path(synthesis_.settings.log, synthesis_.settings.feedback, path);
     };
     auto& weights = form["weights"_id];
     weights.label = gsv_caption("合成权重");
     weights.showBrowse = false;
-    weights.valueFn = [this] { return weights_name_; };
     weights.onOpen = checkpoint.onOpen;
     auto& advanced = form["trainAdvanced"_id];
     advanced.title = gsv_caption("进阶设置");
     auto& extra = advanced["trainExtra"_id];
-    configure_folder(app, dialogs, extra["graphs"_id], gsv_caption("训练计算图目录"), graphs_);
-    configure_folder(app, dialogs, extra["frontend"_id], gsv_caption("文本前端目录"), frontend_);
+    auto& graphs = extra["graphs"_id];
+    graphs.folder(dialogs, settings.log, settings.feedback, gsv_caption("训练计算图目录"), false);
+    graphs.defaultPath = [&settings] { return settings.models.train_graphs; };
+    auto& frontend = extra["frontend"_id];
+    frontend.folder(dialogs, settings.log, settings.feedback, gsv_caption("文本前端目录"), false);
+    frontend.defaultPath = [&settings] {
+        return settings.cfg.gsv_frontend.empty() ? settings.models.automatic.gsv_frontend : settings.cfg.gsv_frontend;
+    };
     auto& resume = extra["resumeFrom"_id];
     resume.label = gsv_caption("指定续训断点");
     resume.openLabel = gsv_caption("清空");
@@ -196,20 +172,23 @@ void GsvTrainingPanel::start() {
     const auto& params = params_[kind_];
     const bool s1 = kind_ == 0;
     const int rank = kRankValues[rank_];
-    const auto dataset = to_path(dataset_);
+    auto& form = ui["trainingScroll"_id]["trainingForm"_id];
+    auto& extra = form["trainAdvanced"_id]["trainExtra"_id];
+    const int version_index = form["trainMode"_id]["version"_id].index;
+    const auto dataset = to_path(form["dataset"_id].path());
     const auto kind = static_cast<TrainingKind>(kind_);
-    const auto version = static_cast<TrainingVersion>(version_);
+    const auto version = static_cast<TrainingVersion>(version_index);
     TrainingJobOptions options{
         .kind = kind, .version = version,
-        .dataset = dataset, .frontend = to_path(frontend_), .train_models = to_path(graphs_),
-        .sovits_base = to_path(bases_[version_]),
-        .output = to_path(output_),
+        .dataset = dataset, .frontend = to_path(extra["frontend"_id].path()), .train_models = to_path(extra["graphs"_id].path()),
+        .sovits_base = to_path(form["base"_id].path()),
+        .output = to_path(form["output"_id].override_path.value_or("")),
         .resume_from = to_path(params.resume_from), .epochs = params.epochs, .batch = params.batch,
         .save_every = params.save_every, .lora_rank = rank, .max_steps = params.max_steps, .cuda = device_ != 0,
         .amp = static_cast<AmpMode>(amp_), .resume = params.resume, .keep_latest = params.keep_latest,
         .save_weights = params.save_weights, .grad_checkpointing = !s1 && grad_checkpointing_,
         .dpo = s1 && dpo_, .devices = device_ == 2 ? "all" : ""};
-    synthesis_.start_gsv_training(std::move(options), std::format("{} · {}", kVersions[version_], kKinds[kind_]),
+    synthesis_.start_gsv_training(std::move(options), std::format("{} · {}", kVersions[version_index], kKinds[kind_]),
                             gpu_train_available_);
 }
 
@@ -217,10 +196,6 @@ void GsvTrainingPanel::cancel() { synthesis_.cancel_gsv_training(); }
 
 void GsvTrainingPanel::refresh(const Rect& rect, const std::string& suggested_dataset) {
     const auto state = synthesis_.gsv_training_status();
-    if (!state.running && !manual_dataset_ && dataset_ != suggested_dataset) {
-        dataset_ = suggested_dataset;
-        requestFrame();
-    }
     if (state.running) requestFrame();
     const float fs = metrics::fontSize();
     style_card(ui.root(), fs);
@@ -243,7 +218,13 @@ void GsvTrainingPanel::refresh(const Rect& rect, const std::string& suggested_da
     setVisible(mode["rankLabel"_id], kind_ == 1);
     setVisible(mode["rank"_id], kind_ == 1);
     setVisible(form["base"_id], kind_ != 0);
-    form["dataset"_id].showOpen = manual_dataset_ && !suggested_dataset.empty();
+    auto& version = mode["version"_id];
+    if (!state.running) {
+        form["dataset"_id].follow(suggested_dataset);
+        if (!version.manual) version.index = std::clamp(synthesis_.settings.cfg.gsv_version, 0, 1);
+    }
+    auto& base = form["base"_id];
+    base.showOpen = !base.overrides[version.index].empty();
     auto& params = params_[kind_];
     auto& schedule = form["trainSchedule"_id];
     schedule.spacing = fs * 0.55f;
@@ -295,7 +276,8 @@ void GsvTrainingPanel::refresh(const Rect& rect, const std::string& suggested_da
     setEnabled(advanced, !state.running);
     auto& actions = form["trainActions"_id];
     actions.spacing = fs * 0.55f;
-    const bool ready = !dataset_.empty() && (kind_ == 0 || !bases_[version_].empty());
+    const bool ready = !form["dataset"_id].path().empty() && !extra["graphs"_id].path().empty() &&
+        !extra["frontend"_id].path().empty() && (kind_ == 0 || !base.path().empty());
     setEnabled(actions["run"_id], ready && !state.running && !synthesis_.gsv_busy());
     setEnabled(actions["cancel"_id], state.running && !state.cancelling);
     setEnabled(actions["report"_id], state.completed && !state.output.empty());
@@ -304,9 +286,9 @@ void GsvTrainingPanel::refresh(const Rect& rect, const std::string& suggested_da
     setVisible(progress, state.running || state.completed);
     const auto message = state.cancelling && state.running ? gsv_caption("正在取消 · 等待当前操作结束") : state.message;
     form["status"_id].text = state.job.empty() ? message : state.job + " · " + message;
-    checkpoint_name_ = path_filename(state.checkpoint);
+    form["checkpoint"_id].override_path = path_filename(state.checkpoint);
     setVisible(form["checkpoint"_id], !state.checkpoint.empty());
-    weights_name_ = path_filename(state.weights);
+    form["weights"_id].override_path = path_filename(state.weights);
     setVisible(form["weights"_id], !state.weights.empty());
 }
 

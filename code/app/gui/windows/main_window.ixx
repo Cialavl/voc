@@ -75,7 +75,7 @@ private:
     void workspace_ready();
     void bind_navigation();
     void sync_navigation(float width, float height);
-    void sync_status(float width);
+    void sync_status(float width, PageStatus state);
     void bind_actions();
 };
 

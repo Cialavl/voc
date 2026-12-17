@@ -108,7 +108,7 @@ std::optional<TimelineGesture::Seek> TimelineGesture::update(const TimelineInput
 }
 
 void SliceWorkbenchPage::navigate(const TimelineInput& input) {
-    if (const auto seek = gesture.update(input, project.duration(), view_start, view_span)) {
+    if (const auto seek = axis().gesture.update(input, project.duration(), axis().view_start, axis().view_span)) {
         stop_preview();
         playhead = SliceProject::seconds(SliceProject::sample(seek->time));
         if (!seek->select || draft.row >= 0) return;
@@ -116,7 +116,7 @@ void SliceWorkbenchPage::navigate(const TimelineInput& input) {
             draft_selected = -1;
             for (int i = 0; i < static_cast<int>(draft_cuts.size()); ++i)
                 if (playhead >= draft_cuts[i].start && playhead < draft_cuts[i].end) { draft_selected = i; break; }
-            center_text_selection = true;
+            script_view().center_text_selection = true;
             return;
         }
         int row = -1;
@@ -136,7 +136,7 @@ PageStatus SliceWorkbenchPage::status() {
     PageStatus state;
     state.text = root["swSheet"_id]["swControls"_id]["swStatus"_id].text.get();
     if (state.text.empty()) state.text = "切片编辑 · 选择角色素材后开始分析";
-    state.busy = preprocess_running || asr_running || task.running || audio_loading || preparing_analysis || exporting;
+    state.busy = preprocessing().running || asr_running || task.running || audio_loading || preparing_analysis || exporting;
     if (task.running && task.total > 0) state.progress = task.progress();
     state.dot = rgba(!last_error.empty() ? pal().danger :
         project.valid() && !project.cuts.empty() ? pal().success : pal().warning);
@@ -153,14 +153,14 @@ void SliceWorkbenchPage::update() {
             a.settings.feedback.toast(message);
         } else a.settings.feedback.toast("导出失败，请检查目录和磁盘空间");
     }
-    if (auto result = preview_job.poll(); result && preparing_preview) {
-        preparing_preview = false;
+    if (auto result = playback().preview_job->poll(); result && playback().preparing_preview) {
+        playback().preparing_preview = false;
         if (auto& value = result->first; value && value->file &&
             workshop.voices.player.play(value->file->path, static_cast<float>(value->seconds))) {
-            playing_file = std::move(value->file);
-            playing = true;
-            play_start = playhead = value->start;
-            play_duration = value->end - value->start;
+            playback().playing_file = std::move(value->file);
+            playback().playing = true;
+            playback().play_start = playhead = value->start;
+            playback().play_duration = value->end - value->start;
         } else last_error = "无法播放预览音频";
     }
 
@@ -171,7 +171,7 @@ void SliceWorkbenchPage::update() {
             if (partial.stage != 0 && partial.stage != draft_stage) {
                 draft_cuts.clear();
                 draft_stage = partial.stage;
-                interval_scroll = 0;
+                intervals_view().interval_scroll = 0;
                 focused = 0;
                 draft_done = 0;
                 draft_total = 0;
@@ -201,14 +201,8 @@ void SliceWorkbenchPage::update() {
         if (update->first) {
             reset_loaded_audio_state();
             project = std::move(*update->first);
-            if (project.character.empty()) project.character = character;
-            character = project.character;
-            if (!character.empty() && std::ranges::find(characters, character) == characters.end()) {
-                characters.push_back(character);
-                character_items.clear();
-                for (const auto& name : characters) character_items.push_back(name.c_str());
-            }
-            if (!character.empty()) character_index = static_cast<int>(std::ranges::find(characters, character) - characters.begin());
+            if (project.character.empty()) project.character = roles().character();
+            else roles().populate(roles().items.get(), project.character);
             selected = project.cuts.empty() ? -1 : 0;
             load_script();
             if (!project.audio.source_path.empty()) begin_audio_load(project.audio.source_path);
@@ -220,17 +214,7 @@ void SliceWorkbenchPage::update() {
     }
 
     poll_sources();
-    if (!characters.empty()) character_index = std::clamp(character_index, 0, static_cast<int>(characters.size()) - 1);
-    const std::string previous_character = character;
-    if (!characters.empty() && (character.empty() || character != characters[static_cast<std::size_t>(character_index)]))
-        character = characters[static_cast<std::size_t>(character_index)];
-
     refresh_uvr_presets();
-    // 角色切换不自动解码大文件；点「分析」或加载工程时再加载音频
-    if (!previous_character.empty() && character != previous_character && !importing && !audio_loading)
-        clear_loaded_audio();
-    if (previous_character != character) load_script();
-
     poll_analysis_prepare();
     poll_audio_load();
     poll_preprocess();
@@ -262,20 +246,20 @@ void SliceWorkbenchPage::update() {
     }
 
     // 播放进度
-    if (playing) {
-        if (!playing_file || !workshop.voices.player.playing(playing_file->path)) {
-            playing = false;
-            playhead = play_start + play_duration;
+    if (playback().playing) {
+        if (!playback().playing_file || !workshop.voices.player.playing(playback().playing_file->path)) {
+            playback().playing = false;
+            playhead = playback().play_start + playback().play_duration;
         } else {
             const float progress = std::clamp(workshop.voices.player.progress(), 0.0f, 1.0f);
-            playhead = play_start + play_duration * static_cast<double>(progress);
+            playhead = playback().play_start + playback().play_duration * static_cast<double>(progress);
             requestFrame();
         }
     }
 
-    can_edit = !importing && !a.slice.running && !asr_running && !preprocess_running && !audio_loading && !preparing_analysis;
-    if (!can_edit || exporting || preparing_preview || scanning_roles ||
-        reading_script || scanning_presets) requestFrame();
+    can_edit = !importing && !a.slice.running && !asr_running && !preprocessing().running && !audio_loading && !preparing_analysis;
+    if (!can_edit || exporting || playback().preparing_preview || roles().scanning ||
+        reading_script || presets().scanning) requestFrame();
 }
 
 void SliceWorkbenchPage::draw(const Rect& rect) {
@@ -299,16 +283,11 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
 
     auto& role_row = controls["swRoleRow"_id];
     auto& role = role_row["swRole"_id];
-    role.items = character_items.empty() ? nullptr : character_items.data();
-    role.count = static_cast<int>(character_items.size());
-    role.current = &character_index;
     auto& pre_cfg = controls["swPreCfgRow"_id];
     auto& uvr_combo = pre_cfg["swUvrPreset"_id];
-    uvr_combo.items = uvr_preset_ptrs.empty() ? nullptr : uvr_preset_ptrs.data();
-    uvr_combo.count = static_cast<int>(uvr_preset_ptrs.size());
-    uvr_combo.current = &uvr_preset_index;
-    if (!uvr_preset_names.empty())
-        uvr_preset_index = std::clamp(uvr_preset_index, 0, static_cast<int>(uvr_preset_names.size()) - 1);
+    uvr_combo.selected = &presets().index;
+    if (!presets().items.get().empty())
+        presets().index = std::clamp(presets().index, 0, static_cast<int>(presets().items.get().size()) - 1);
     auto& raw = controls["swRaw"_id];
     auto& output = controls["swOutput"_id];
 
@@ -322,11 +301,11 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     setVisible(raw, settings);
     setVisible(output, settings);
     setVisible(controls["swPreRow"_id], settings);
-    setVisible(controls["swPreCfgRow"_id], settings && use_uvr);
-    setVisible(controls["swDenoiseWeight"_id], settings && use_denoise);
+    setVisible(controls["swPreCfgRow"_id], settings && preprocessing().use_uvr);
+    setVisible(controls["swDenoiseWeight"_id], settings && preprocessing().use_denoise);
     setVisible(role_row, !editing);
     setVisible(controls["swStatus"_id], settings);
-    sheet.minimum_height = fs * (settings ? 35.f + (use_uvr ? 2.5f : 0.f) + (use_denoise ? 2.5f : 0.f)
+    sheet.minimum_height = fs * (settings ? 35.f + (preprocessing().use_uvr ? 2.5f : 0.f) + (preprocessing().use_denoise ? 2.5f : 0.f)
                                           : editing ? 23.f : 21.f);
     setVisible(controls["swPreCfgRow"_id]["swDeviceLabel"_id], false);
     setVisible(controls["swPreCfgRow"_id]["swDevice"_id], false);
@@ -338,17 +317,17 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     // 按钮状态
     auto& analyze = role_row["swAnalyze"_id];
     auto& cancel = role_row["swCancel"_id];
-    const bool busy = a.slice.running || asr_running || preprocess_running || audio_loading || preparing_analysis;
+    const bool busy = a.slice.running || asr_running || preprocessing().running || audio_loading || preparing_analysis;
     setVisible(cancel, busy);
     setVisible(analyze, !busy);
     analyze.label = force_asr || (script_blocks.empty() && script_error.empty()) ? "识别音频" : "按原文对齐";
     setSizeOverrides(controls["swPlayRow"_id]["swSpeed"_id], {.fixedW = fs * 5.2f});
     auto& play = controls["swPlayRow"_id]["swPlay"_id];
     setEnabled(play, project.valid());
-    play.label = compact ? (preparing_preview ? "准备中…" : playing ? "重播" : "播放")
-                         : (preparing_preview ? "准备试听…" : playing ? "重新播放" : "播放区间");
+    play.label = compact ? (playback().preparing_preview ? "准备中…" : playback().playing ? "重播" : "播放")
+                         : (playback().preparing_preview ? "准备试听…" : playback().playing ? "重新播放" : "播放区间");
     auto& stop = controls["swPlayRow"_id]["swStop"_id];
-    setEnabled(stop, playing || preparing_preview);
+    setEnabled(stop, playback().playing || playback().preparing_preview);
     auto& time = controls["swPlayRow"_id]["swTime"_id];
     time.text = std::string(compact ? "" : "播放头 ") + format_time(playhead) + " / " + format_time(project.duration()) +
         (project.valid() ? "" : " · 未加载音频");
@@ -370,7 +349,7 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     // 状态文本
     auto& status = controls["swStatus"_id];
     std::string line;
-    if (preprocess_running) {
+    if (preprocessing().running) {
         line = phase->read();
     } else if (preparing_analysis) {
         line = "正在准备分析（扫描角色/媒体、读取原稿、保存精修快照）…";
@@ -406,10 +385,10 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     const bool edit_text = editing && draft.action == SliceAction::EditText;
     const bool idle = can_edit && !editing;
     const bool has_row = selected >= 0 && selected < static_cast<int>(project.cuts.size());
-    setEnabled(analyze, idle && !scanning_roles && !scanning_presets && !reading_script &&
-        !characters.empty() && (force_asr || script_error.empty()));
+    setEnabled(analyze, idle && !roles().scanning && !presets().scanning && !reading_script &&
+        !roles().items.get().empty() && (force_asr || script_error.empty()));
     setEnabled(role_row["swReloadScript"_id], idle);
-    setEnabled(role, idle && !scanning_roles);
+    setEnabled(role, idle && !roles().scanning);
     setEnabled(raw, idle);
     setEnabled(output, idle);
     setEnabled(role_row["swForceAsr"_id], idle);
@@ -449,12 +428,12 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     layout(root, rect);
 }
 
-void SliceWorkbenchPage::draw_timeline(const Rect& area) {
+void SliceTimeline::paint(SliceWorkbenchPage& page, const Rect& area) {
     Canvas dl = Canvas::window();
     const Palette& p = pal();
     const float fs = metrics::fontSize();
-    const double duration = project.duration();
-    if (!project.valid() || duration <= 0.0) {
+    const double duration = page.project.duration();
+    if (!page.project.valid() || duration <= 0.0) {
         dl.rectFilled(area, rgba(p.card_alt), fs * 0.5f);
         dl.text(Vec2{area.x + fs, area.y + fs}, "尚未加载音频 / 切点", rgba(p.text_dim), fs);
         return;
@@ -480,10 +459,10 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
     last_timeline_frame = frame;
     if (inside || gesture.source != TimelineGesture::Source::None) {
         const TimelineInput input{mouse.x - area.x, mouse.y - area.y, area.w, ruler_h, area.h - bar_h,
-            fs * 1.2f, 4.f * mk::dpiScale(), inside, appearance.has_pointer(),
+            fs * 1.2f, 4.f * mk::dpiScale(), inside, page.appearance.has_pointer(),
             metrics::mouseClicked(0), metrics::mouseClicked(2), metrics::mouseDown(0), metrics::mouseDown(2),
             metrics::mouseWheel()};
-        navigate(input);
+        page.navigate(input);
         if (input.left_press || input.middle_press || input.wheel != 0.f || gesture.source != TimelineGesture::Source::None)
             requestFrame();
     }
@@ -561,7 +540,7 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
     const auto draw_interval_texts = [&](const std::vector<SliceCut>& cuts, bool draft) {
         if (cuts.empty() || lane_h <= fs * 0.5f) return;
         const float label_size = fs * 0.68f;
-        for (int i = draft ? 0 : project.first_visible(view_start); i < static_cast<int>(cuts.size()); ++i) {
+        for (int i = draft ? 0 : page.project.first_visible(view_start); i < static_cast<int>(cuts.size()); ++i) {
             const SliceCut& cut = cuts[static_cast<std::size_t>(i)];
             if (!draft && cut.start >= view_start + view_span) break;
             if (cut.text.empty() || cut.end <= view_start) continue;
@@ -569,7 +548,7 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
             const float x1 = std::clamp(time_to_x(cut.end), body.x, body.x + body.w);
             const float inner = x1 - x0 - fs * 0.30f;
             if (inner < fs * 2.0f) continue;
-            const bool active = (draft ? draft_selected : selected) == i;
+            const bool active = (draft ? page.draft_selected : page.selected) == i;
             const Rect lane{x0 + fs * 0.15f, body.y + fs * 0.10f, inner, lane_h - fs * 0.20f};
             if (active) dl.rectFilled(lane, rgba(p.accent_soft, 0.65f), fs * 0.22f);
             else if (draft) dl.rectFilled(lane, rgba(p.warning, 0.10f), fs * 0.22f);
@@ -582,9 +561,9 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
             dl.popClip();
         }
     };
-    const bool preview = streaming();
-    const auto& visible = preview ? draft_cuts : project.cuts;
-    const int current = preview ? draft_selected : selected;
+    const bool preview = page.streaming();
+    const auto& visible = preview ? page.draft_cuts : page.project.cuts;
+    const int current = preview ? page.draft_selected : page.selected;
     draw_interval_texts(visible, preview);
 
     // 切割线只作视觉定位，不注册命中区域。相邻区间共用的端点只绘制一次。
@@ -601,7 +580,7 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
             dl.line({x, top}, {x, body.y + body.h}, color, active ? 2.f : 1.f);
             if (active) dl.line({x - 4.f, top + 1}, {x + 4.f, top + 1}, color, 3.f);
         };
-        for (int i = preview ? 0 : project.first_visible(view_start); i < static_cast<int>(visible.size()); ++i) {
+        for (int i = preview ? 0 : page.project.first_visible(view_start); i < static_cast<int>(visible.size()); ++i) {
             const auto& cut = visible[i];
             if (cut.start > view_start + view_span) break;
             edge(cut.start, false);
@@ -616,7 +595,7 @@ void SliceWorkbenchPage::draw_timeline(const Rect& area) {
 
     // 播放头
     {
-        const float x = time_to_x(playhead);
+        const float x = time_to_x(page.playhead);
         if (x >= body.x && x <= body.x + body.w) {
             dl.line(Vec2{x, area.y}, Vec2{x, body.y + body.h}, rgba(p.success), 1.4f);
             dl.circleFilled(Vec2{x, area.y + ruler_h * 0.5f}, fs * 0.22f, rgba(p.success), 10);
@@ -680,31 +659,31 @@ std::string row_text(std::string text, float width) {
 }
 }
 
-void SliceWorkbenchPage::draw_interval_list(const Rect& area) {
+void IntervalList::paint(SliceWorkbenchPage& page, const Rect& area) {
     Canvas dl = Canvas::window();
     const auto& p = pal();
     const float fs = metrics::fontSize(), row_h = fs * 2.7f;
-    const bool preview = streaming();
-    const int count = preview ? static_cast<int>(draft_cuts.size()) : list_size();
-    const auto title = preview ? std::format("{}  {}/{}", draft_stage == 1 ? "识别草稿" : "分段复核", draft_done, draft_total)
-        : std::format("{}  {}", review_only ? "待复核" : "切片与识别", count);
+    const bool preview = page.streaming();
+    const int count = preview ? static_cast<int>(page.draft_cuts.size()) : page.list_size();
+    const auto title = preview ? std::format("{}  {}/{}", page.draft_stage == 1 ? "识别草稿" : "分段复核", page.draft_done, page.draft_total)
+        : std::format("{}  {}", page.review_only ? "待复核" : "切片与识别", count);
     const auto list = list_panel(dl, area, title, preview ? "分析中 · 只读" :
-        review_only ? std::format("共 {} 段", project.cuts.size()) : "点击定位 · 悬停查看详情");
-    const int current = preview ? draft_selected : selected;
-    const int center = current == last_interval_selected ? -1 : preview ? current : selected_row();
+        page.review_only ? std::format("共 {} 段", page.project.cuts.size()) : "点击定位 · 悬停查看详情");
+    const int current = preview ? page.draft_selected : page.selected;
+    const int center = current == last_interval_selected ? -1 : preview ? current : page.selected_row();
     last_interval_selected = current;
     scroll_rows(list, row_h, count, center, interval_scroll);
     dl.pushClip(list);
     if (!count) {
-        const auto message = !can_edit ? "正在分析音频，识别结果将在这里显示" :
-            review_only ? "没有待复核的区间" : "分析音频或打开工程，查看分段时间和识别文字";
+        const auto message = !page.can_edit ? "正在分析音频，识别结果将在这里显示" :
+            page.review_only ? "没有待复核的区间" : "分析音频或打开工程，查看分段时间和识别文字";
         dl.text({list.x + fs * .75f, list.y + fs * .85f}, message, rgba(p.text_muted), fs * .85f);
     }
     for (int k = static_cast<int>(interval_scroll / row_h); k < count; ++k) {
         const float y = list.y + k * row_h - interval_scroll;
         if (y >= list.y + list.h) break;
-        const int i = preview ? k : list_index(k);
-        const auto& cut = preview ? draft_cuts[i] : project.cuts[i];
+        const int i = preview ? k : page.list_index(k);
+        const auto& cut = preview ? page.draft_cuts[i] : page.project.cuts[i];
         const Rect row{list.x, y, list.w, row_h};
         const auto hit = hitTest(i, "##swIntervalRow", row);
         const bool active = current == i;
@@ -721,7 +700,7 @@ void SliceWorkbenchPage::draw_interval_list(const Rect& area) {
         const std::string tag = preview ? "" : !cut.recognized_text.empty() ? "识别" : "台词";
         const std::string label = (tag.empty() ? "" : tag + "  ") + (heard.empty() ? "未识别出文字" : heard);
         dl.text({x, y + fs * 1.37f}, row_text(label, row.w - fs * 2.f), rgba(p.text), fs * .87f);
-        if (hit.pressed) focus_row(i);
+        if (hit.pressed) page.focus_row(i);
         if (hit.hovered) {
             auto details = label;
             if (!cut.recognized_text.empty() && cut.text != heard) details += "\n导出  " + cut.text;
@@ -733,27 +712,27 @@ void SliceWorkbenchPage::draw_interval_list(const Rect& area) {
     list_scrollbar(dl, list, row_h, count, interval_scroll);
 }
 
-void SliceWorkbenchPage::draw_text_list(const Rect& area) {
+void ScriptList::paint(SliceWorkbenchPage& page, const Rect& area) {
     Canvas dl = Canvas::window();
     const auto& p = pal();
     const float fs = metrics::fontSize(), row_h = fs * 2.7f;
-    const bool preview = streaming();
-    const bool excluded = show_excluded && !was_analyzing;
-    const auto& lines = excluded ? project.excluded : script_blocks;
-    const auto& cuts = preview ? draft_cuts : project.cuts;
-    const int current = preview ? draft_selected : selected;
+    const bool preview = page.streaming();
+    const bool excluded = page.show_excluded && !page.was_analyzing;
+    const auto& lines = excluded ? page.project.excluded : page.script_blocks;
+    const auto& cuts = preview ? page.draft_cuts : page.project.cuts;
+    const int current = preview ? page.draft_selected : page.selected;
     const int block = current >= 0 && current < static_cast<int>(cuts.size()) ? cuts[current].source_block : 0;
     const int count = static_cast<int>(lines.size());
     const auto title = std::format("{}  {}", excluded ? "未收录台词" : "素材原文", count);
-    auto info = excluded ? std::string("不参与导出") : path_filename(script_path);
-    if (!excluded && linked_blocks > 0) info += std::format("  ·  已关联 {}/{}", linked_blocks, count);
+    auto info = excluded ? std::string("不参与导出") : path_filename(page.script_path);
+    if (!excluded && page.linked_blocks > 0) info += std::format("  ·  已关联 {}/{}", page.linked_blocks, count);
     const auto list = list_panel(dl, area, title, info);
     float& offset = excluded ? excluded_scroll : text_scroll;
     const int center = !excluded && std::exchange(center_text_selection, false) && block > 0 && block <= count ? block - 1 : -1;
     scroll_rows(list, row_h, count, center, offset);
     dl.pushClip(list);
     if (!count) {
-        const auto hint = script_error.empty() ? "未找到原文。把同名 TXT 放到音频旁，再点「重读原文」。" : script_error;
+        const auto hint = page.script_error.empty() ? "未找到原文。把同名 TXT 放到音频旁，再点「重读原文」。" : page.script_error;
         dl.text({list.x + fs * .75f, list.y + fs * .85f}, row_text(hint, list.w - fs), rgba(p.text_muted), fs * .85f);
         if (metrics::mouseHoveringRect(list)) metrics::tooltip(hint);
     }
@@ -761,18 +740,18 @@ void SliceWorkbenchPage::draw_text_list(const Rect& area) {
         const float y = list.y + k * row_h - offset;
         if (y >= list.y + list.h) break;
         const Rect row{list.x, y, list.w, row_h};
-        const int i = excluded ? -1 : script_rows[k];
+        const int i = excluded ? -1 : page.script_rows[k];
         const bool active = !excluded && block == k + 1;
         const auto hit = hitTest(k, "##swTextRow", row);
         if (active || hit.hovered) dl.rectFilled(row, rgba(active ? p.accent_soft : p.hover), fs * .22f);
         const float x = row.x + fs * .72f;
-        const bool missing = !excluded && !preview && linked_blocks > 0 && i < 0;
+        const bool missing = !excluded && !preview && page.linked_blocks > 0 && i < 0;
         const auto meta = excluded ? "未收录" : active ? std::format("对应切片 {}", current + 1) :
             i >= 0 ? std::format("对应切片 {}", i + 1) : missing ? "未关联" : preview ? "待对齐" : "";
         dl.text({x, y + fs * .29f}, std::format("{:02}    {}", k + 1, meta),
             rgba(excluded || missing ? p.warning : active ? p.accent : p.text_muted), fs * .75f);
         dl.text({x, y + fs * 1.37f}, row_text(lines[k], row.w - fs * 1.4f), rgba(p.text), fs * .87f);
-        if (hit.pressed && !excluded) select_script(k);
+        if (hit.pressed && !excluded) page.select_script(k);
         if (hit.hovered) metrics::tooltip(lines[k]);
     }
     dl.popClip();

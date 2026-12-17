@@ -16,6 +16,40 @@ export extern "C++" {
 
 namespace voc::ui {
 
+struct ReferenceAudioRow : PathRow {
+    struct ReferenceCheck {
+        std::string path;
+        gsv::Status status;
+    };
+    tasks::Latest<ReferenceCheck> reference_check_;
+    std::optional<std::string> reference_project_;
+    std::uint64_t reference_request_ = 0;
+    bool checking_reference_ = false;
+    void cancel_reference_check();
+    void poll_reference_check(voc::GsvSynthesis& a);
+    void connect(GsvSynthesis& a, DialogService& dialogs);
+};
+
+struct GsvModelRow : PathRow {
+    tasks::Latest<std::pair<std::string, std::string>> check;
+    bool pending = false;
+    void connect(GsvSynthesis& synthesis, DialogService& files);
+    void refresh(GsvSynthesis& synthesis);
+};
+
+struct WeightPicker : mk::SearchCombo<"gsvWeightPreset"> {
+    tasks::Latest<std::vector<assets::WeightCandidate>> scan;
+    std::vector<std::string> paths;
+    int index = 0, type = -1;
+    bool scanning = false, identifying = false;
+    std::string project, directory, base;
+    struct Checkpoint { std::string path, version; };
+    tasks::Latest<Checkpoint> identify;
+    void select_weight(GsvSynthesis& synthesis, int kind, const std::string& path);
+    void refresh(GsvSynthesis& synthesis, int kind);
+    void reload(const AppConfig& cfg, int kind);
+};
+
 namespace gsv_ui {
 using namespace Mk::ui;
 using Mk::ui::button;
@@ -81,7 +115,7 @@ inline auto batchToggleRowUI() {
 inline auto cacheDitRowUI() {
     return row("gsvCacheDitRow"_id).children(
         label("gsvCacheDitLabel"_id, "cache-dit"),
-        combo("gsvCacheDit"_id));
+        widget<Choice<"gsvCacheDit">>());
 }
 
 inline auto cacheDitParamsRowUI() {
@@ -116,35 +150,35 @@ inline auto advancedUI() {
 inline auto modeRowUI() {
     return row("gsvModeRow"_id).children(
         label("gsvVersionLabel"_id, ""),
-        combo("gsvVersion"_id),
+        widget<Choice<"gsvVersion">>(),
         label("gsvDeviceLabel"_id, ""),
-        combo("gsvDevice"_id));
+        widget<Choice<"gsvDevice">>());
 }
 
 inline auto fp16RowUI() {
-    return row("gsvFp16Row"_id).children(label("gsvFp16Label"_id, ""), combo("gsvFp16"_id));
+    return row("gsvFp16Row"_id).children(label("gsvFp16Label"_id, ""), widget<Choice<"gsvFp16">>());
 }
 
 inline auto languageRowUI() {
     return row("gsvLanguageRow"_id).children(
         label("gsvLanguageLabel"_id, ""),
-        combo("gsvLanguage"_id),
+        widget<Choice<"gsvLanguage">>(),
         label("gsvRefLanguageLabel"_id, ""),
-        combo("gsvRefLanguage"_id));
+        widget<Choice<"gsvRefLanguage">>());
 }
 
 inline auto splitRowUI() {
     return row("gsvSplitRow"_id).children(
         label("gsvSplitLabel"_id, ""),
-        combo("gsvSplit"_id));
+        widget<Choice<"gsvSplit">>());
 }
 
 inline auto samplingRowUI() {
     return row("gsvSamplingRow"_id).children(
         label("gsvStepsLabel"_id, ""),
-        combo("gsvSteps"_id),
+        widget<Choice<"gsvSteps">>(),
         label("gsvCfgLabel"_id, ""),
-        combo("gsvCfg"_id));
+        widget<Choice<"gsvCfg">>());
 }
 
 inline auto actionsUI() {
@@ -156,26 +190,26 @@ inline auto actionsUI() {
 
 inline auto weightRowUI() {
     return row("gsvWeightRow"_id).children(
-        combo("gsvWeightType"_id),
+        widget<Choice<"gsvWeightType">>(),
         customWidget("gsvWeightFile"_id, [] { return PathRow{}; }));
 }
 
 inline auto weightPickRowUI() {
     return row("gsvWeightPickRow"_id).children(
-        combo("gsvWeightPreset"_id),
+        widget<WeightPicker>(),
         button("gsvWeightRefresh"_id, gsv_caption("刷新", "刷新模型路径")));
 }
 
 inline auto paramsColUI() {
     return column("gsvParamsCol"_id).children(
         customWidget("gsvParamsTitle"_id, [] { return SectionTitle{}; }),
-        customWidget("gsvModels"_id, [] { return PathRow{}; }),
+        customWidget("gsvModels"_id, [] { return GsvModelRow{}; }),
         weightRowUI(),
         weightPickRowUI(),
         modeRowUI(),
         fp16RowUI(),
         languageRowUI(),
-        customWidget("gsvRef"_id, [] { return PathRow{}; }),
+        customWidget("gsvRef"_id, [] { return ReferenceAudioRow{}; }),
         label("gsvRefTextLabel"_id, gsv_caption("参考文本（与参考音频内容一致）", "参考音频的文本")),
         inputTextString("gsvRefText"_id),
         label("gsvTextLabel"_id, gsv_caption("待合成文本", "需要合成的文本")),
@@ -284,38 +318,6 @@ struct GsvPage {
     }
 
 
-	// Combo 的绑定值（shadow）：0 = v5turbo，1 = v5dev；split 0..5 = cut0..cut5
-	// steps: 0 = 模型默认，1..4 = 4/8/16/32 步；cfg: 0 = 模型默认，1..3 = 0/1.0/1.3
-	int version_index = 0;
-	int split_index = 5;
-	int device_index = 0;
-	int steps_index = 0;
-	int cfg_index = 0;
-	int language_index = 0;
-	int reference_language_index = 0;
-	// fp16 三态：0 = auto（默认），1 = on，2 = off（映射 cfg.gsv_use_fp16 字符串，持久化）
-	int fp16_index = 0;
-	int applied_version_index_ = -1;
-	int applied_split_index_ = -1;
-	int applied_device_index_ = -1;
-	int applied_steps_index_ = -1;
-	int applied_cfg_index_ = -1;
-	int applied_language_index_ = -1;
-	int applied_reference_language_index_ = -1;
-	int applied_fp16_index_ = -1;
-
-	int cache_dit_index_ = 0;            // cache-dit 下拉 shadow（off/auto/f4/f8/f16）
-	int cache_dit_applied_ = -1;
-	int weight_index = 0;
-	std::vector<std::string> weight_preset_labels_;      // 下拉显示文本
-	std::vector<const char*> weight_preset_ptrs_;        // Combo 需要的 const char* 数组
-	std::vector<std::string> weight_preset_paths_;       // 对应路径（空 = 不指定，用模型包默认）
-	int weight_preset_index_ = 0;                       // Combo 当前索引（写回 cfg 路径）
-	int weight_preset_applied_ = -1;
-	int weight_preset_type_ = -1;                       // 上次枚举对应的权重类型（切换时重扫）
-	bool rescan_weight_candidates_ = false;             // 「刷新」按钮：下一帧重扫权重目录
-	std::string weight_preset_root_;                    // 上次枚举对应的 gsv_root（工程移动后重扫）
-
 	decltype(Mk::ui::part(gsv_ui::layout())) root{gsv_ui::layout()};
 	decltype(Mk::ui::part(gsv_ui::synthTabsUI())) synth_tabs_{gsv_ui::synthTabsUI()};
 	decltype(Mk::ui::part(gsv_ui::textEditorCardUI())) text_editor_{gsv_ui::textEditorCardUI()};
@@ -353,22 +355,9 @@ struct GsvPage {
     void load_defaults();
 	void draw(const Rect& r);
 	void leave();
-	void rescan_weights(voc::GsvSynthesis& a);
-    void poll_weights(voc::GsvSynthesis& a);
-    std::string weight_preset_models_, weight_preset_training_base_;
-    bool scanning_weights_ = false;
-    tasks::Latest<std::vector<assets::WeightCandidate>> weight_scan_;
-    struct ReferenceCheck {
-        std::string path;
-        gsv::Status status;
-    };
-    tasks::Latest<ReferenceCheck> reference_check_;
-    std::optional<std::string> reference_project_;
-    std::uint64_t reference_request_ = 0;
-    bool checking_reference_ = false;
-    void cancel_reference_check();
-    void poll_reference_check(voc::GsvSynthesis& a);
-	void select_weight(voc::GsvSynthesis& a, int type, const std::string& picked);
+    auto& parameters() { return root["gsvParamsCard"_id]["gsvParamsBody"_id]["gsvParamsScroll"_id]["gsvParamsCol"_id]; }
+    auto& reference() { return parameters()["gsvRef"_id]; }
+    auto& weights() { return parameters()["gsvWeightPickRow"_id]["gsvWeightPreset"_id]; }
 };
 
 } // namespace voc::ui

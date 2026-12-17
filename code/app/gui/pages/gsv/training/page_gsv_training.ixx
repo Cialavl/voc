@@ -15,12 +15,20 @@ using namespace Mk::ui;
 using Mk::ui::button;
 using Mk::ui::card;
 
+struct VersionPicker : Choice<"version"> {
+    bool manual = false;
+};
+
+struct BaseWeight : PathRow {
+    std::array<std::string, 2> overrides;
+};
+
 inline auto modeUI() {
     return row("trainMode"_id).children(
         label("kindLabel"_id, gsv_caption("阶段")),
         combo("kind"_id),
         label("versionLabel"_id, gsv_caption("模型版本", "训练模型的版本")),
-        combo("version"_id),
+        widget<VersionPicker>(),
         label("rankLabel"_id, gsv_caption("LoRA 秩", "LoRA秩")),
         combo("rank"_id));
 }
@@ -70,8 +78,8 @@ inline auto actionsUI() {
 inline auto formUI() {
     return column("trainingForm"_id).children(
         modeUI(),
-        customWidget("dataset"_id, [] { return PathRow{}; }),
-        customWidget("base"_id, [] { return PathRow{}; }),
+        customWidget("dataset"_id, [] { return SuggestedPath{}; }),
+        customWidget("base"_id, [] { return BaseWeight{}; }),
         customWidget("output"_id, [] { return PathRow{}; }),
         scheduleUI(),
         deviceUI(),
@@ -98,10 +106,7 @@ struct GsvTrainingPanel {
     void refresh(const Rect& rect, const std::string& suggested_dataset);
 
 private:
-    void load_defaults();
-    Mk::EventSubscription ready_;
     voc::GsvSynthesis& synthesis_;
-    std::string checkpoint_name_, weights_name_;
 
     struct Parameters {
         int epochs, batch, save_every;
@@ -110,12 +115,10 @@ private:
         std::string resume_from;
     };
     std::array<Parameters, 3> params_{{{15, 2, 5}, {2, 1, 1}, {2, 1, 1}}};
-    std::string dataset_, graphs_, frontend_, output_;
-    std::array<std::string, 2> bases_;
-    bool manual_dataset_ = false, grad_checkpointing_ = false;
+    bool grad_checkpointing_ = false;
     bool dpo_ = false;
     bool gpu_train_available_ = false;
-    int kind_ = 0, version_ = 0, rank_ = 1, device_ = 0, amp_ = 0;
+    int kind_ = 0, rank_ = 1, device_ = 0, amp_ = 0;
 
     void start();
     void cancel();

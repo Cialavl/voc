@@ -21,8 +21,22 @@ inline auto listHeadUI() {
         button("resRefresh"_id, "刷新列表"));
 }
 
+struct OutputList : mk::ChildRegion<"resListBody"> {
+    struct ListState {
+        float scroll = 0.f;
+        bool restore_scroll = true;
+        std::string selection;
+    };
+    // 仅保存界面状态。音频、波形和扫描结果仍由应用统一管理。
+    std::map<std::string, ListState> lists;
+    std::vector<std::size_t> visible;
+    std::optional<std::size_t> revision;
+    std::string listed_filter, subtitle;
+
+};
+
 inline auto listColUI() {
-    return column("resListCol"_id).children(listHeadUI(), childRegion("resListBody"_id));
+    return column("resListCol"_id).children(listHeadUI(), widget<OutputList>());
 }
 
 inline auto previewActionsUI() {
@@ -83,23 +97,18 @@ struct ResultsPage {
 	Mk::wg2::ChromeSlot chromeSlot{};
 
 	// 删除确认框：mkui 标准对话框；常驻页面成员，open/回调只设置一次
-	mk::ConfirmDialog confirm;
+    struct DeleteDialog : mk::ConfirmDialog { std::string path; } confirm;
     void visitChildren(auto visit) { visit(root); visit(confirm); }
-	std::string pending_delete;
-
-    struct ListState {
-        float scroll = 0.f;
-        bool restore_scroll = true;
-        std::string selection;
-    };
-    // 仅保存界面状态。音频、波形和扫描结果仍由应用统一管理。
-    std::map<std::string, ListState> lists;
-    ListState* current = nullptr;
-    std::vector<std::size_t> visible;
-    std::optional<std::size_t> revision;
-    std::string listed_filter, subtitle;
-
-    const ResultItem* selected() const { return current ? history.find(current->selection) : nullptr; }
+    auto& list() { return root["resListCard"_id]["resListCol"_id]["resListBody"_id]; }
+    auto* current() {
+        auto& states = list().lists;
+        auto found = states.find(filter);
+        return found == states.end() ? nullptr : &found->second;
+    }
+    const ResultItem* selected() {
+        const auto* active = current();
+        return active ? history.find(active->selection) : nullptr;
+    }
     void select(const std::string& path);
     void sync_list(bool entering);
 	void init();

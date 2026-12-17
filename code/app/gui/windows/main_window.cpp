@@ -177,7 +177,7 @@ void Workbench::refresh() {
     catalog_ui::each(window.find("book"_id), [](auto& page) {
         if constexpr (requires { page.poll(false); }) page.poll(false);
     });
-    startup.poll(*this, panel<ResultsPage>().filter);
+    if (startup.pending()) startup.poll(*this);
     if (is_light_theme() != prefs.cfg.light_theme) {
         const auto theme = make_theme(prefs.cfg.light_theme, window.host().fontSize());
         window.host().setTheme(theme);
@@ -192,12 +192,11 @@ void Workbench::refresh() {
     if (current != screen::Slices) panel<SliceWorkbenchPage>().leave_preview();
     // 切片编辑器还要合并流式返回的片段，即使当前正在浏览其他页。
     panel<SliceWorkbenchPage>().update();
-    startup.poll_editor(panel<SliceWorkbenchPage>());
+    if (startup.editor_pending()) startup.poll_editor(panel<SliceWorkbenchPage>());
     panel<GsvPage>().annotation_panel.poll_editor();
     const auto bounds = window.contentRect();
     const auto fs = mk::metrics::fontSize();
     sync_navigation(bounds.w / fs, bounds.h / fs);
-    sync_status(bounds.w / fs);
 }
 
 void Workbench::show_help() {

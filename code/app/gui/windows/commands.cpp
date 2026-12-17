@@ -22,11 +22,11 @@ void Workbench::bind_actions() {
     }, true);
     host.addShortcut(mk::Key::Enter, [this, &studio] {
         if (current_page() != screen::Studio) return;
-        if (!studio.run.active() && !studio.engine.loading()) studio.start_run();
+        if (!studio.run.active() && !studio.engine.loading()) panel<StudioPage>().generate();
     }, true);
-    host.addShortcut(mk::Key::O, [this, &studio] {
+    host.addShortcut(mk::Key::O, [this] {
         if (current_page() != screen::Studio) return;
-        files.pick_text_file([&studio](const std::string& path) { studio.import_script(path); });
+        files.pick_text_file([this](const std::string& path) { panel<StudioPage>().open_script(path); });
     }, true);
     host.addShortcut(mk::Key::R, [this] {
         voices.rescan_library();
@@ -45,10 +45,10 @@ void Workbench::bind_actions() {
     });
 
     // 系统文件拖入：.txt 直接载入台词
-    host.onFilesDropped([&studio](std::vector<std::string> files) {
+    host.onFilesDropped([this](std::vector<std::string> files) {
         for (const auto& file : files) {
             if (voc::path_extension(file) == ".txt") {
-                studio.import_script(file);
+                panel<StudioPage>().open_script(file);
                 break;
             }
         }

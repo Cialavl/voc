@@ -20,8 +20,8 @@ PageStatus ResultsPage::status() {
     const auto& p = pal();
     PageStatus s;
     s.dot = rgba(p.success);
-    s.outputs = visible.size();
-    s.text = "生成记录 " + std::to_string(visible.size()) + " 条";
+    s.outputs = list().visible.size();
+    s.text = "生成记录 " + std::to_string(list().visible.size()) + " 条";
     if (const auto* item = history.find(history.player.source()); item && shows(*item)) {
         s.busy = true;
         s.text = "试听中 · " + path_filename(item->path);
@@ -133,8 +133,8 @@ const char* output_empty_hint(const std::string& filter) {
 // 行内容与迁移前一致（播放/停止图标 + 文件名 + 秒数/体积 + 时间），滚动复用
 void draw_result_list(ResultsPage& page) {
     auto& app = page.history;
-    auto& state = *page.current;
-    const auto& visible = page.visible;
+    auto& state = *page.current();
+    const auto& visible = page.list().visible;
     const auto& filter = page.filter;
 	const Palette& p = pal();
 	const float fs = metrics::fontSize();
@@ -285,44 +285,44 @@ void draw_preview_empty(voc::OutputHistory&) {
 void ResultsPage::select(const std::string& path) {
     const auto* item = history.find(path);
     if (!item || !shows(*item)) return;
-    current = &lists[filter];
-    current->selection = item->path;
+    list().lists[filter].selection = item->path;
     history.player.load_clip(item->path);
     history.settings.feedback.set_status("结果 · " + item->name);
 }
 
 void ResultsPage::sync_list(bool entering) {
 	auto& a = history;
-	auto& state = lists[filter];
-    const bool changed = revision != a.results_revision || listed_filter != filter;
+    auto& rows = list();
+	auto& state = rows.lists[filter];
+    const bool changed_filter = rows.listed_filter != filter;
+    const bool changed = rows.revision != a.results_revision || changed_filter;
     if (changed) {
-        visible.clear();
+        rows.visible.clear();
         std::uint64_t total_bytes = 0;
         std::set<std::string> formats;
         for (std::size_t i = 0; i < a.results.size(); ++i) {
             const auto& item = a.results[i];
             if (!shows(item)) continue;
-            visible.push_back(i);
+            rows.visible.push_back(i);
             total_bytes += item.bytes;
             if (!item.format.empty()) formats.insert(item.format);
         }
-        subtitle = std::to_string(visible.size()) + " 个文件";
-        if (total_bytes) subtitle += " · " + format_bytes(total_bytes);
-        if (formats.size() == 1) subtitle += " · " + *formats.begin();
-        revision = a.results_revision;
-        listed_filter = filter;
+        rows.subtitle = std::to_string(rows.visible.size()) + " 个文件";
+        if (total_bytes) rows.subtitle += " · " + format_bytes(total_bytes);
+        if (formats.size() == 1) rows.subtitle += " · " + *formats.begin();
+        rows.revision = a.results_revision;
+        rows.listed_filter = filter;
     }
-    const bool switching = entering || current != &state;
+    const bool switching = entering || changed_filter;
     if (!switching && !changed) return;
-    current = &state;
     if (switching) state.restore_scroll = true;
     root["resListCard"_id]["resListCol"_id]["resListBody"_id].idname = "vocResultsList/" + filter;
-    if (visible.empty()) {
+    if (rows.visible.empty()) {
         state = {};
         return;
     }
     const auto* saved = selected();
-    if (!saved || !shows(*saved)) state.selection = a.results[visible.front()].path;
+    if (!saved || !shows(*saved)) state.selection = a.results[rows.visible.front()].path;
     a.player.load_clip(state.selection);
 }
 
@@ -461,8 +461,8 @@ void ResultsPage::init() {
 		del.onClick([this] {
 			const ResultItem* r = selected();
 			if (!r || !shows(*r)) return;
-			pending_delete = r->path;
-			confirm.text = path_filename(pending_delete);
+			confirm.path = r->path;
+			confirm.text = path_filename(confirm.path);
 			confirm.open = true;
 		});
 
@@ -484,16 +484,16 @@ void ResultsPage::init() {
 	confirm.okLabel = "删除";
 	confirm.cancelLabel = "取消";
 	confirm.onOk = [this] {
-		if (pending_delete.empty()) return;
-        history.remove(std::exchange(pending_delete, {}));
+		if (confirm.path.empty()) return;
+        history.remove(std::exchange(confirm.path, {}));
 	};
-	confirm.onCancel = [this] { pending_delete.clear(); };
+	confirm.onCancel = [this] { confirm.path.clear(); };
 }
 
 void ResultsPage::draw(const Rect& r) {
 	voc::OutputHistory& a = history;
 	// PageBook 的侧栏点击可在导航同步之前绘制新页面。
-	sync_list(!current);
+	sync_list(false);
 	const float fs = mk::metrics::fontSize();
 	const ResultItem* sel = selected();
 	if (sel && !shows(*sel)) sel = nullptr;
@@ -506,7 +506,7 @@ void ResultsPage::draw(const Rect& r) {
 	auto& listHead = listCard["resListCol"_id]["resListHead"_id];
 	listHead.spacing = fs * 0.35f;
 	listHead["resListTitle"_id].title = output_title(filter);
-	listHead["resListTitle"_id].subtitle = subtitle;
+	listHead["resListTitle"_id].subtitle = list().subtitle;
 	apply_secondary_style(listHead["resOpenDir"_id], fs);
 	apply_secondary_style(listHead["resRefresh"_id], fs);
 	mk::setShrinkPriority(listHead["resListTitle"_id], 1);
@@ -581,7 +581,7 @@ void ResultsPage::draw(const Rect& r) {
 	previewBody["resPath"_id].text = sel ? sel->path : std::string();
 	previewBody["resRate"_id].value = sel ? result_audio_meta(a, *sel) : std::string("—");
 
-	if (visible.empty()) mk::layout(listCard, r);
+	if (list().visible.empty()) mk::layout(listCard, r);
 	else {
 		if (sel) {
 			fit_preview(previewCard, split.second, previewBody["resWave"_id], 1.5f, kWaveRowH,

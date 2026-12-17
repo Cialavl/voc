@@ -426,7 +426,8 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, Workben
         main.get()->open(output_tools[0]);
     });
     checks.until("resize output preview", 15, [&] {
-        return app.panel<ResultsPage>().selected() && app.player.wave_path() == app.panel<ResultsPage>().current->selection && app.player.clip().valid();
+        const auto* selected = app.panel<ResultsPage>().selected();
+        return selected && app.player.wave_path() == selected->path && app.player.clip().valid();
     });
 
     // 依据实际布局结果二分定位切换点，避免在自检里再实现一遍分栏和高度公式。
@@ -443,7 +444,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, Workben
             if (library) {
                 search_field().setText("布局");
                 Mk::wg2::requestFocus(search_field());
-            } else if (auto* current = main.get()->panel<ResultsPage>().current) {
+            } else if (auto* current = main.get()->panel<ResultsPage>().current()) {
                 current->scroll = 64.f;
                 current->restore_scroll = true;
             }
@@ -451,7 +452,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, Workben
         checks.each(name, 120, [&, library, height, name, lo = 0, hi = 0, next = 0,
             wait = 0, step = -1, selection = std::string{}]() mutable {
             static constexpr int offsets[] = {-1, 0, 1, 0, -1, 0};
-            const auto& selected = library ? app.prefs.cfg.selected_voice : app.panel<ResultsPage>().current->selection;
+            const auto& selected = library ? app.prefs.cfg.selected_voice : app.panel<ResultsPage>().current()->selection;
             if (!hi) {
                 selection = selected;
                 const auto limits = main.getWindow()->clientSizeLimits();
@@ -481,7 +482,7 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, Workben
                 if (!Mk::wg2::hasFocus(search_field()) || std::string_view(search_field().c_str()) != "布局")
                     fail(std::format("{} 搜索框焦点或文本丢失", name));
             } else {
-                const auto* current = main.get()->panel<ResultsPage>().current;
+                const auto* current = main.get()->panel<ResultsPage>().current();
                 if (!current || current->scroll != 64.f) fail(std::format("{} 列表滚动位置丢失", name));
             }
             if (selected.empty() || selection != selected) fail(std::format("{} 选中项丢失", name));
@@ -543,7 +544,8 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, Workben
     shot_and_verify("resize-1600x960-gsv-training", 1600, 960);
     checks.action([&] { main.get()->open(output_tools[0]); });
     checks.until("resize restored output preview", 15, [&] {
-        return app.panel<ResultsPage>().selected() && app.player.wave_path() == app.panel<ResultsPage>().current->selection && app.player.clip().valid();
+        const auto* selected = app.panel<ResultsPage>().selected();
+        return selected && app.player.wave_path() == selected->path && app.player.clip().valid();
     });
     shot_and_verify("resize-1600x960-restored", 1600, 960);
 
@@ -759,8 +761,8 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
         checks.action([&] { passed = passed && app.panel<GsvPage>().synthesis.gsv.done; });
     }
     if (!env_utf8("VOC_RVC_AUTORUN").empty()) {
-        checks.until("RVC", 120, [&] { return app.panel<RvcPage>().service().rvc.done || app.panel<RvcPage>().service().rvc.failed; });
-        checks.action([&] { passed = passed && app.panel<RvcPage>().service().rvc.done; });
+        checks.until("RVC", 120, [&] { return app.panel<RvcPage>().conversion().rvc.done || app.panel<RvcPage>().conversion().rvc.failed; });
+        checks.action([&] { passed = passed && app.panel<RvcPage>().conversion().rvc.done; });
     }
     if (!env_utf8("VOC_REALTIME_AUTORUN").empty()) {
         checks.until("realtime", 60, [&] { return app.panel<RealtimePage>().service().realtime.ready || app.panel<RealtimePage>().service().realtime.failed; });
@@ -776,13 +778,17 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
                 (!analyze || (app.startup.autorun_started && !editor.was_analyzing));
         };
         checks.until("slice editor", analyze ? 600 : 30, [&, analyze, ready] {
-            const auto& editor = main.get()->panel<SliceWorkbenchPage>();
+            auto& editor = main.get()->panel<SliceWorkbenchPage>();
             return ready() || !editor.last_error.empty() ||
                 (analyze && app.startup.autorun_started && editor.can_edit && !editor.was_analyzing &&
-                 !editor.audio_loading && !editor.preprocess_running && !editor.asr_running);
+                 !editor.audio_loading && !editor.preprocessing().running && !editor.asr_running);
         });
         checks.action([&, ready] {
             auto& editor = main.get()->panel<SliceWorkbenchPage>();
+            if (!editor.project.character.empty() && editor.roles().character() != editor.project.character) {
+                std::cerr << "[voc] imported slice role lost its selection\n";
+                passed = false;
+            }
             if (!ready() || !editor.check_timeline(directory)) {
                 std::cerr << "[voc] slice timeline checks failed: " << editor.last_error << '\n';
                 main.close();
@@ -803,7 +809,8 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
         checks.action([&, page] { main.get()->select_page(page); });
         if (page == screen::Results && !env_utf8("VOC_GUI_SELECT_RESULT").empty()) {
             checks.until("output preview", 10, [&] {
-                return app.panel<ResultsPage>().selected() && app.player.wave_path() == app.panel<ResultsPage>().current->selection && app.player.clip().valid();
+                const auto* selected = app.panel<ResultsPage>().selected();
+                return selected && app.player.wave_path() == selected->path && app.player.clip().valid();
             });
         }
         checks.shot("page" + std::to_string(page));
@@ -870,6 +877,51 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
         app.prefs.dirty_settings = dirty;
         main.get()->panel<SettingsPage>()["setTabs"_id].select(0);
     });
+    if (!env_utf8("VOC_GUI_OUTPUT_FIXTURE").empty()) {
+        checks.action([&] {
+            // 同一帧内用内存数据来回切换，不提交音频任务，也不改工作区配置。
+            auto& panel = app.panel<RvcPage>().ui.find("rvcTabConvert"_id);
+            auto& source = panel.input();
+            auto& modes = panel.root["rvcConvertTabWrap"_id]["rvcConvertScroll"_id]["rvcConvertCol"_id]["rvcConvertMode"_id];
+            const bool original_mode = source.batch_mode;
+            auto single = std::exchange(source.single.input, "one.wav");
+            auto batch = std::exchange(source.batch.selected_files, std::vector<std::string>{"two.wav", "three.wav"});
+            modes["rvcBatchMode"_id].onClick();
+            const bool many = source.batch_mode && source.active().selected_files.size() == 2;
+            modes["rvcSingleMode"_id].onClick();
+            if (!many || source.batch_mode || source.active().input != "one.wav" || source.batch.selected_files.size() != 2) {
+                std::cerr << "[voc] RVC input mode lost its selection\n";
+                passed = false;
+            }
+            source.single.input = std::move(single);
+            source.batch.selected_files = std::move(batch);
+            source.batch_mode = original_mode;
+
+            auto& gsv = app.panel<GsvPage>();
+            auto& version = gsv.parameters()["gsvModeRow"_id]["gsvVersion"_id];
+            auto& form = gsv.prepare_panel.ui["prepareScroll"_id]["prepareForm"_id];
+            auto& manifest = form["input"_id];
+            auto& models = form["models"_id];
+            auto saved_path = manifest.override_path;
+            const auto previous = manifest.suggestion;
+            manifest.follow("first.list");
+            manifest.override_path = "manual.list";
+            manifest.follow("second.list");
+            const bool manual = manifest.path() == "manual.list";
+            manifest.onOpen();
+            auto original = std::exchange(models.override_path, "custom");
+            const bool custom = models.path() == "custom";
+            models["content"_id]["open"_id].onClick();
+            if (version.current.get() != &version.index || !manual || manifest.path() != "second.list" ||
+                !custom || models.path() != app.prefs.cfg.gsv_models) {
+                std::cerr << "[voc] GSV control binding or path fallback failed\n";
+                passed = false;
+            }
+            models.override_path = std::move(original);
+            manifest.override_path = std::move(saved_path);
+            manifest.follow(previous);
+        });
+    }
     // 使用工作台的真实导航目标，覆盖共享同一个页面编号的工具。
     for (int index : {2, 3, 5}) {
         checks.action([&, index] { main.get()->open(rvc_tools[index]); });
@@ -896,7 +948,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
             const bool bad_route = !main.get()->selected(route) || main.get()->sidebar_page() != source ||
                 book.pageCount() != screen::Count || book.currentTitle() != leaf ||
                 book.nav().selected.get() != book.current.get() || !tools.current.get() || *tools.current.get() != tool ||
-                tools.count.get() != tool + 1 || !output.current;
+                tools.count.get() != tool + 1 || !output.current();
             const bool bad_list = !env_utf8("VOC_GUI_OUTPUT_FIXTURE").empty() &&
                 (!output.selected() || output.selected()->module != route.filter ||
                  !title.subtitle.starts_with(std::to_string(count) + " 个文件") ||
@@ -953,17 +1005,17 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
         checks.action([&] {
             auto& output = main.get()->module_output();
             const auto clip = std::ranges::find(app.history.results, "clip-7.wav", &ResultItem::name);
-            if (!output.current || clip == app.history.results.end()) {
+            if (!output.current() || clip == app.history.results.end()) {
                 passed = false;
                 return;
             }
             remembered = clip->path;
             const auto previous = app.player.wave_path();
             PlaybackFixture::show(app.player);
-            const auto* workspace = app.panel<ResultsPage>().current;
+            const auto* workspace = app.panel<ResultsPage>().current();
             const auto workspace_selection = workspace ? workspace->selection : std::string{};
             output.select(remembered);
-            if (!workspace || workspace == output.current || workspace->selection != workspace_selection) {
+            if (!workspace || workspace == output.current() || workspace->selection != workspace_selection) {
                 std::cerr << "[voc] module selection changed the workspace output list\n";
                 passed = false;
             }
@@ -973,8 +1025,8 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
                 passed = false;
             }
             app.player.stop();
-            output.current->scroll = 64.f;
-            output.current->restore_scroll = true;
+            output.current()->scroll = 64.f;
+            output.current()->restore_scroll = true;
         });
     }
     std::string saved_gsv;
@@ -1010,7 +1062,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
     checks.action([&] { main.get()->open(longcat_tools[1]); });
     checks.action([&] { main.get()->window["toolbar"_id]["fifth"_id].onClick(); });
     checks.until("LongCat output restoration", 5, [&, submitted = false]() mutable {
-        auto* state = main.get()->module_output().current;
+        auto* state = main.get()->module_output().current();
         if (!main.get()->selected(longcat_output) || main.get()->sidebar_page() != screen::Library) return false;
         if (remembered.empty()) return true;
         // 等列表提交恢复请求，再等一帧读回 MKUI 已应用的位置。
