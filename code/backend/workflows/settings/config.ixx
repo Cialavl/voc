@@ -40,8 +40,8 @@ struct AppConfig {
 	std::string rt_index;             // 实时页 .index（空 = 按官方规则自动匹配 added 索引）
 	std::string rt_hostapi = "WASAPI";// 音频主机接口
 	bool  rt_wasapi_exclusive = false;// WASAPI 独占
-	std::string rt_input_device;      // 输入设备友好名（空 = 默认录音设备）
-	std::string rt_output_device;     // 输出设备友好名（空 = 默认播放设备）
+	std::string rt_input_device;      // 输入设备标识，兼容旧名称（空 = 默认录音设备）
+	std::string rt_output_device;     // 输出设备标识，兼容旧名称（空 = 默认播放设备）
 	int   rt_sr_mode = 0;             // 0 = 使用模型采样率（sr_model）/ 1 = 使用设备采样率（sr_device）
 	int   rt_pitch = 0;               // 音高 -16..16 半音
 	float rt_formant = 0.0f;          // 共振峰 -2..2（官方 formant）

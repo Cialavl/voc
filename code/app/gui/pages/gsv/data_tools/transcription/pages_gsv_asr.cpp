@@ -29,7 +29,7 @@ constexpr const char* kPrecisionValues[] = {"auto", "float32", "float16", "int8"
 
 void GsvAsrPanel::connect(DialogService& dialogs) {
     auto& app = prefs_;
-    ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { use_vad_ = !prefs_.cfg.vad_model.empty(); });
+    ready_ = ui.events().on<WorkspaceReady>([this](const auto&) { use_vad_ = !prefs_.cfg.vad_model.empty(); resolve_preset(); });
     languages_ = vocsp::whisper_languages();
     auto& form = ui["asrScroll"_id]["asrForm"_id];
     auto& title = form["title"_id];
@@ -46,14 +46,15 @@ void GsvAsrPanel::connect(DialogService& dialogs) {
     whisper.file(dialogs, gsv_caption("Whisper GGML 权重"), "*.bin");
     whisper.defaultPath = [this] { return prefs_.cfg.whisper_model; };
     auto& ct2 = form["ct2Model"_id];
-    ct2.label = gsv_caption("CTranslate2 权重目录");
-    ct2.valueFn = [this] { return ct2_path(); };
-    ct2.showOpen = false;
-    ct2.onBrowse = [this, &dialogs, &ct2] {
+    field_ui::title(ct2) = gsv_caption("CTranslate2 权重目录");
+    field_ui::value(ct2).valueFn = [this] { return ct2_path(); };
+    mk::setVisible(field_ui::open(ct2), false);
+    field_ui::browse(ct2).onClick = [this, &dialogs, &ct2] {
         dialogs.pick_folder([this, &ct2](const std::string& value) {
             if (value.empty()) return;
             ct2.override_path = value;
             size_ = 0;
+            resolve_preset();
         }, gsv_caption("选择 CTranslate2 权重目录"));
     };
     auto& backends = form["asrBackends"_id];
@@ -65,6 +66,7 @@ void GsvAsrPanel::connect(DialogService& dialogs) {
     };
     assign_combo(backends["backend"_id], kBackendLabels, backend_);
     assign_combo(backends["size"_id], kSizeLabels, size_);
+    backends["size"_id].onChange = [this](int) { resolve_preset(); };
     assign_combo(backends["precision"_id], kPrecisionLabels, precision_);
     auto& vad = form["vad"_id];
     vad.file(dialogs, gsv_caption("Silero VAD 权重"), "*.jit;*.pt");
@@ -90,22 +92,36 @@ void GsvAsrPanel::connect(DialogService& dialogs) {
     actions["run"_id].onClick([this] { start(); });
     actions["cancel"_id].onClick([this] { cancel(); });
     auto& manifest = form["manifest"_id];
-    manifest.label = gsv_caption("最近生成的清单");
-    manifest.valueFn = [this] { return last_manifest(); };
-    manifest.showBrowse = false;
-    manifest.onOpen = [this] { open_path(prefs_.log, prefs_.feedback, path_parent(last_manifest())); };
+    field_ui::configure(manifest, gsv_caption("最近生成的清单"));
+    mk::setVisible(field_ui::browse(manifest), false);
+    field_ui::open(manifest).onClick = [this] { open_path(prefs_.log, prefs_.feedback, path_parent(last_manifest())); };
 }
 
-std::string GsvAsrPanel::last_manifest() const {
-    return job_->snapshot().manifest;
+const std::string& GsvAsrPanel::last_manifest() const {
+    return field_ui::value(ui["asrScroll"_id]["asrForm"_id]["manifest"_id]).text.get();
+}
+
+void GsvAsrPanel::resolve_preset() {
+    preset_path_.clear();
+    if (size_ == 0) lookup_->cancel();
+    else lookup_->submit([size = size_](std::stop_token) { return vocsp::ct2_preset_path(kSizeLabels[size]); });
+}
+
+void GsvAsrPanel::collect() {
+    if (auto result = lookup_->poll()) {
+        if (result->first) preset_path_ = std::move(*result->first);
+        else prefs_.feedback.toast("无法定位 Faster-Whisper 模型目录");
+    }
+    if (auto path = job_->take_output(); !path.empty())
+        field_ui::value(ui["asrScroll"_id]["asrForm"_id]["manifest"_id]).text = std::move(path);
 }
 
 std::string GsvAsrPanel::ct2_path() const {
-    if (size_ == 0) return ui["asrScroll"_id]["asrForm"_id]["ct2Model"_id].path();
-    return vocsp::ct2_preset_path(kSizeLabels[size_]);
+    return size_ == 0 ? ui["asrScroll"_id]["asrForm"_id]["ct2Model"_id].path() : preset_path_;
 }
 
 void GsvAsrPanel::start() {
+    if (backend_ == 1 && ct2_path().empty()) return;
     auto& form = ui["asrScroll"_id]["asrForm"_id];
     const bool use_funasr = backend_ >= 2;
     std::string language = languages_[language_];
@@ -178,7 +194,7 @@ void GsvAsrPanel::refresh(const Rect& rect) {
     if (!state.backend.empty()) message += "  ·  " + state.backend;
     if (!state.last_error.empty()) message += "\n" + state.last_error;
     status.text = std::move(message);
-    setVisible(form["manifest"_id], !state.manifest.empty());
+    setVisible(form["manifest"_id], !last_manifest().empty());
 }
 
 } // namespace voc::ui

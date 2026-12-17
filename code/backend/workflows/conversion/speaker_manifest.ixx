@@ -24,6 +24,7 @@ struct SpeakerManifestJob {
     void save(std::string path, std::vector<SpeakerRowDraft> rows);
     void cancel();
     std::optional<SpeakerManifestUpdate> poll();
+    void notify(const auto& signal) { task_.set_completion_signal(signal); }
     bool busy() const { return busy_; }
 
 private:

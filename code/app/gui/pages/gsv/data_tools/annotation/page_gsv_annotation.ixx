@@ -18,12 +18,12 @@ using Mk::ui::card;
 inline auto formUI() {
     return column("annotationForm"_id).children(
         customWidget("title"_id, [] { return SectionTitle{}; }),
-        customWidget("input"_id, [] { return SuggestedPath{}; }),
-        customWidget("output"_id, [] { return PathRow{}; }),
+        customWidget("input"_id, [] { return LocalPath{}; }),
+        customWidget("output"_id, [] { return LocalPath{}; }),
         button("edit"_id, gsv_caption("打开校对窗口")),
         button("writeBack"_id, gsv_caption("打开校对窗口并写回原件")),
         textWrapped("status"_id),
-        customWidget("saved"_id, [] { return PathRow{}; }));
+        field_ui::pathUI("saved"_id));
 }
 
 inline auto layout() {
@@ -39,16 +39,14 @@ public:
     auto layout() { return gsv_annotation_ui::layout(); }
     void connect(DialogService& dialogs);
     void open_review(const std::string& manifest);
-    void poll(const std::string& asr_manifest);
     void poll_editor();
     AnnotationEditor& editor() { return editor_; }
     void refresh(const Rect& rect);
-    const std::string& saved_manifest() const { return saved_; }
+    const std::string& saved_manifest() const;
     std::string input_manifest() const;
 
 private:
     voc::WorkspaceSettings& prefs_;
-    std::string saved_, status_;
     bool same_document() const;
     std::string editor_project_, editor_input_, editor_output_;
     AnnotationEditor& editor_;

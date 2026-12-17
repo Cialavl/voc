@@ -56,11 +56,11 @@ std::string format_mmss(double seconds) {
 // ============ 按钮 / 进度条样式（与音色库页同款；每帧取主题色，换肤即时生效）============
 
 void apply_secondary_style(auto& button, float fs) {
-	apply_button_style(button, style_secondary(pal(), fs), fs);
+	mk::setStyle(button, style_secondary(pal(), fs));
 }
 
 void apply_primary_style(auto& button, float fs) {
-	apply_button_style(button, style_primary(pal(), fs), fs);
+	mk::setStyle(button, style_primary(pal(), fs));
 }
 
 void apply_danger_style(auto& button, float fs) {
@@ -73,7 +73,7 @@ void apply_danger_style(auto& button, float fs) {
 	style.active = Vec4(p.danger.x, p.danger.y, p.danger.z, 0.26f);
 	style.border = Vec4(p.danger.x, p.danger.y, p.danger.z, 0.35f);
 	style.text = p.danger;
-	apply_button_style(button, style, fs);
+	mk::setStyle(button, style);
 }
 
 // 试听进度条：胶囊、轨道用卡片内次级底色（亮/暗主题都有一点层次）
@@ -466,11 +466,11 @@ void ResultsPage::init() {
 			confirm.open = true;
 		});
 
-		body["resEngine"_id].key = "引擎";
-		body["resEngine"_id].value = "内置 · C++ / LibTorch";
-		body["resRate"_id].key = "采样率";
-		body["resRate"_id].value = "24000 Hz · 16 bit";
-		body["resWhere"_id].key = "保存位置";
+		field_ui::caption(body["resEngine"_id], "引擎");
+		body["resEngine"_id]["value"_id].text = "内置 · C++ / LibTorch";
+		field_ui::caption(body["resRate"_id], "采样率");
+		body["resRate"_id]["value"_id].text = "24000 Hz · 16 bit";
+		field_ui::caption(body["resWhere"_id], "保存位置");
 
 		body["resPath"_id].textColor = mk::ColorSlot::TextDisabled;
 
@@ -576,10 +576,10 @@ void ResultsPage::draw(const Rect& r) {
 	mk::setWarnOnCompression(openFolder);
 	mk::setWarnOnCompression(del);
 
-	previewBody["resWhere"_id].value =
+	previewBody["resWhere"_id]["value"_id].text =
 		sel ? path_filename(path_parent(sel->path)) : path_filename(a.settings.cfg.output_dir);
 	previewBody["resPath"_id].text = sel ? sel->path : std::string();
-	previewBody["resRate"_id].value = sel ? result_audio_meta(a, *sel) : std::string("—");
+	previewBody["resRate"_id]["value"_id].text = sel ? result_audio_meta(a, *sel) : std::string("—");
 
 	if (list().visible.empty()) mk::layout(listCard, r);
 	else {

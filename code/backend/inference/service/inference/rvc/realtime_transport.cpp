@@ -120,21 +120,12 @@ std::expected<RealtimeTransportDevices, std::string> RealtimeTransport::select_d
 	if (!devices.error.empty() && (devices.inputs.empty() || devices.outputs.empty())) {
 		return std::unexpected(devices.error);
 	}
-	const auto pick_device = [](const std::vector<AudioDevice>& list,
-								const std::string& wanted) -> const AudioDevice* {
-		if (list.empty()) return nullptr;
-		if (!wanted.empty()) {
-			for (const auto& device : list) {
-				if (device.id == wanted || device.name == wanted) return &device;
-			}
-		}
-		for (const auto& device : list) {
-			if (device.is_default) return &device;
-		}
-		return &list.front();
-	};
-	const AudioDevice* input_device = pick_device(devices.inputs, config.input_device);
-	const AudioDevice* output_device = pick_device(devices.outputs, config.output_device);
+	const auto* input_device = resolve_device(devices.inputs, config.host_api, config.input_device);
+	const auto* output_device = resolve_device(devices.outputs, config.host_api, config.output_device);
+	if (!input_device && !config.input_device.empty())
+		return std::unexpected("录音设备已变更或名称重复，请重新选择输入设备");
+	if (!output_device && !config.output_device.empty())
+		return std::unexpected("播放设备已变更或名称重复，请重新选择输出设备");
 	if (input_device == nullptr) {
 		return std::unexpected("没有可用的录音设备（" + config.host_api + " 输入）。" +
 							(devices.error.empty() ? std::string{} : devices.error));

@@ -47,11 +47,21 @@ struct ModelStatus {
     bool ready = false;              // 必需文件与模型包都就位
 };
 
+struct PathStatus {
+    enum Kind { Unset, Missing, Directory, File };
+    Kind kind = Unset;
+    std::optional<std::uintmax_t> bytes;
+};
+
 struct ModelCatalog {
     ModelStatus longcat;
     std::vector<ModelFileInfo> gsv_blocks, rvc_blocks;
     AppConfig automatic;
-    std::map<std::string, std::string> path_state;
+    std::string other_gsv_models;
+    const std::string& default_gsv_models(int version) const {
+        return version == automatic.gsv_version ? automatic.gsv_models : other_gsv_models;
+    }
+    std::map<std::string, PathStatus> path_state;
     std::string denoise, funasr, train_graphs;
     bool denoise_available = false;
     bool gsv_ready = false;

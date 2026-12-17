@@ -67,7 +67,7 @@ void style_toolbar_button(auto& button, float fs, bool active) {
 	style.active = Vec4{p.hover.x, p.hover.y, p.hover.z, p.hover.w * 2.6f};
 	style.border = active ? Vec4{p.accent.x, p.accent.y, p.accent.z, 0.55f} : p.border;
 	style.text = active ? p.accent : p.text;
-	apply_button_style(button, style, fs);
+	mk::setStyle(button, style);
 }
 
 void draw_log_body(const AppLog& log, log_ui::LogViewer& viewer) {

@@ -21,36 +21,41 @@ void GsvAnnotationPanel::connect(DialogService& dialogs) {
     title.subtitle = gsv_caption("试听、编辑文本、拆分或合并音频后保存新清单。");
     auto& input = form["input"_id];
     input.file(dialogs, gsv_caption("输入标注清单", "标注文件路径 (含文件后缀 *.list)"), "*.list;*.jsonl");
-    input.openLabel = gsv_caption("用识别");
+    field_ui::reset(input).label = gsv_caption("用识别");
     auto& output = form["output"_id];
     output.folder(dialogs, prefs_.log, prefs_.feedback, gsv_caption("新清单输出目录", "输出文件夹路径"));
     output.defaultPath = [this] { return path_join(prefs_.cfg.output_dir, "gsv/annotation"); };
     form["edit"_id].onClick([this] { open_editor(false); });
     form["writeBack"_id].onClick([this] { write_back_.open = true; });
     auto& saved = form["saved"_id];
-    saved.label = gsv_caption("已保存的清单");
-    saved.valueFn = [this] { return saved_; };
-    saved.showBrowse = false;
-    saved.onOpen = [this] { open_path(prefs_.log, prefs_.feedback, path_parent(saved_)); };
+    field_ui::configure(saved, gsv_caption("已保存的清单"));
+    mk::setVisible(field_ui::browse(saved), false);
+    field_ui::open(saved).onClick = [this] { open_path(prefs_.log, prefs_.feedback, path_parent(saved_manifest())); };
+}
+
+const std::string& GsvAnnotationPanel::saved_manifest() const {
+    return field_ui::value(ui.find("saved"_id)).text.get();
 }
 
 void GsvAnnotationPanel::open_review(const std::string& manifest) {
     if (editor_.busy() || manifest.empty()) return;
     ui["annotationScroll"_id]["annotationForm"_id]["input"_id].override_path = manifest;
-    saved_.clear();
+    field_ui::value(ui.find("saved"_id)).text.clear();
     open_editor(false);
 }
 
 void GsvAnnotationPanel::open_editor(bool in_place) {
     if (editor_.busy()) return;
+    if (!same_document()) field_ui::value(ui.find("saved"_id)).text.clear();
     editor_input_ = input_manifest();
     editor_output_ = ui["annotationScroll"_id]["annotationForm"_id]["output"_id].path();
     editor_project_ = prefs_.cfg.gsv_root;
+    auto& status = ui.find("status"_id).text;
     try {
         editor_.open(editor_input_, editor_output_, in_place);
-        status_ = gsv_caption("正在校对标注");
+        status = gsv_caption("正在校对标注");
     } catch (const std::exception& error) {
-        status_ = error.what();
+        status = error.what();
     }
 }
 
@@ -63,27 +68,28 @@ bool GsvAnnotationPanel::same_document() const {
     return editor_project_ == prefs_.cfg.gsv_root && editor_input_ == input_manifest() && editor_output_ == output.path();
 }
 
-void GsvAnnotationPanel::poll(const std::string& asr_manifest) {
-    ui["annotationScroll"_id]["annotationForm"_id]["input"_id].follow(asr_manifest);
-    if (!saved_.empty() && !same_document()) saved_.clear();
-}
-
 void GsvAnnotationPanel::poll_editor() {
+    auto& saved = field_ui::value(ui.find("saved"_id)).text;
+    auto& status = ui.find("status"_id).text;
+    if (!saved.empty() && !same_document()) {
+        saved.clear();
+        status.clear();
+    }
     if (!editor_.busy()) return;
     try {
         auto result = editor_.poll();
         if (!result) return;
-        status_.clear();
+        status.clear();
         if (!same_document()) return;
         if (!result->empty()) {
-            saved_ = std::move(*result);
-            status_ = gsv_caption("已保存标注");
+            saved = std::move(*result);
+            status = gsv_caption("已保存标注");
         } else {
-            status_ = gsv_caption("已关闭校对窗口");
+            status = gsv_caption("已关闭校对窗口");
         }
     } catch (const std::exception& error) {
-        status_ = error.what();
-        prefs_.feedback.toast(status_);
+        status = error.what();
+        prefs_.feedback.toast(status.get());
     }
 }
 
@@ -102,10 +108,9 @@ void GsvAnnotationPanel::refresh(const Rect& rect) {
     setEnabled(form["output"_id], !editor_.busy());
     setEnabled(form["edit"_id], can_edit && !form["output"_id].path().empty());
     setEnabled(form["writeBack"_id], can_edit);
-    form["status"_id].text = status_;
-    setVisible(form["saved"_id], !saved_.empty());
-    apply_button_style(form["edit"_id], style_primary(pal(), fs), fs);
-    apply_button_style(form["writeBack"_id], style_secondary(pal(), fs), fs);
+    setVisible(form["saved"_id], !saved_manifest().empty());
+    mk::setStyle(form["edit"_id], style_primary(pal(), fs));
+    mk::setStyle(form["writeBack"_id], style_secondary(pal(), fs));
     if (draw_annotation_dialog(write_back_, true) == AnnotationPrompt::Choice::Accept) open_editor(true);
 }
 

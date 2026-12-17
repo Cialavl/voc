@@ -91,8 +91,8 @@ inline Rect screen_rect(const Rect& r) {
 void draw_heading(const Rect& r, std::string_view title, std::string_view subtitle, const Vec4& tint);
 
 struct SectionTitle {
-	std::string title;
-	std::string subtitle;
+	mk::Property<std::string, Mk::Dirty::Measure> title, subtitle;
+	void bindProperties(auto link) { link(title, subtitle); }
 	Vec4 subtitle_tint{-1.0f, 0.0f, 0.0f, 0.0f};   // x<0 = 默认灰（主题 text_dim）
 
 	Mk::wg2::ChromeSlot chromeSlot{};   // StaticWidget 协议要求（状态随控件对象生命周期）
@@ -113,34 +113,65 @@ struct SectionTitle {
 namespace field_ui {
 using namespace Mk::ui;
 
-inline auto pathUI() {
-    return card("path"_id).margin(0).child(
+inline auto pathUI(auto id, auto... actions) {
+    return card(id).margin(0).child(
         row("content"_id).margin(0).children(
             label("caption"_id, ""),
             column("source"_id).margin(0).children(
                 label("title"_id, ""), ellipsisLabel("value"_id)),
-            button("open"_id, "打开"), button("browse"_id, "浏览")));
+            std::move(actions)..., button("open"_id, "打开"), button("browse"_id, "浏览")));
 }
 
-inline auto infoUI() {
-    return row("info"_id).margin(0).children(
-        ellipsisLabel("key"_id), label("value"_id, ""));
+template<bool Reset>
+auto inputUI() {
+    if constexpr (Reset) return pathUI("path"_id, button("reset"_id, "默认"));
+    else return pathUI("path"_id);
 }
 
-using Path = decltype(Mk::ui::part(pathUI()));
-using Info = decltype(Mk::ui::part(infoUI()));
-
-void configure(Path& root) {
-    auto& content = root["content"_id];
-    root.border = false;
-    root.background = mk::ColorSlot::WindowBg;
-    content["caption"_id].textColor = mk::ColorSlot::TextDisabled;
-    content["source"_id]["title"_id].textColor = mk::ColorSlot::TextDisabled;
-    mk::setStretch(content["source"_id], 1.f);
+inline auto infoUI(auto id) {
+    return row(id).margin(0).children(ellipsisLabel("key"_id), label("value"_id, ""));
 }
 
-void configure(Info& root) {
-    mk::setStretch(root["key"_id], 1.f);
+void caption(auto& row, std::string_view title, float height = 1.95f) {
+    auto& key = row["key"_id];
+    key.text = std::string(title);
+    mk::setStretch(key, 1.f);
+    mk::setSizeOverrides(key, {.fixedHEm = height});
+}
+
+auto& value(auto& row) { return row["content"_id]["source"_id]["value"_id]; }
+auto& open(auto& row) { return row["content"_id]["open"_id]; }
+auto& browse(auto& row) { return row["content"_id]["browse"_id]; }
+auto& reset(auto& row) { return row["content"_id]["reset"_id]; }
+auto& title(auto& row) { return row["content"_id]["source"_id]["title"_id].text; }
+
+void compact(auto& row, bool single_line) {
+    auto& content = row["content"_id];
+    mk::setVisible(content["caption"_id], single_line);
+    mk::setVisible(content["source"_id]["title"_id], !single_line);
+    mk::setSizeOverrides(row, {.fixedHEm = single_line ? 2.6f : 3.6f});
+}
+
+// 配置项直接使用 Card 和子控件。标题只存在标题控件中，紧凑布局按需读取。
+void configure(auto& row, std::string label, bool single_line = false) {
+    auto& content = row["content"_id];
+    auto& source = content["source"_id];
+    auto& caption = content["caption"_id];
+    row.border = false;
+    row.background = mk::ColorSlot::WindowBg;
+    row.paddingX = 6.f;
+    row.paddingY = 3.f;
+    source.spacing = 2.f;
+    auto& heading = source["title"_id];
+    heading.text = std::move(label);
+    heading.textColor = caption.textColor = mk::ColorSlot::TextDisabled;
+    caption.textFn = [&heading] { return heading.text.get(); };
+    mk::setSizeOverrides(caption, {.maxWEm = 13.f});
+    mk::setStretch(source, 1.f);
+    const auto size = mk::SizeOverrides{.fixedWEm = 4.6f, .fixedHEm = 1.8f};
+    mk::setSizeOverrides(open(row), size);
+    mk::setSizeOverrides(browse(row), size);
+    compact(row, single_line);
 }
 
 } // namespace field_ui
@@ -163,14 +194,17 @@ struct Choice : mk::Combo<Id> {
     }
 };
 
-struct PathRow {
-    std::string label;
-    std::function<std::string()> valueFn;
-    std::function<void()> onOpen;
-    std::function<void()> onBrowse;
-    std::string openLabel = "打开";
-    bool showOpen = true, showBrowse = true, compact = false;
-    // 临时表单由控件自己保存路径。若指定默认来源，只有用户覆盖时才保存本地值。
+// 仅在需要附加任务或局部选择时使用。布局、命中和事件都由原生子树处理。
+template<bool Reset = false>
+struct PathField {
+    decltype(Mk::ui::part(field_ui::inputUI<Reset>())) root{field_ui::inputUI<Reset>()};
+    mk::ChromeSlot chromeSlot{};
+    decltype(auto) operator[](auto key) & { return root[key]; }
+
+    PathField() { field_ui::configure(root, {}); }
+};
+
+struct LocalPath : PathField<true> {
     std::optional<std::string> override_path;
     std::function<std::string()> defaultPath;
 
@@ -179,109 +213,45 @@ struct PathRow {
         return defaultPath ? defaultPath() : std::string{};
     }
 
+    LocalPath() {
+        field_ui::value(root).valueFn = [this] { return path(); };
+        auto& reset = field_ui::reset(root);
+        mk::setSizeOverrides(reset, {.fixedWEm = 4.6f, .fixedHEm = 1.8f});
+        mk::setVisibleFn(reset, [this] { return defaultPath && override_path.has_value(); });
+        reset.onClick([this] { override_path.reset(); });
+    }
+
+    void allow_clear(std::string label = "清空") {
+        auto& reset = field_ui::reset(root);
+        reset.label = std::move(label);
+        mk::setVisibleFn(reset, [this] { return override_path.has_value(); });
+    }
+
     void folder(DialogService& files, AppLog& log, AppFeedback& feedback,
                 std::string title, bool allow_open = true) {
-        label = std::move(title);
-        showOpen = allow_open;
-        if (allow_open) onOpen = [this, &log, &feedback] {
+        field_ui::title(root) = std::move(title);
+        auto& open = field_ui::open(root);
+        mk::setVisible(open, allow_open);
+        if (allow_open) open.onClick([this, &log, &feedback] {
             const auto directory = path();
             if (!directory.empty()) open_path(log, feedback, directory);
-        };
-        onBrowse = [this, &files] {
+        });
+        field_ui::browse(root).onClick([this, &files] {
             files.pick_folder([this](const std::string& picked) {
                 if (!picked.empty()) override_path = picked;
-            }, label.c_str());
-        };
+            }, field_ui::title(root).c_str());
+        });
     }
 
     void file(DialogService& files, std::string title, std::string pattern) {
-        label = std::move(title);
-        showOpen = false;
-        onBrowse = [this, &files, pattern = std::move(pattern)] {
+        field_ui::title(root) = std::move(title);
+        mk::setVisible(field_ui::open(root), false);
+        field_ui::browse(root).onClick([this, &files, pattern = std::move(pattern)] {
+            const auto& label = field_ui::title(root).get();
             files.pick_file([this](const std::string& picked) {
                 if (!picked.empty()) override_path = picked;
             }, label.c_str(), {{label, pattern}, {"所有文件", "*.*"}});
-        };
-    }
-
-    field_ui::Path root{field_ui::pathUI()};
-    mk::ChromeSlot chromeSlot{};
-
-    decltype(auto) operator[](auto key) & { return root[key]; }
-
-    PathRow() {
-        field_ui::configure(root);
-        auto& content = root["content"_id];
-        content["open"_id].onClick([this] { if (onOpen) onOpen(); else override_path.reset(); });
-        content["browse"_id].onClick([this] { if (onBrowse) onBrowse(); });
-        content["source"_id]["value"_id].valueFn = [this] { return valueFn ? valueFn() : path(); };
-    }
-
-    Size hint(const Size& avail) const {
-        return {avail.w, mk::metrics::fontSize() * (compact ? 2.6f : 3.6f)};
-    }
-    Policy policy() const { return {Policy::Preferred, Policy::Minimum}; }
-
-    void draw(const Rect& bounds) {
-        const float fs = mk::metrics::fontSize();
-        root.rounding = fs * .4f;
-        root.paddingX = fs * .48f;
-        root.paddingY = fs * .28f;
-        auto& content = root["content"_id];
-        content.spacing = fs * kFormGapEm;
-        auto& caption = content["caption"_id];
-        auto& title = content["source"_id]["title"_id];
-        auto& open = content["open"_id];
-        auto& browse = content["browse"_id];
-        content["source"_id].spacing = fs * .2f;
-        caption.text = title.text = label;
-        if (compact) {
-            const float width = mk::metrics::textSize(label.c_str()).x + fs * .25f;
-            mk::setSizeOverrides(caption, {.fixedW = std::min(width, bounds.w * .4f)});
-        }
-        const bool can_reset = !showOpen && defaultPath && override_path && !onOpen;
-        open.label = can_reset ? "默认" : openLabel;
-        mk::setVisible(caption, compact);
-        mk::setVisible(title, !compact);
-        mk::setVisible(open, showOpen || can_reset);
-        mk::setVisible(browse, showBrowse);
-        mk::setStyle(open, style_ghost(pal(), fs));
-        mk::setStyle(browse, style_secondary(pal(), fs));
-        mk::setFixedSize(open, fs * 4.6f, fs * 1.8f);
-        mk::setFixedSize(browse, fs * 4.6f, fs * 1.8f);
-        mk::layout(root, bounds);
-    }
-};
-
-// 上一步的结果可随时更新。手动选过路径后，由用户决定何时恢复跟随。
-struct SuggestedPath : PathRow {
-    std::string suggestion;
-
-    void follow(const std::string& value) {
-        if (suggestion != value) suggestion = value;
-        showOpen = override_path.has_value() && !suggestion.empty();
-    }
-
-    SuggestedPath() {
-        defaultPath = [this] { return suggestion; };
-        onOpen = [this] { override_path.reset(); };
-    }
-};
-
-struct InfoRow {
-    std::string key, value;
-    field_ui::Info root{field_ui::infoUI()};
-    mk::ChromeSlot chromeSlot{};
-
-    InfoRow() { field_ui::configure(root); }
-    Size hint(const Size& space) const { return {space.w, mk::metrics::fontSize() * 1.95f}; }
-    Policy policy() const { return {}; }
-    void draw(const Rect& bounds) {
-        auto& caption = root["key"_id];
-        caption.text = key;
-        mk::setStyle(caption, mk::WidgetStyle{.text = pal().text_dim});
-        root["value"_id].text = value;
-        mk::layout(root, bounds);
+        });
     }
 };
 
@@ -291,46 +261,6 @@ inline void set_text_color(W& widget, const Vec4& color) {
 	style.text = color;
 	mk::setStyle(widget, std::move(style));
 }
-
-// 自定义内边距的按钮按文案定宽，伸展按钮沿用父容器分配的宽度。
-template<class W>
-inline void apply_button_style(W&& w, const mk::WidgetStyle& style, float fs) {
-	mk::setStyle(w, style);
-	if (!style.padding) return;
-	auto size = mk::sizeOf(w);
-	size.fixedH = fs + style.padding->y * 2.0f;
-	if (mk::widgetChrome(w).stretch <= 0.0f) {
-		if constexpr (requires { w.label; }) {
-			const float tw = mk::metrics::textSize(w.label.c_str()).x;
-			size.fixedW = tw + style.padding->x * 2.0f;
-		}
-	}
-	mk::setSizeOverrides(w, size);
-}
-
-// ============================================================================
-// 设置页（mkui 控件树）
-// ============================================================================
-
-struct ModelFileRow {
-    std::string name, status;
-    Vec4 statusColor{0.6f, 0.6f, 0.6f, 1.0f};
-    field_ui::Info root{field_ui::infoUI()};
-    mk::ChromeSlot chromeSlot{};
-
-    ModelFileRow() { field_ui::configure(root); }
-    Size hint(const Size& space) const { return {space.w, mk::metrics::fontSize() * 1.15f}; }
-    Policy policy() const { return {}; }
-    void draw(const Rect& bounds) {
-        root["key"_id].text = name;
-        set_text_color(root["key"_id], pal().text_dim);
-        auto& state = root["value"_id];
-        state.text = status;
-        set_text_color(state, statusColor);
-        mk::setSizeOverrides(state, {.maxW = bounds.w * .71f});
-        mk::layout(root, bounds);
-    }
-};
 
 } // namespace voc::ui
 
@@ -401,17 +331,12 @@ void text_clipped(Canvas& dl, const Rect& r, std::string_view s, Color32 color, 
 
 // —— 图标 ——
 void icon(Canvas& dl, Icon kind, Vec2 center, float size, Color32 color);
-void icon_left(Canvas& dl, Icon kind, const Rect& r, float pad, Color32 color);
 
 // —— 容器 ——
 void chip(Canvas& dl, Rect r, std::string_view text, Color32 fg, Color32 bg, float font_size = 0.0f);
 float chip_width(std::string_view text, float font_size = 0.0f);
 void avatar(Canvas& dl, const Rect& r, std::string_view name);
-void progress_bar(Canvas& dl, const Rect& r, float t, Color32 fg, Color32 bg, bool animated = false);
 void waveform(Canvas& dl, const Rect& r, const Peaks& peaks, Color32 color, float progress = -1.0f);
-
-// —— 交互控件（内部走 mkui hitTest） ——
-bool segmented(const char* id, const Rect& r, const std::vector<std::string>& items, int& index);
 
 // 自绘行保留头像和命中区域，滚动、裁剪和行定位交给 MKUI 的 ChildRegion。
 template<class Draw>
@@ -428,12 +353,8 @@ void draw_visible_rows(const Rect& view, int count, float height, Draw draw) {
     }
 }
 
-// —— 复合块 ——
-void section_title(const Rect& r, std::string_view title, std::string_view subtitle);
-
 // —— 空状态占位：图标 + 标题 + 说明（供页面渲染回调使用） ——
 void empty_state(const Rect& r, int icon_kind, const char* title, const char* subtitle);
-void key_value(Canvas& dl, const Rect& r, std::string_view key, std::string_view value, Color32 key_color, Color32 value_color);
 
 } // namespace voc::ui
 

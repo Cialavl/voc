@@ -12,7 +12,7 @@ export extern "C++" {
 
 namespace voc::ui {
 
-struct EnhancementInput : PathRow {
+struct EnhancementInput : PathField<> {
     std::vector<std::string> separation, denoise;
     auto& paths(bool uvr) { return uvr ? separation : denoise; }
 };
@@ -21,6 +21,7 @@ struct EnhancementPresets : mk::SearchCombo<"preset"> {
     using Scan = tasks::Latest<std::vector<gsv::train::UvrPreset>>;
     std::unique_ptr<Scan> scan = std::make_unique<Scan>();
     std::optional<std::string> submitted, scanned;
+    bool rescan = false;
     std::vector<gsv::train::UvrPreset> presets;
     std::string error;
     int index = 0;
@@ -72,15 +73,15 @@ inline auto formUI() {
     return column("enhanceForm"_id).children(
         customWidget("title"_id, [] { return SectionTitle{}; }),
         customWidget("input"_id, [] { return EnhancementInput{}; }),
-        customWidget("modelsDirectory"_id, [] { return PathRow{}; }),
+        customWidget("modelsDirectory"_id, [] { return LocalPath{}; }),
         modelsUI(),
-        customWidget("uvrWeight"_id, [] { return PathRow{}; }),
-        customWidget("roformerConfig"_id, [] { return PathRow{}; }),
-        customWidget("denoiseWeight"_id, [] { return PathRow{}; }),
+        customWidget("uvrWeight"_id, [] { return LocalPath{}; }),
+        customWidget("roformerConfig"_id, [] { return LocalPath{}; }),
+        customWidget("denoiseWeight"_id, [] { return LocalPath{}; }),
         stemsUI(),
-        customWidget("vocalOutput"_id, [] { return PathRow{}; }),
-        customWidget("instrumentOutput"_id, [] { return PathRow{}; }),
-        customWidget("denoiseOutput"_id, [] { return PathRow{}; }),
+        customWidget("vocalOutput"_id, [] { return LocalPath{}; }),
+        customWidget("instrumentOutput"_id, [] { return LocalPath{}; }),
+        customWidget("denoiseOutput"_id, [] { return LocalPath{}; }),
         parametersUI(),
         qualityUI(),
         actionsUI(),
@@ -99,6 +100,7 @@ struct GsvEnhancePanel {
     Mk::View<GsvEnhancePanel> ui;
     auto layout() { return gsv_enhance_ui::layout(); }
     void connect(DialogService& dialogs);
+    void notify(const auto& signal);
 	void refresh(const Rect& rect, bool uvr);
 	void leave_presets();
 
@@ -112,6 +114,11 @@ private:
 	void start();
 	void cancel();
 };
+
+inline void GsvEnhancePanel::notify(const auto& signal) {
+    job_->notify(signal);
+    ui["enhanceScroll"_id]["enhanceForm"_id]["enhanceModels"_id]["preset"_id].scan->set_completion_signal(signal);
+}
 
 } // namespace voc::ui
 

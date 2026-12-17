@@ -92,7 +92,8 @@ void Workbench::init() {
     catalog_ui::each(window.find("book"_id), [&](auto& page) {
         order_.at(index++) = page.destination;
         // component 的 init 由 MKUI 调用。自定义控件在子树装配后绑定交互。
-        if constexpr (!requires { page.ui; } && requires { page.init(); }) page.init();
+        if constexpr (requires { page.init(window.events()); }) page.init(window.events());
+        else if constexpr (!requires { page.ui; } && requires { page.init(); }) page.init();
     });
     panel<SettingsPage>().connect(panel<StudioPage>().synthesis, panel<GsvPage>().synthesis.gsv);
     module_output().init();
@@ -122,9 +123,6 @@ void Workbench::workspace_ready() {
         voices.rescan_library();
         history.rescan_results();
         prefs.poll_models();
-        catalog_ui::each(window.find("book"_id), [](auto& page) {
-            if constexpr (requires { page.load_defaults(); }) page.load_defaults();
-        });
         window.events().emit(WorkspaceReady{});
         bind_actions();
         startup.select_start_page(*this);
@@ -206,7 +204,7 @@ void Workbench::show_help() {
 void main_ui::ShortcutSheet::draw(const Rect&) {
     const float fs = mk::metrics::fontSize();
     root.spacing = fs * .55f;
-    apply_button_style(root["close"_id], style_primary(pal(), fs), fs);
+    mk::setStyle(root["close"_id], style_primary(pal(), fs));
     const auto area = mk::metrics::screenContentRect();
     const auto start = mk::toWindowLocal({area.x, area.y});
     mk::layout(root, {start.x, start.y, area.w, area.h});

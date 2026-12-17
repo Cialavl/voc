@@ -43,6 +43,31 @@ struct AudioDevice {
     int max_channels = 0;           // 混音声道数
 };
 
+// WASAPI 端点 ID 持久有效。PortAudio 的序号可能重排，必须同时校验名称。
+inline std::string device_key(std::string_view api, const auto& device) {
+    if (api == "WASAPI") return device.id;
+    return std::format("{}|{}|{}", api, device.id, device.name);
+}
+
+// 兼容旧设置的设备名和直接指定的 ID。同名旧配置必须由用户重新选择。
+template<class Device>
+const Device* resolve_device(const std::vector<Device>& devices, std::string_view api, std::string_view key) {
+    if (key.empty()) {
+        const auto it = std::ranges::find(devices, true, &Device::is_default);
+        return it != devices.end() ? &*it : devices.empty() ? nullptr : &devices.front();
+    }
+    const Device* named = nullptr;
+    int matches = 0;
+    for (const auto& item : devices) {
+        if (item.id == key || device_key(api, item) == key) return &item;
+        if (item.name == key) {
+            named = &item;
+            ++matches;
+        }
+    }
+    return matches == 1 ? named : nullptr;
+}
+
 struct AudioDeviceList {
     std::vector<AudioDevice> inputs;
     std::vector<AudioDevice> outputs;

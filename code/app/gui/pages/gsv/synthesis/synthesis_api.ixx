@@ -16,7 +16,7 @@ export extern "C++" {
 
 namespace voc::ui {
 
-struct ReferenceAudioRow : PathRow {
+struct ReferenceAudioRow : PathField<> {
     struct ReferenceCheck {
         std::string path;
         gsv::Status status;
@@ -30,7 +30,7 @@ struct ReferenceAudioRow : PathRow {
     void connect(GsvSynthesis& a, DialogService& dialogs);
 };
 
-struct GsvModelRow : PathRow {
+struct GsvModelRow : PathField<> {
     tasks::Latest<std::pair<std::string, std::string>> check;
     bool pending = false;
     void connect(GsvSynthesis& synthesis, DialogService& files);
@@ -191,7 +191,7 @@ inline auto actionsUI() {
 inline auto weightRowUI() {
     return row("gsvWeightRow"_id).children(
         widget<Choice<"gsvWeightType">>(),
-        customWidget("gsvWeightFile"_id, [] { return PathRow{}; }));
+        field_ui::pathUI("gsvWeightFile"_id));
 }
 
 inline auto weightPickRowUI() {
@@ -311,11 +311,8 @@ struct GsvPage {
     GsvPage(WorkspaceSettings& prefs, OutputHistory& history, DialogService& files, AnnotationEditor& editor)
         : synthesis(prefs, history), dialogs(files), annotation(editor) {}
     mk::Motion progress;
-    void notify(const auto& signal) { synthesis.notify(signal); }
-    void poll(bool completed) {
-        if (completed || synthesis.gsv_training_busy()) synthesis.poll_training();
-        if (completed || synthesis.gsv_busy()) synthesis.poll_gsv();
-    }
+    void notify(const auto& signal);
+    void poll(bool completed);
 
 
 	decltype(Mk::ui::part(gsv_ui::layout())) root{gsv_ui::layout()};
@@ -351,7 +348,8 @@ struct GsvPage {
         view = index == 1 ? View::Data : index == 2 ? View::Training : View::Synthesis;
         synth_tab_ = 0;
     }
-    void init();
+    Mk::EventSubscription ready;
+    void init(Mk::EventBus& events);
     void load_defaults();
 	void draw(const Rect& r);
 	void leave();
@@ -359,6 +357,18 @@ struct GsvPage {
     auto& reference() { return parameters()["gsvRef"_id]; }
     auto& weights() { return parameters()["gsvWeightPickRow"_id]["gsvWeightPreset"_id]; }
 };
+
+inline void GsvPage::notify(const auto& signal) {
+    synthesis.notify(signal);
+    parameters()["gsvModels"_id].check.set_completion_signal(signal);
+    reference().reference_check_.set_completion_signal(signal);
+    weights().identify.set_completion_signal(signal);
+    weights().scan.set_completion_signal(signal);
+    asr_panel.notify(signal);
+    prepare_panel.notify(signal);
+    slice_panel.notify(signal);
+    enhance_panel.notify(signal);
+}
 
 } // namespace voc::ui
 

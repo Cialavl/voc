@@ -22,17 +22,17 @@ using namespace Mk::wg2;
 using namespace rvc_page;
 
 void SeparationPanel::init() {
-	auto& col = root["rvcSepWrap"_id]["rvcSepScroll"_id]["rvcSepCol"_id];
+	auto& col = ui["rvcSepWrap"_id]["rvcSepScroll"_id]["rvcSepCol"_id];
 	col["rvcSepTitle"_id].title = "PyMSS 音源分离";
 	auto& input = col["rvcSepInput"_id];
-	input.label = "输入音频（可多选）";
-	input.valueFn = [&input] {
+	field_ui::title(input) = "输入音频（可多选）";
+	field_ui::value(input).valueFn = [&input] {
 		if (input.files.size() == 1) return input.files.front();
 		if (!input.files.empty()) return "已选择 " + std::to_string(input.files.size()) + " 个音频";
 		return input.override_path.value_or("（未选择）");
 	};
-	input.showOpen = false;
-	input.onBrowse = [this, &input] {
+	mk::setVisible(field_ui::open(input), false);
+	field_ui::browse(input).onClick = [this, &input] {
 		files.pick_files([&input](std::vector<std::string> paths) {
 			if (paths.empty()) return;
 			input.override_path.reset();
@@ -67,11 +67,14 @@ void SeparationPanel::init() {
     col["rvcSepModels"_id].folder(files, settings.log, settings.feedback, "预设模型目录", false);
     col["rvcSepWeights"_id].file(files, "模型权重", "*.ckpt");
     col["rvcSepYaml"_id].file(files, "YAML 配置（可选，同名自动读取）", "*.yaml;*.yml");
+    col["rvcSepYaml"_id].allow_clear();
     col["rvcSepPrimary"_id].folder(files, settings.log, settings.feedback, "主音轨输出目录");
     col["rvcSepPrimary"_id].defaultPath = [this] {
         return path_join(path_join(settings.cfg.output_dir, "rvc"), "separation");
     };
-    col["rvcSepSecondary"_id].folder(files, settings.log, settings.feedback, "附属音轨目录（默认同主音轨）");
+    auto& secondary = col["rvcSepSecondary"_id];
+    secondary.folder(files, settings.log, settings.feedback, "附属音轨目录（默认同主音轨）");
+    secondary.defaultPath = [&col] { return col["rvcSepPrimary"_id].path(); };
 	auto& device = col["rvcSepDeviceRow"_id]["rvcSepDevice"_id];
 	static constexpr const char* devices[] = {"CPU", "CUDA", "DirectML（使用所选适配器）"};
 	device.current = &separation_device_;
@@ -87,10 +90,10 @@ void SeparationPanel::init() {
 	bitrate.value = &separation_bitrate_;
 	bitrate.mn = 32;
 	bitrate.mx = 320;
-	auto& actions = root["rvcSepActions"_id];
+	auto& actions = ui["rvcSepActions"_id];
 	actions["rvcSepStart"_id].onClick([this] { start(); });
 	actions["rvcSepOpen"_id].onClick([this, &col] { open_path(settings.log, settings.feedback, col["rvcSepPrimary"_id].path()); });
-	actions["rvcSepStop"_id].onClick([this] { job.cancel(); });
+	actions["rvcSepStop"_id].onClick([this] { job->cancel(); });
 }
 
 void SeparationModels::refresh(const AppConfig& cfg) {
@@ -108,11 +111,10 @@ void SeparationModels::refresh(const AppConfig& cfg) {
         scanning = false;
         defaultPath = [path = result->first.value_or("")] { return path; };
     }
-    if (scanning) requestFrame();
 }
 
 void SeparationPanel::refresh(float fs) {
-	auto& col = root["rvcSepWrap"_id]["rvcSepScroll"_id]["rvcSepCol"_id];
+	auto& col = ui["rvcSepWrap"_id]["rvcSepScroll"_id]["rvcSepCol"_id];
     auto& models = col["rvcSepModels"_id];
     models.refresh(settings.cfg);
     auto& input = col["rvcSepInput"_id];
@@ -120,8 +122,8 @@ void SeparationPanel::refresh(float fs) {
     col.marginX = col.spacing = fs * kFormGapEm;
 	auto& input_dir = col["rvcSepInputDir"_id];
 	setSizeOverrides(input_dir, {.fixedH = fs * 1.8f});
-	apply_button_style(input_dir, style_secondary(pal(), fs), fs);
-	const bool busy = job.snapshot().running;
+	mk::setStyle(input_dir, style_secondary(pal(), fs));
+	const bool busy = job->snapshot().running;
 	const auto style_path = [&](auto& row) {
 		setSizeOverrides(row, {.fixedHEm = 3.15f});
 		setEnabled(row, !busy);
@@ -148,21 +150,21 @@ void SeparationPanel::refresh(float fs) {
 	setEnabled(col["rvcSepDeviceRow"_id], !busy);
 	setEnabled(col["rvcSepFormatRow"_id], !busy);
 	setEnabled(col["rvcSepBitrate"_id], !busy);
-	auto& actions = root["rvcSepActions"_id];
+	auto& actions = ui["rvcSepActions"_id];
 	style_action_row(actions, fs);
 	auto& start = actions["rvcSepStart"_id];
 	start.label = busy ? "分离中…" : "开始分离";
-	apply_button_style(actions["rvcSepOpen"_id], style_secondary(pal(), fs), fs);
+	mk::setStyle(actions["rvcSepOpen"_id], style_secondary(pal(), fs));
 	auto& stop = actions["rvcSepStop"_id];
 	setEnabled(start, !busy && (!input.path().empty() || !input.files.empty()) && !col["rvcSepPrimary"_id].path().empty()
 		&& (custom ? !col["rvcSepWeights"_id].path().empty() : !models.scanning && !models.path().empty()));
 	setEnabled(stop, busy);
-	apply_button_style(start, style_primary(pal(), fs), fs);
-	apply_button_style(stop, style_secondary(pal(), fs), fs);
+	mk::setStyle(start, style_primary(pal(), fs));
+	mk::setStyle(stop, style_secondary(pal(), fs));
 }
 
 void SeparationPanel::start() {
-    auto& col = root["rvcSepWrap"_id]["rvcSepScroll"_id]["rvcSepCol"_id];
+    auto& col = ui["rvcSepWrap"_id]["rvcSepScroll"_id]["rvcSepCol"_id];
     auto& input = col["rvcSepInput"_id];
     const int preset_index = col["rvcSepPresetRow"_id]["rvcSepPreset"_id].index;
     SeparationRequest request;
@@ -185,7 +187,7 @@ void SeparationPanel::start() {
 	request.device_index = settings.cfg.rvc_device_index;
 	request.format = formats[std::clamp(separation_format_, 0, 3)];
 	request.bitrate = separation_bitrate_;
-	job.start(std::move(request));
+	job->start(std::move(request));
 }
 
 } // namespace voc::ui

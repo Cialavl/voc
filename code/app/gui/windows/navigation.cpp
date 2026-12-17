@@ -87,7 +87,10 @@ void Workbench::bind_navigation() {
     mk::setVisible(book.footer(), false);
     bar["menu"_id].onClick([this] { menu_choice_ = !menu_open_; });
     auto& tools = bar["tools"_id];
-    tools.current = &tool_index_;
+    tools.onChange = [this](int index) {
+        const auto destinations = navigation_for(sidebar_page()).tools;
+        if (index >= 0 && index < std::ssize(destinations)) open(destinations[index]);
+    };
     tools.items = tool_labels_.data();
     mk::setStretch(tools, 1.f);
     bar["help"_id].onClick([this] { show_help(); });
@@ -124,10 +127,6 @@ void Workbench::sync_navigation(float width, float height) {
     const auto& p = pal();
     // 侧栏与快捷键直接改选页簿。模块输出只覆盖内容，保留目录中当前的来源页。
     if (output_origin_ != sidebar_page()) output_origin_ = -1;
-    if (routed_ == current_page() && tool_index_ != synced_tool_) {
-        const auto tools = navigation_for(sidebar_page()).tools;
-        if (tool_index_ >= 0 && tool_index_ < std::ssize(tools)) open(tools[tool_index_]);
-    }
     const int current = current_page();
     const bool local_output = current == screen::ModuleResults;
     // 重新从目录进入工作区输出时显示全部记录，各筛选范围的滚动位置保留在页面中。
@@ -177,36 +176,31 @@ void Workbench::sync_navigation(float width, float height) {
     help.label = narrow ? "F1" : "快捷键";
     auto utility = style_secondary(p, fs);
     utility.padding = Vec2{fs * .62f, fs * .45f};
-    apply_button_style(theme, utility, fs);
-    apply_button_style(help, utility, fs);
+    mk::setStyle(theme, utility);
+    mk::setStyle(help, utility);
     bar.spacing = fs * .32f;
 
-    // 以真实字宽计算，字号放大或 RVC 七项横排放不下时保留所有目的地。
-    const float inset = narrow ? .4f : .7f;
-    float required = (menu_width + 3.5f) * fs + mk::sizeOf(theme).fixedW + mk::sizeOf(help).fixedW;
-    for (const auto& tool : nav.tools)
-        required += mk::metrics::textSize(tool.label).x + fs * (2.f * inset + .32f);
-    const bool folded = required > width * fs;
+    // 在候选布局中测量完整工具条，不改变当前帧真实的控件显隐。
     auto& picker = bar["tools"_id];
-    mk::setVisible(picker, folded);
-    mk::setVisible(bar["fill"_id], !folded);
+    mk::LayoutCandidate full;
+    full.setVisible(picker, false);
+    full.setVisible(bar["fill"_id], true);
+    const float inset = narrow ? .4f : .7f;
     picker.count = static_cast<int>(nav.tools.size());
-    tool_index_ = -1;
+    picker.index = -1;
     for_tools(bar, [&](auto& item, int i) {
         const bool present = i < std::ssize(nav.tools);
-        mk::setVisible(item, present && !folded);
+        full.setVisible(item, present);
         if (!present) return;
         const auto& tool = nav.tools[i];
         tool_labels_[i] = tool.label;
         const bool active = selected(tool);
-        if (!folded) {
-            item.label = tool.label;
-            auto style = active ? style_primary(p, fs) : style_ghost(p, fs);
-            style.padding = Vec2{fs * inset, fs * .45f};
-            apply_button_style(item, style, fs);
-        }
+        item.label = tool.label;
+        auto style = active ? style_primary(p, fs) : style_ghost(p, fs);
+        style.padding = Vec2{fs * inset, fs * .45f};
+        mk::setStyle(item, style);
         if (active) {
-            tool_index_ = i;
+            picker.index = i;
             auto title = std::format("声匠   /   {}   /   {}", nav.title, tool.label);
             if (title_ != title) {
                 title_ = std::move(title);
@@ -214,7 +208,12 @@ void Workbench::sync_navigation(float width, float height) {
             }
         }
     });
-    synced_tool_ = tool_index_;
+    const bool folded = full.measureAtWidth(bar, width * fs).w > width * fs;
+    if (folded) {
+        mk::setVisible(picker, true);
+        mk::setVisible(bar["fill"_id], false);
+        for_tools(bar, [](auto& item, int) { mk::setVisible(item, false); });
+    } else full.apply();
     related_ = data.next;
     mk::setVisible(monitor, related_ != nullptr);
     if (!related_) return;
@@ -228,8 +227,8 @@ void Workbench::sync_navigation(float width, float height) {
     facts["state"_id].text = data.state;
     set_text_color(facts["state"_id], p.accent);
     auto update = [&](auto& item, std::size_t index) {
-        item.key = data.facts[index].first;
-        item.value = data.facts[index].second;
+        field_ui::caption(item, data.facts[index].first);
+        item["value"_id].text = data.facts[index].second;
     };
     update(facts["one"_id], 0);
     update(facts["two"_id], 1);
@@ -239,12 +238,12 @@ void Workbench::sync_navigation(float width, float height) {
     if (!data.facts[3].first.empty()) update(fourth, 3);
     auto& related = facts["related"_id];
     related.label = data.next == &output_tools[0] ? "全部输出" : data.next->label;
-    apply_button_style(related, style_secondary(p, fs), fs);
+    mk::setStyle(related, style_secondary(p, fs));
     auto& recent = monitor["recent"_id];
     style_card(recent, fs);
     auto& heading = recent["events"_id]["head"_id];
     heading["heading"_id].text = data.events == &prefs.log.log_lines ? "最近日志" : "任务日志";
-    apply_button_style(heading["log"_id], style_ghost(p, fs), fs);
+    mk::setStyle(heading["log"_id], style_ghost(p, fs));
     auto& lines = recent["events"_id]["lines"_id];
     const auto& source = *data.events;
     if (events_ != data.events || lines.rowCount != std::ssize(source) ||

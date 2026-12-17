@@ -10,6 +10,7 @@ std::string trim_copy(std::string_view s);
 bool is_valid_utf8(std::string_view s);
 std::string gbk_to_utf8(std::string_view s);
 
+std::optional<std::string> try_read_text_file(const std::string& path);
 std::string read_text_file(const std::string& path);              // BOM/UTF-8/GBK 自动识别
 bool write_text_file(const std::string& path, std::string_view utf8);
 bool append_text_file(const std::string& path, std::string_view utf8);

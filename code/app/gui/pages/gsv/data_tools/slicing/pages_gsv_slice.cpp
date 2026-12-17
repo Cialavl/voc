@@ -44,10 +44,10 @@ void GsvSlicePanel::connect(DialogService& dialogs) {
 	title.subtitle = gsv_caption("按静音切分素材，输出 32 kHz 单声道 WAV。");
 	auto& input = form["sliceInput"_id];
 	const auto select_input = [&input](const std::string& path) { if (!path.empty()) input.override_path = path; };
-	input.label = gsv_caption("输入音频或目录", "音频自动切分输入路径，可文件可文件夹");
-	input.openLabel = gsv_caption("选目录");
-	input.onOpen = [select_input, &dialogs] { dialogs.pick_folder(select_input, gsv_caption("选择输入目录")); };
-	input.onBrowse = [select_input, &dialogs] {
+	field_ui::title(input) = gsv_caption("输入音频或目录", "音频自动切分输入路径，可文件可文件夹");
+	field_ui::open(input).label = gsv_caption("选目录");
+	field_ui::open(input).onClick = [select_input, &dialogs] { dialogs.pick_folder(select_input, gsv_caption("选择输入目录")); };
+	field_ui::browse(input).onClick = [select_input, &dialogs] {
 		dialogs.pick_file(select_input, gsv_caption("选择待切片的音频"), {
 			{gsv_caption("音频文件"), "*.wav;*.wave;*.flac;*.mp3;*.m4a;*.aac;*.wma"}, {gsv_caption("所有文件"), "*.*"}});
 	};

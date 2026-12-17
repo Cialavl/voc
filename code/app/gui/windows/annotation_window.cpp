@@ -317,7 +317,7 @@ void AnnotationWindow::present() {
     set_text_color(bar["mode"_id], write_back ? p.warning : p.success);
     bar["shortcut"_id].textColor = mk::ColorSlot::TextDisabled;
     mk::setEnabled(bar["save"_id], !pending);
-    apply_button_style(bar["save"_id], style_primary(p, fs), fs);
+    mk::setStyle(bar["save"_id], style_primary(p, fs));
 
     items()["heading"_id]["range"_id].text = std::format("{}–{} / {}",
         page.total ? page.first + 1 : 0, page.first + page.rows.size(), page.total);
@@ -326,12 +326,12 @@ void AnnotationWindow::present() {
     auto& selectionBar = items()["selection"_id];
     selectionBar["count"_id].text = gsv_format("已选 {} 项", selection.size());
     set_text_color(selectionBar["count"_id], p.accent);
-    apply_button_style(selectionBar["invert"_id], style_ghost(p, fs), fs);
+    mk::setStyle(selectionBar["invert"_id], style_ghost(p, fs));
     mk::setEnabled(selectionBar["invert"_id], ready);
     style_action_row(paging, fs);
     const auto secondary = style_secondary(p, fs);
-    apply_button_style(paging["prev"_id], secondary, fs);
-    apply_button_style(paging["next"_id], secondary, fs);
+    mk::setStyle(paging["prev"_id], secondary);
+    mk::setStyle(paging["next"_id], secondary);
     mk::setEnabled(paging["prev"_id], page.first > 0);
     mk::setEnabled(paging["next"_id], page.first + page.rows.size() < page.total);
 
@@ -341,7 +341,7 @@ void AnnotationWindow::present() {
     detail()["filename"_id].text = row ? row->name : gsv_caption(pending ? "正在读取清单" : "清单为空");
     detail()["source"_id]["path"_id].text = row ? row->path : "";
     set_text_color(detail()["source"_id]["path"_id], p.text_dim);
-    apply_button_style(detail()["source"_id]["copy"_id], style_ghost(p, fs), fs);
+    mk::setStyle(detail()["source"_id]["copy"_id], style_ghost(p, fs));
     detail()["heading"_id]["index"_id].text = row ? gsv_format("第 {} 条", page.first + page.focus + 1) : "";
     transcript.value = row ? &row->text : nullptr;
     transcript.revision = text_id;
@@ -350,15 +350,15 @@ void AnnotationWindow::present() {
     transport["time"_id].text = audio.clip ? gsv_format("{:.3f} 秒 / {:.3f} 秒",
         static_cast<double>(audio.cursor) / audio.clip->audio.sample_rate,
         static_cast<double>(audio.clip->audio.samples.size()) / audio.clip->audio.sample_rate) : "";
-    apply_button_style(transport["play"_id], style_toggle(p, fs, audio.playback.active()), fs);
-    apply_button_style(transport["stop"_id], secondary, fs);
-    apply_button_style(transport["split"_id], secondary, fs);
+    mk::setStyle(transport["play"_id], style_toggle(p, fs, audio.playback.active()));
+    mk::setStyle(transport["stop"_id], secondary);
+    mk::setStyle(transport["split"_id], secondary);
     mk::setEnabled(transport["stop"_id], audio.playback.active() || audio.decoding);
     mk::setEnabled(transport["split"_id], audio.clip && selection.size() == 1 && selection.contains(static_cast<int>(page.focus)));
-    apply_button_style(edits["merge"_id], secondary, fs);
+    mk::setStyle(edits["merge"_id], secondary);
     auto danger = style_ghost(p, fs);
     danger.text = p.danger;
-    apply_button_style(edits["delete"_id], danger, fs);
+    mk::setStyle(edits["delete"_id], danger);
     mk::setEnabled(edits["merge"_id], selection.size() > 1);
     mk::setEnabled(edits["delete"_id], !selection.empty());
     footer["message"_id].text = message.empty() ? gsv_caption("Ctrl 多选   ·   Shift 连选   ·   点击波形定位") : message;

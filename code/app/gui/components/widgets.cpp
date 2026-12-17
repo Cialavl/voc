@@ -353,13 +353,6 @@ void icon(Canvas& dl, Icon kind, Vec2 c, float size, Color32 color) {
 	}
 }
 
-void icon_left(Canvas& dl, Icon kind, const Rect& r, float pad, Color32 color) {
-	const float is = std::min(r.h * 0.55f, default_font_size() * 0.95f);
-	icon(dl, kind, Vec2{r.x + pad + is * 0.5f, r.y + r.h * 0.5f}, is, color);
-}
-
-// ============ 容器 ============
-
 void chip(Canvas& dl, Rect r, std::string_view text, Color32 fg, Color32 bg, float font_size) {
 	const float fs = font_size > 0.0f ? font_size : default_font_size() * 0.72f;
 	const float w = mk::metrics::textSizeAt(fs, text).x + fs * 1.1f;
@@ -394,30 +387,6 @@ void avatar(Canvas& dl, const Rect& r, std::string_view name) {
 	}
 }
 
-void progress_bar(Canvas& dl, const Rect& r, float t, Color32 fg, Color32 bg, bool animated) {
-	t = clamp01(t);
-	const float h = std::max(4.0f, r.h);
-	const float rad = h * 0.5f;
-	dl.rectFilled(tl(r), br(r), bg, rad);
-	if (animated && t <= .001f) {
-		const float x = r.x + r.w * .36f * (1.f + std::sin(static_cast<float>(mk::metrics::time()) * 3.f));
-		dl.rectFilled({x, r.y}, {x + r.w * .28f, r.y + r.h}, fg, rad);
-	} else if (t > 0.001f) {
-		const float w = std::max(h, r.w * t);
-		dl.rectFilled(tl(r), Vec2{r.x + w, r.y + r.h}, fg, rad);
-		if (animated) {
-			const float phase = mk::metrics::time() * 1.4f;
-			const float band = h * 2.2f;
-			const float x = r.x - band + std::fmod(phase * r.w * 0.55f + band, std::max(1.0f, r.w + band));
-			const Color32 shine = mk::color(Vec4{1.0f, 1.0f, 1.0f, 0.14f});
-			dl.pushClip(Rect{r.x, r.y, w, r.h});
-			dl.rectFilled(Vec2{x, r.y}, Vec2{x + band * 0.35f, r.y + r.h}, shine, rad);
-			dl.popClip();
-		}
-		dl.circleFilled(Vec2{r.x + w - rad, r.y + rad}, rad * 0.55f, mk::color(Vec4{1.0f, 1.0f, 1.0f, 0.85f}));
-	}
-}
-
 void waveform(Canvas& dl, const Rect& r, const Peaks& peaks, Color32 color, float progress) {
 	if (peaks.values.empty() || r.w <= 2.0f || r.h <= 2.0f) return;
 	const int n = static_cast<int>(peaks.values.size());
@@ -441,43 +410,6 @@ void waveform(Canvas& dl, const Rect& r, const Peaks& peaks, Color32 color, floa
 	}
 }
 
-// ============ 交互 ============
-
-bool segmented(const char* id, const Rect& r, const std::vector<std::string>& items, int& index) {
-	const Palette& p = pal();
-	Canvas dl = Canvas::window();
-	const float h = r.h;
-	dl.rectFilled(tl(r), br(r), rgba(p.panel), h * .24f);
-	dl.rect(tl(r), br(r), rgba(p.border), h * .24f, 1.f);
-
-	bool changed = false;
-	if (items.empty()) return false;
-	const float seg_w = r.w / static_cast<float>(items.size());
-	const std::string base(id != nullptr ? id : "");
-	for (int i = 0; i < static_cast<int>(items.size()); ++i) {
-		const Rect seg{r.x + seg_w * static_cast<float>(i), r.y, seg_w, h};
-		// 每段独立 id（原实现是 PushID(id) + PushID(i)，这里拼成唯一标签）
-		const mk::Hit hit = mk::hitTest(base + "##seg" + std::to_string(i), seg);
-		const bool pressed = hit.pressed;
-		const bool hovered = hit.hovered;
-		const bool selected = index == i;
-		if (selected || hovered) {
-			const Rect inner = inset(seg, h * .08f, h * .08f);
-			dl.rectFilled(tl(inner), br(inner), rgba(selected ? p.accent_soft : p.hover), h * .18f);
-		}
-		const Color32 fg = selected ? rgba(p.accent) : (hovered ? rgba(p.text) : rgba(p.text_muted));
-		text_center(dl, seg, items[static_cast<std::size_t>(i)], fg, default_font_size() * 0.92f);
-		if (hovered) mk::setCursor(mk::Cursor::Hand);
-		if (pressed && !selected) {
-			index = i;
-			changed = true;
-		}
-	}
-	return changed;
-}
-
-// ============ 复合 ============
-
 void draw_heading(const Rect& r, std::string_view title, std::string_view subtitle, const Vec4& tint) {
 	auto dl = Canvas::window();
 	const auto& p = pal();
@@ -491,29 +423,6 @@ void draw_heading(const Rect& r, std::string_view title, std::string_view subtit
 		.measured = text_extent(fs * 1.04f, title), .checkOverlap = true});
 	if (!subtitle.empty())
 		text_clipped(dl, {r.x, r.y + h, r.w, r.h - h}, subtitle, rgba(tint), fs * .84f);
-}
-
-void section_title(const Rect& r, std::string_view title, std::string_view subtitle) {
-	Canvas dl = Canvas::window();
-	const Palette& p = pal();
-	const float fs = default_font_size();
-	const float title_size = fs * 1.06f;
-	const Vec2 ts = mk::metrics::textSizeAt(title_size, title);
-	const float total_h = subtitle.empty() ? ts.y : ts.y + fs * 0.62f + 2.0f;
-	const float y = r.y + (r.h - total_h) * 0.5f;
-	dl.text(Vec2{r.x, y}, title, rgba(p.text), title_size);
-	if (!subtitle.empty()) {
-		const float sub_size = fs * 0.74f;
-		dl.text(Vec2{r.x, y + ts.y + 2.0f}, subtitle, rgba(p.text_dim), sub_size);
-	}
-}
-
-void key_value(Canvas& dl, const Rect& r, std::string_view key, std::string_view value, Color32 key_color, Color32 value_color) {
-	const float fs = default_font_size() * 0.86f;
-	const Vec2 ks = mk::metrics::textSizeAt(fs, key);
-	dl.text(Vec2{r.x, r.y + (r.h - ks.y) * 0.5f}, key, key_color, fs);
-	const Vec2 vs = mk::metrics::textSizeAt(fs, value);
-	dl.text(Vec2{r.x + r.w - vs.x, r.y + (r.h - vs.y) * 0.5f}, value, value_color, fs);
 }
 
 // ============ 状态 ============

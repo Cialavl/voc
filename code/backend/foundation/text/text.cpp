@@ -87,10 +87,16 @@ std::string gbk_to_utf8(std::string_view s) {
 	return wide_to_utf8(w);
 }
 
-std::string read_text_file(const std::string& path) {
+std::optional<std::string> try_read_text_file(const std::string& path) {
 	std::ifstream f(utf8_to_wide(path), std::ios::binary);
 	if (!f) return {};
-	std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+	std::string bytes;
+	char chunk[8192];
+	while (f) {
+		f.read(chunk, sizeof(chunk));
+		bytes.append(chunk, static_cast<std::size_t>(f.gcount()));
+	}
+	if (f.bad() || !f.eof()) return std::nullopt;
 	if (bytes.size() >= 3 && static_cast<unsigned char>(bytes[0]) == 0xEF
 		&& static_cast<unsigned char>(bytes[1]) == 0xBB && static_cast<unsigned char>(bytes[2]) == 0xBF)
 		bytes.erase(0, 3);
@@ -100,6 +106,10 @@ std::string read_text_file(const std::string& path) {
 			(bytes.size() - 2) / 2));
 	if (is_valid_utf8(bytes)) return bytes;
 	return gbk_to_utf8(bytes);
+}
+
+std::string read_text_file(const std::string& path) {
+	return try_read_text_file(path).value_or(std::string{});
 }
 
 bool append_text_file(const std::string& path, std::string_view utf8) {

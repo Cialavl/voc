@@ -112,14 +112,14 @@ void ModelToolsPanel::init() {
 		auto& output = extract_form()["rvcToolExtractOut"_id];
 		if (output.text.get().empty()) output.setText(default_tool_output(settings.cfg.rvc_model_output_dir(), path, "_small"));
         reading = true;
-        hints.submit([path](std::stop_token) { return extract_options_from_log(path); });
+        hints->submit([path](std::stop_token) { return extract_options_from_log(path); });
 	};
 
 	auto& tool_a = merge_body["rvcToolA"_id];
-	tool_a.label = "模型 A（融合 / 提取 / 模型信息，.pth）";
-	tool_a.valueFn = [&tool_a] { return tool_a.override_path.value_or("（未选择）"); };
-	tool_a.showOpen = false;
-	tool_a.onBrowse = [this, select_extract_source] {
+	field_ui::title(tool_a) = "模型 A（融合 / 提取 / 模型信息，.pth）";
+	field_ui::value(tool_a).valueFn = [&tool_a] { return tool_a.override_path.value_or("（未选择）"); };
+	mk::setVisible(field_ui::open(tool_a), false);
+	field_ui::browse(tool_a).onClick = [this, select_extract_source] {
 		files.pick_file(
 			[this, select_extract_source](const std::string& path) {
 				if (path.empty()) return;
@@ -141,10 +141,10 @@ void ModelToolsPanel::init() {
 	};
 
 	auto& tool_b = merge_body["rvcToolB"_id];
-	tool_b.label = "模型 B（融合输入，可选，.pth）";
-	tool_b.valueFn = [&tool_b] { return tool_b.override_path.value_or("（未选择）"); };
-	tool_b.showOpen = false;
-	tool_b.onBrowse = [this] {
+	field_ui::title(tool_b) = "模型 B（融合输入，可选，.pth）";
+	field_ui::value(tool_b).valueFn = [&tool_b] { return tool_b.override_path.value_or("（未选择）"); };
+	mk::setVisible(field_ui::open(tool_b), false);
+	field_ui::browse(tool_b).onClick = [this] {
 		files.pick_file(
 			[this](const std::string& path) {
 				if (path.empty()) return;
@@ -224,18 +224,17 @@ void ModelToolsPanel::init() {
 	force.checked = &tool_force_;
 
 	extract_model.defaultPath = [&tool_a] { return tool_a.path(); };
-	extract_model.label = "提取源模型（.pth；默认同模型 A）";
-	extract_model.valueFn = [this] {
-		const std::string& value =
-			extract_form()["rvcToolExtractModel"_id].path();
+	field_ui::title(extract_model) = "提取源模型（.pth；默认同模型 A）";
+	field_ui::value(extract_model).valueFn = [this] {
+		const auto value = extract_form()["rvcToolExtractModel"_id].path();
 		return value.empty() ? std::string("（未选择）") : value;
 	};
-	extract_model.openLabel = "默认";
-	extract_model.onOpen = [&extract_model, select_extract_source] {
+	mk::setVisible(field_ui::open(extract_model), false);
+	field_ui::reset(extract_model).onClick = [&extract_model, select_extract_source] {
 		extract_model.override_path.reset();
 		if (const auto path = extract_model.path(); !path.empty()) select_extract_source(path);
 	};
-	extract_model.onBrowse = [this, select_extract_source] {
+	field_ui::browse(extract_model).onClick = [this, select_extract_source] {
 		files.pick_file(
 			[this, select_extract_source](const std::string& path) {
 				if (path.empty()) return;
@@ -301,7 +300,7 @@ void ModelToolsPanel::init() {
 		"输出已存在时默认拒绝（勾选「覆盖已存在文件」才覆盖）。";
 	tool_hint.textColor = mk::ColorSlot::TextDisabled;
 
-	auto& tool_actions = root["rvcToolActions"_id];
+	auto& tool_actions = ui["rvcToolActions"_id];
 	tool_actions["rvcToolMergeRun"_id].onClick([this] {
 		RvcModelToolOptions options;
 		options.kind = RvcModelToolKind::Merge;
@@ -315,7 +314,7 @@ void ModelToolsPanel::init() {
 		options.version = tool_version_option(tool_merge_version_index_);
 		options.info = merge_form()["rvcToolMergeInfo"_id].text.get();
 		options.force = tool_force_;
-		controller.start_rvc_model_tool(std::move(options));
+		controller->start_rvc_model_tool(std::move(options));
 	});
 	tool_actions["rvcToolExtractRun"_id].onClick([this] {
 		RvcModelToolOptions options;
@@ -328,9 +327,9 @@ void ModelToolsPanel::init() {
 		options.info = extract_form()["rvcToolExtractInfo"_id].text.get();   // 空 = 官方默认「从训练检查点提取的模型」
 		options.half = !tool_extract_no_half_;   // 官方固定 half；no-half 仅调试
 		options.force = tool_force_;
-		controller.start_rvc_model_tool(std::move(options));
+		controller->start_rvc_model_tool(std::move(options));
 	});
-	tool_actions["rvcToolCancel"_id].onClick([this] { controller.cancel_rvc_model_tool(); });
+	tool_actions["rvcToolCancel"_id].onClick([this] { controller->cancel_rvc_model_tool(); });
 
 	auto& description = info_body["rvcToolInfo"_id];
 	description.placeholder = "新的模型说明";
@@ -343,7 +342,7 @@ void ModelToolsPanel::init() {
 		RvcModelToolOptions options;
 		options.kind = RvcModelToolKind::ShowInfo;
 		options.model_a = merge_form()["rvcToolA"_id].path();
-		controller.start_rvc_model_tool(std::move(options));
+		controller->start_rvc_model_tool(std::move(options));
 	});
 	info_actions["rvcToolChangeInfo"_id].onClick([this] {
 		RvcModelToolOptions options;
@@ -352,16 +351,16 @@ void ModelToolsPanel::init() {
 		options.output = info_form()["rvcToolInfoOut"_id].text.get();
 		options.info = info_form()["rvcToolInfo"_id].text.get();
 		options.force = tool_force_;
-		controller.start_rvc_model_tool(std::move(options));
+		controller->start_rvc_model_tool(std::move(options));
 	});
 }
 
 void ModelToolsPanel::refresh(float fs) {
     const auto& p = pal();
-    auto& body = root;
+    auto& body = ui.root();
     body.spacing = fs * kFormGapEm;
     if (reading) {
-        if (auto update = hints.poll()) {
+        if (auto update = hints->poll()) {
             reading = false;
             if (update->first && *update->first) {
                 const auto& value = **update->first;
@@ -370,7 +369,7 @@ void ModelToolsPanel::refresh(float fs) {
                 tool_version_index_ = value.version_index;
                 settings.feedback.toast("已从 train.log 填入提取参数");
             }
-        } else requestFrame();
+        }
     }
     {
 		auto& tools = form();
@@ -388,10 +387,9 @@ void ModelToolsPanel::refresh(float fs) {
 		auto& extract_model = extract["rvcToolExtractModel"_id];
 		setSizeOverrides(tool_a, {.fixedHEm = 3.15f});
 		setSizeOverrides(tool_b, {.fixedHEm = 3.15f});
-		extract_model.showOpen = extract_model.override_path.has_value();
 		setSizeOverrides(extract_model, {.fixedHEm = 3.15f});
 
-		const bool tool_busy = controller.rvc_tool.running;
+		const bool tool_busy = controller->rvc_tool.running;
         setEnabled(tool_a, !tool_busy);
         setEnabled(tool_b, !tool_busy);
         setEnabled(extract_model, !tool_busy);
@@ -400,17 +398,17 @@ void ModelToolsPanel::refresh(float fs) {
 		auto& merge_run = tool_actions_row["rvcToolMergeRun"_id];
 		setEnabled(merge_run, !tool_busy && !tool_a.path().empty() && !tool_b.path().empty()
 			&& !merge["rvcToolMergeOut"_id].text.get().empty());
-		apply_button_style(merge_run, style_primary(p, fs), fs);
+		mk::setStyle(merge_run, style_primary(p, fs));
 		auto& extract_run = tool_actions_row["rvcToolExtractRun"_id];
 		const auto extract_source = extract_model.path();
 		setEnabled(extract["rvcToolSr"_id], !reading && !tool_busy);
         setEnabled(extract["rvcToolF0"_id], !reading && !tool_busy);
         setEnabled(extract["rvcToolVersion"_id], !reading && !tool_busy);
         setEnabled(extract_run, !reading && !tool_busy && !extract_source.empty() && !extract["rvcToolExtractOut"_id].text.get().empty());
-		apply_button_style(extract_run, style_secondary(p, fs), fs);
+		mk::setStyle(extract_run, style_secondary(p, fs));
 		auto& tool_cancel = tool_actions_row["rvcToolCancel"_id];
 		setEnabled(tool_cancel, tool_busy);
-		apply_button_style(tool_cancel, style_secondary(p, fs), fs);
+		mk::setStyle(tool_cancel, style_secondary(p, fs));
 		setEnabled(merge["rvcToolForce"_id], !tool_busy);
 		setEnabled(extract["rvcToolExtractNoHalf"_id], !tool_busy);
 		setEnabled(merge["rvcToolMergeSr"_id], !tool_busy);
@@ -423,8 +421,8 @@ void ModelToolsPanel::refresh(float fs) {
 		auto& change_info = info_actions["rvcToolChangeInfo"_id];
 		setEnabled(show_info, !tool_busy && !tool_a.path().empty());
 		setEnabled(change_info, !tool_busy && !tool_a.path().empty());
-		apply_button_style(show_info, style_secondary(p, fs), fs);
-		apply_button_style(change_info, style_secondary(p, fs), fs);
+		mk::setStyle(show_info, style_secondary(p, fs));
+		mk::setStyle(change_info, style_secondary(p, fs));
 	}
 
 }

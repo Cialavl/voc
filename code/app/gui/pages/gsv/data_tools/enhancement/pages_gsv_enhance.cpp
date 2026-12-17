@@ -45,18 +45,18 @@ void GsvEnhancePanel::connect(DialogService& dialogs) {
     auto& app = prefs_;
     auto& form = ui["enhanceScroll"_id]["enhanceForm"_id];
 	auto& input = form["input"_id];
-	input.label = gsv_caption("输入音频或目录", "音频自动切分输入路径，可文件可文件夹");
-	input.openLabel = gsv_caption("选目录");
-	input.valueFn = [this, &input] {
+	field_ui::title(input) = gsv_caption("输入音频或目录", "音频自动切分输入路径，可文件可文件夹");
+	field_ui::open(input).label = gsv_caption("选目录");
+	field_ui::value(input).valueFn = [this, &input] {
 		const auto& paths = input.paths(uvr_);
 		if (paths.empty()) return std::string{};
 		return paths.size() == 1 ? paths.front() : gsv_format("已选择 {} 个文件", paths.size());
 	};
-	input.onOpen = [this, &dialogs, &input] {
+	field_ui::open(input).onClick = [this, &dialogs, &input] {
 		auto& paths = input.paths(uvr_);
 		dialogs.pick_folder([&paths](const std::string& chosen) { if (!chosen.empty()) paths = {chosen}; }, gsv_caption("选择输入目录"));
 	};
-	input.onBrowse = [this, &dialogs, &input] {
+	field_ui::browse(input).onClick = [this, &dialogs, &input] {
 		auto& paths = input.paths(uvr_);
 		dialogs.pick_files([&paths](std::vector<std::string> chosen) { if (!chosen.empty()) paths = std::move(chosen); },
 			gsv_caption("选择输入音频"), {{gsv_caption("音频文件"), "*.wav;*.wave;*.flac;*.mp3;*.m4a;*.aac;*.wma"}, {gsv_caption("所有文件"), "*.*"}});
@@ -69,19 +69,18 @@ void GsvEnhancePanel::connect(DialogService& dialogs) {
 	picker.name = "##uvrPreset";
 	picker.selected = &picker.index;
 	setStretch(picker, 1.0f);
-	models["refresh"_id].onClick([&picker] { picker.cancel(); picker.scanned.reset(); });
+	models["refresh"_id].onClick([&picker] { picker.rescan = true; });
 	auto& weight = form["uvrWeight"_id];
 	weight.file(dialogs, gsv_caption("UVR5 权重"), "*.pth;*.ckpt;*.onnx");
-	weight.valueFn = [&weight] { return weight.override_path.value_or(gsv_caption("选择 .pth、.ckpt 或 .onnx")); };
+	field_ui::value(weight).valueFn = [&weight] { return weight.override_path.value_or(gsv_caption("选择 .pth、.ckpt 或 .onnx")); };
 	auto& config = form["roformerConfig"_id];
 	config.file(dialogs, gsv_caption("Roformer 配置"), "*.yaml;*.yml");
-	config.valueFn = [&config] { return config.override_path.value_or(gsv_caption("自动读取同名 YAML")); };
-	config.openLabel = gsv_caption("清空");
-	config.onOpen = [&config] { config.override_path.reset(); };
+	field_ui::value(config).valueFn = [&config] { return config.override_path.value_or(gsv_caption("自动读取同名 YAML")); };
+	config.allow_clear(gsv_caption("清空"));
 	auto& denoise = form["denoiseWeight"_id];
 	denoise.file(dialogs, gsv_caption("FRCRN 权重"), "*.bin;*.pth;*.pt");
 	denoise.defaultPath = [&app] { return app.models.denoise_available ? app.models.denoise : std::string{}; };
-	denoise.valueFn = [&denoise] {
+	field_ui::value(denoise).valueFn = [&denoise] {
 		auto path = denoise.path();
 		return path.empty() ? std::string(gsv_caption("选择 pytorch_model.bin")) : path;
 	};
@@ -124,7 +123,7 @@ void EnhancementPresets::cancel() {
 }
 
 void EnhancementPresets::refresh(const std::string& directory, bool manual) {
-    if ((submitted ? submitted : scanned) != directory) {
+    if (std::exchange(rescan, false) || (submitted ? submitted : scanned) != directory) {
         submitted = directory;
         error.clear();
         scan->submit([directory](std::stop_token stop) {
@@ -133,15 +132,11 @@ void EnhancementPresets::refresh(const std::string& directory, bool manual) {
     }
     if (!submitted) return;
 	auto outcome = scan->poll();
-	if (!outcome) {
-		requestFrame();
-		return;
-	}
+	if (!outcome) return;
 	const bool same_dir = scanned == submitted;
 	const auto* selected = current();
 	const auto previous = selected ? selected->path : std::filesystem::path{};
 	scanned = std::exchange(submitted, std::nullopt);
-	presets.clear();
 	if (outcome->first) presets = std::move(*outcome->first);
 	else try {
 		std::rethrow_exception(outcome->second);
@@ -149,6 +144,10 @@ void EnhancementPresets::refresh(const std::string& directory, bool manual) {
 		error = exception.what();
 	} catch (...) {
 		error = gsv_caption("模型预设扫描失败");
+	}
+	if (!outcome->first) {
+		if (same_dir) return;
+		presets.clear();
 	}
 	index = 0;
 	std::vector<std::string> labels = {gsv_caption("手动选择权重")};
@@ -174,7 +173,7 @@ void GsvEnhancePanel::start() {
 	gsv::train::DenoiseOptions denoise_request;
 	try {
 		if (uvr) {
-			if (picker.submitted || picker.scanned != form["modelsDirectory"_id].path()) return;
+			if (picker.rescan || picker.submitted || picker.scanned != form["modelsDirectory"_id].path()) return;
 			const auto* preset = picker.current();
 			for (const auto& path : paths) uvr_request.inputs.push_back(to_path(path));
 			uvr_request.weights = preset ? preset->path : to_path(form["uvrWeight"_id].path());
@@ -219,8 +218,6 @@ void GsvEnhancePanel::refresh(const Rect& rect, bool uvr) {
 	if (uvr) picker.refresh(directory, form["uvrWeight"_id].override_path.has_value());
 	else picker.cancel();
 	setEnabled(picker, !picker.submitted);
-	auto& config = form["roformerConfig"_id];
-	config.showOpen = config.override_path.has_value();
 	const auto* selected = picker.scanned == directory ? picker.current() : nullptr;
 	const auto weight = selected ? selected->path : to_path(form["uvrWeight"_id].path());
 	const auto extension = weight_extension(weight);

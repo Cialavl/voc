@@ -91,11 +91,11 @@ std::string format_mmss(double seconds) {
 // ============ 按钮 / 搜索框 / 进度条样式（每帧取主题色，换肤即时生效）============
 
 void apply_secondary_style(auto& button, float fs) {
-	apply_button_style(button, style_secondary(pal(), fs), fs);
+	mk::setStyle(button, style_secondary(pal(), fs));
 }
 
 void apply_primary_style(auto& button, float fs) {
-	apply_button_style(button, style_primary(pal(), fs), fs);
+	mk::setStyle(button, style_primary(pal(), fs));
 }
 
 // 搜索框：铺满整行、边框/圆角随主题；内边距把行高定到与 chips 行一致
@@ -377,7 +377,7 @@ void LibraryPage::draw(const Rect& r) {
 	if (listPlan.measureAtWidth(listCard, listArea.w).h > listArea.h) {
 		configureList(true);
 		if (listPlan.measureAtWidth(listCard, listArea.w).h > listArea.h) {
-			title.title += " · " + rows.subtitle;
+			title.title = title.title.get() + " · " + rows.subtitle;
 			title.subtitle.clear();
 		}
 	}

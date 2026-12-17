@@ -277,11 +277,10 @@ bool run_resize_checks(GuiChecks& checks, Mk::WindowRef<Workbench> main, Workben
         } else {
             verify_actions({"/resOpenDir", "/resRefresh"}, name);
             verify_actions({"/resPlay", "/resOpenFolder", "/resDelete"}, name, find("/resPath") ? 0.f : 1.6f);
-            // 自定义 InfoRow 的装配键不进入诊断路径。沿内部 info 横排找到实际参与纵排分配的父项。
             int info_rows = 0;
-            for (const auto& info : latest.records) {
-                if (!info.path.ends_with("/info") || info.parent >= latest.records.size()) continue;
-                const auto& row = latest.records[info.parent];
+            for (const auto& row : latest.records) {
+                if (!row.path.ends_with("/resEngine") && !row.path.ends_with("/resRate") &&
+                    !row.path.ends_with("/resWhere")) continue;
                 if (row.parent >= latest.records.size() ||
                     !latest.records[row.parent].path.ends_with("/resPreviewBody")) continue;
                 ++info_rows;
@@ -752,7 +751,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
             auto* screen = main.get();
             if (!screen || !main.getWindow()) return false;
             auto& panel = screen->panel<GsvPage>().annotation_panel;
-            panel.poll({});
+            panel.poll_editor();
             return voc::path_exists(panel.saved_manifest()) && !panel.editor().busy();
         });
     }
@@ -882,7 +881,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
             // 同一帧内用内存数据来回切换，不提交音频任务，也不改工作区配置。
             auto& panel = app.panel<RvcPage>().ui.find("rvcTabConvert"_id);
             auto& source = panel.input();
-            auto& modes = panel.root["rvcConvertTabWrap"_id]["rvcConvertScroll"_id]["rvcConvertCol"_id]["rvcConvertMode"_id];
+            auto& modes = panel.form()["rvcConvertMode"_id];
             const bool original_mode = source.batch_mode;
             auto single = std::exchange(source.single.input, "one.wav");
             auto batch = std::exchange(source.batch.selected_files, std::vector<std::string>{"two.wav", "three.wav"});
@@ -903,23 +902,22 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
             auto& manifest = form["input"_id];
             auto& models = form["models"_id];
             auto saved_path = manifest.override_path;
-            const auto previous = manifest.suggestion;
-            manifest.follow("first.list");
+            auto previous = std::exchange(manifest.defaultPath, [] { return std::string("first.list"); });
             manifest.override_path = "manual.list";
-            manifest.follow("second.list");
+            manifest.defaultPath = [] { return std::string("second.list"); };
             const bool manual = manifest.path() == "manual.list";
-            manifest.onOpen();
+            field_ui::reset(manifest).onClick();
             auto original = std::exchange(models.override_path, "custom");
             const bool custom = models.path() == "custom";
-            models["content"_id]["open"_id].onClick();
-            if (version.current.get() != &version.index || !manual || manifest.path() != "second.list" ||
+            field_ui::reset(models).onClick();
+            if (version.current.get() != &app.prefs.cfg.gsv_version || !manual || manifest.path() != "second.list" ||
                 !custom || models.path() != app.prefs.cfg.gsv_models) {
                 std::cerr << "[voc] GSV control binding or path fallback failed\n";
                 passed = false;
             }
             models.override_path = std::move(original);
             manifest.override_path = std::move(saved_path);
-            manifest.follow(previous);
+            manifest.defaultPath = std::move(previous);
         });
     }
     // 使用工作台的真实导航目标，覆盖共享同一个页面编号的工具。
@@ -927,7 +925,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
         checks.action([&, index] { main.get()->open(rvc_tools[index]); });
         checks.shot("rvc-" + std::to_string(rvc_tools[index].view));
     }
-    // 使用真实 Combo 的绑定值，检查跨页面导航以及筛选条件。
+    // 模拟选择，与 Choice 的交互顺序一致，先写绑定值再触发选择事件。
     checks.action([&] {
         auto& tools = main.get()->window["toolbar"_id]["tools"_id];
         if (tools.count.get() != std::ssize(rvc_tools) || !tools.current.get() ||
@@ -937,6 +935,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
             return;
         }
         *tools.current.get() = 6;
+        tools.onChange(*tools.current.get());
     });
     // 模块输出不占用目录项。分别从下拉框、页面链接和顶部按钮进入。
     const auto check_output = [&](Destination route, int source, std::string_view leaf, int tool, int count) {
@@ -951,11 +950,11 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
                 tools.count.get() != tool + 1 || !output.current();
             const bool bad_list = !env_utf8("VOC_GUI_OUTPUT_FIXTURE").empty() &&
                 (!output.selected() || output.selected()->module != route.filter ||
-                 !title.subtitle.starts_with(std::to_string(count) + " 个文件") ||
+                 !title.subtitle.get().starts_with(std::to_string(count) + " 个文件") ||
                  !main.get()->window["status"_id]["totals"_id].text.get().ends_with("输出 " + std::to_string(count)));
             if (bad_route || bad_list) {
                 std::cerr << "[voc] module output failed: " << route.filter << " / " << book.currentTitle()
-                          << " / " << title.subtitle << '\n';
+                          << " / " << title.subtitle.get() << '\n';
                 passed = false;
             }
         });

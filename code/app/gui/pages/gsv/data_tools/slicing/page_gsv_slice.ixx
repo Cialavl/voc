@@ -27,8 +27,8 @@ inline auto actionsUI() {
 inline auto formUI() {
     return column("sliceForm"_id).children(
         customWidget("sliceTitle"_id, [] { return SectionTitle{}; }),
-        customWidget("sliceInput"_id, [] { return PathRow{}; }),
-        customWidget("sliceOutput"_id, [] { return PathRow{}; }),
+        customWidget("sliceInput"_id, [] { return LocalPath{}; }),
+        customWidget("sliceOutput"_id, [] { return LocalPath{}; }),
         row("threshold"_id).children(label("label"_id, ""), inputInt("value"_id)),
         row("minLength"_id).children(label("label"_id, ""), inputInt("value"_id)),
         row("minInterval"_id).children(label("label"_id, ""), inputInt("value"_id)),
@@ -53,6 +53,7 @@ struct GsvSlicePanel {
     Mk::View<GsvSlicePanel> ui;
     auto layout() { return gsv_slice_ui::layout(); }
     void connect(DialogService& dialogs);
+    void notify(const auto& signal) { job_->notify(signal); }
 	void refresh(const Rect& rect);
 
 private:

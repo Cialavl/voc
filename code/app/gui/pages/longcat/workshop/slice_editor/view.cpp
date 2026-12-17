@@ -214,7 +214,7 @@ void SliceWorkbenchPage::update() {
     }
 
     poll_sources();
-    refresh_uvr_presets();
+    if (preprocessing().use_uvr) presets().refresh(workshop.settings.cfg.gsv_uvr, last_error);
     poll_analysis_prepare();
     poll_audio_load();
     poll_preprocess();
@@ -258,8 +258,8 @@ void SliceWorkbenchPage::update() {
     }
 
     can_edit = !importing && !a.slice.running && !asr_running && !preprocessing().running && !audio_loading && !preparing_analysis;
-    if (!can_edit || exporting || playback().preparing_preview || roles().scanning ||
-        reading_script || presets().scanning) requestFrame();
+    // 只有流式进度和播放需要连续帧，单次读写由完成事件唤醒。
+    if (a.slice.running || asr_running || preprocessing().running) requestFrame();
 }
 
 void SliceWorkbenchPage::draw(const Rect& rect) {
@@ -284,35 +284,26 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     auto& role_row = controls["swRoleRow"_id];
     auto& role = role_row["swRole"_id];
     auto& pre_cfg = controls["swPreCfgRow"_id];
-    auto& uvr_combo = pre_cfg["swUvrPreset"_id];
-    uvr_combo.selected = &presets().index;
-    if (!presets().items.get().empty())
-        presets().index = std::clamp(presets().index, 0, static_cast<int>(presets().items.get().size()) - 1);
     auto& raw = controls["swRaw"_id];
     auto& output = controls["swOutput"_id];
 
     // 时间轴/列表高度
     const bool editing = draft.row >= 0;
     const bool settings = !editing && (!project.valid() || expand_settings);
-    auto& toggle = controls["swPlayRow"_id]["swSettings"_id];
+    auto& toggle = playback().ui["swSettings"_id];
     toggle.label = compact ? (settings ? "收起" : "设置") : (settings ? "收起设置" : "素材设置");
     setVisible(toggle, project.valid() && !editing);
     setVisible(controls["swTitle"_id], settings);
     setVisible(raw, settings);
     setVisible(output, settings);
-    setVisible(controls["swPreRow"_id], settings);
+    setVisible(controls.at<Id("swPreRow")>(), settings);
     setVisible(controls["swPreCfgRow"_id], settings && preprocessing().use_uvr);
     setVisible(controls["swDenoiseWeight"_id], settings && preprocessing().use_denoise);
     setVisible(role_row, !editing);
     setVisible(controls["swStatus"_id], settings);
-    sheet.minimum_height = fs * (settings ? 35.f + (preprocessing().use_uvr ? 2.5f : 0.f) + (preprocessing().use_denoise ? 2.5f : 0.f)
-                                          : editing ? 23.f : 21.f);
-    setVisible(controls["swPreCfgRow"_id]["swDeviceLabel"_id], false);
-    setVisible(controls["swPreCfgRow"_id]["swDevice"_id], false);
-    setSizeOverrides(controls["swPreRow"_id]["swUvr"_id], {.fixedW = fs * 12.0f});
-    setSizeOverrides(controls["swPreRow"_id]["swDenoise"_id], {.fixedW = fs * 12.0f});
+    setSizeOverrides(preprocessing().ui["swUvr"_id], {.fixedW = fs * 12.0f});
+    setSizeOverrides(preprocessing().ui["swDenoise"_id], {.fixedW = fs * 12.0f});
     setSizeOverrides(controls["swPreCfgRow"_id]["swUvrPreset"_id], {.fixedW = fs * 22.0f});
-    setSizeOverrides(controls["swPreCfgRow"_id]["swDevice"_id], {.fixedW = fs * 6.0f});
 
     // 按钮状态
     auto& analyze = role_row["swAnalyze"_id];
@@ -321,18 +312,18 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     setVisible(cancel, busy);
     setVisible(analyze, !busy);
     analyze.label = force_asr || (script_blocks.empty() && script_error.empty()) ? "识别音频" : "按原文对齐";
-    setSizeOverrides(controls["swPlayRow"_id]["swSpeed"_id], {.fixedW = fs * 5.2f});
-    auto& play = controls["swPlayRow"_id]["swPlay"_id];
+    setSizeOverrides(playback().ui["swSpeed"_id], {.fixedW = fs * 5.2f});
+    auto& play = playback().ui["swPlay"_id];
     setEnabled(play, project.valid());
     play.label = compact ? (playback().preparing_preview ? "准备中…" : playback().playing ? "重播" : "播放")
                          : (playback().preparing_preview ? "准备试听…" : playback().playing ? "重新播放" : "播放区间");
-    auto& stop = controls["swPlayRow"_id]["swStop"_id];
+    auto& stop = playback().ui["swStop"_id];
     setEnabled(stop, playback().playing || playback().preparing_preview);
-    auto& time = controls["swPlayRow"_id]["swTime"_id];
+    auto& time = playback().ui["swTime"_id];
     time.text = std::string(compact ? "" : "播放头 ") + format_time(playhead) + " / " + format_time(project.duration()) +
         (project.valid() ? "" : " · 未加载音频");
     // 窄窗仍保证标签可读：倍速与边界单位不被省略号吞掉，时间去掉冗余前缀，输入框/滑条承担伸缩。
-    auto& speedLabel = controls["swPlayRow"_id]["swSpeedLabel"_id];
+    auto& speedLabel = playback().ui["swSpeedLabel"_id];
     setFixedWidth(speedLabel, metrics::textSize("倍速").x + fs * .20f);
     setRequireFullText(speedLabel);
     setWarnOnCompression(play);
@@ -385,14 +376,14 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     const bool edit_text = editing && draft.action == SliceAction::EditText;
     const bool idle = can_edit && !editing;
     const bool has_row = selected >= 0 && selected < static_cast<int>(project.cuts.size());
-    setEnabled(analyze, idle && !roles().scanning && !presets().scanning && !reading_script &&
+    setEnabled(analyze, idle && !roles().scanning && (!preprocessing().use_uvr || !presets().scanning) && !reading_script &&
         !roles().items.get().empty() && (force_asr || script_error.empty()));
     setEnabled(role_row["swReloadScript"_id], idle);
     setEnabled(role, idle && !roles().scanning);
     setEnabled(raw, idle);
     setEnabled(output, idle);
     setEnabled(role_row["swForceAsr"_id], idle);
-    setEnabled(controls["swPreRow"_id], idle);
+    setEnabled(controls.at<Id("swPreRow")>(), idle);
     setEnabled(pre_cfg, idle);
     setEnabled(controls["swDenoiseWeight"_id], idle);
     auto& review = controls["swReview"_id];

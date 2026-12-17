@@ -60,6 +60,12 @@ void fit_device_row(auto& row, float width, std::span<const char* const> devices
 
 } // namespace
 
+std::string gsv_training_ui::BaseWeight::path(const WorkspaceSettings& settings, int version) const {
+    if (!overrides[version].empty()) return overrides[version];
+    const auto& cfg = settings.cfg.gsv_training_base.empty() ? settings.models.automatic : settings.cfg;
+    return cfg.gsv_training_base.empty() ? std::string{} : assets::pretrained_s2_path(cfg, version);
+}
+
 void GsvTrainingPanel::connect(DialogService& dialogs) {
     auto& app = synthesis_;
     auto& scroll = ui["trainingScroll"_id];
@@ -75,19 +81,13 @@ void GsvTrainingPanel::connect(DialogService& dialogs) {
     auto& dataset = form["dataset"_id];
     auto& settings = app.settings;
     dataset.folder(dialogs, settings.log, settings.feedback, gsv_caption("已准备的 V5 数据集"), false);
-    dataset.openLabel = gsv_caption("用最近");
+    field_ui::reset(dataset).label = gsv_caption("用最近");
     auto& base = form["base"_id];
-    base.label = gsv_caption("S2 基础权重");
-    base.defaultPath = [&base, &version, &settings] {
-        const auto& path = base.overrides[version.index];
-        if (!path.empty()) return path;
-        const auto& cfg = settings.cfg.gsv_training_base.empty() ? settings.models.automatic : settings.cfg;
-        if (cfg.gsv_training_base.empty()) return std::string{};
-        return assets::pretrained_s2_path(cfg, version.index);
-    };
-    base.openLabel = gsv_caption("默认");
-    base.onOpen = [&base, &version] { base.overrides[version.index].clear(); };
-    base.onBrowse = [&base, &version, &dialogs] {
+    field_ui::title(base) = gsv_caption("S2 基础权重");
+    field_ui::value(base).valueFn = [&base, &version, &settings] { return base.path(settings, version.index); };
+    field_ui::open(base).label = gsv_caption("默认");
+    field_ui::open(base).onClick = [&base, &version] { base.overrides[version.index].clear(); };
+    field_ui::browse(base).onClick = [&base, &version, &dialogs] {
         dialogs.pick_file([&base, index = version.index](const std::string& path) {
             if (!path.empty()) base.overrides[index] = path;
         }, gsv_caption("选择当前 V5 版本的 S2 基础权重"), {{gsv_caption("SoVITS 权重"), "*.pth;*.ckpt"}});
@@ -130,16 +130,16 @@ void GsvTrainingPanel::connect(DialogService& dialogs) {
         else synthesis_.settings.feedback.toast("未找到训练报告");
     });
     auto& checkpoint = form["checkpoint"_id];
-    checkpoint.label = gsv_caption("续训断点");
-    checkpoint.showBrowse = false;
-    checkpoint.onOpen = [this] {
+    field_ui::configure(checkpoint, gsv_caption("续训断点"));
+    mk::setVisible(field_ui::browse(checkpoint), false);
+    field_ui::open(checkpoint).onClick = [this] {
         const auto path = synthesis_.gsv_training_status().output;
         open_path(synthesis_.settings.log, synthesis_.settings.feedback, path);
     };
     auto& weights = form["weights"_id];
-    weights.label = gsv_caption("合成权重");
-    weights.showBrowse = false;
-    weights.onOpen = checkpoint.onOpen;
+    field_ui::configure(weights, gsv_caption("合成权重"));
+    mk::setVisible(field_ui::browse(weights), false);
+    field_ui::open(weights).onClick = field_ui::open(checkpoint).onClick;
     auto& advanced = form["trainAdvanced"_id];
     advanced.title = gsv_caption("进阶设置");
     auto& extra = advanced["trainExtra"_id];
@@ -152,11 +152,11 @@ void GsvTrainingPanel::connect(DialogService& dialogs) {
         return settings.cfg.gsv_frontend.empty() ? settings.models.automatic.gsv_frontend : settings.cfg.gsv_frontend;
     };
     auto& resume = extra["resumeFrom"_id];
-    resume.label = gsv_caption("指定续训断点");
-    resume.openLabel = gsv_caption("清空");
-    resume.valueFn = [this] { return params_[kind_].resume_from; };
-    resume.onOpen = [this] { params_[kind_].resume_from.clear(); };
-    resume.onBrowse = [this, &dialogs] {
+    field_ui::configure(resume, gsv_caption("指定续训断点"));
+    field_ui::open(resume).label = gsv_caption("清空");
+    field_ui::value(resume).valueFn = [this] { return params_[kind_].resume_from; };
+    field_ui::open(resume).onClick = [this] { params_[kind_].resume_from.clear(); };
+    field_ui::browse(resume).onClick = [this, &dialogs] {
         dialogs.pick_file([this, kind = kind_](const std::string& path) {
             if (!path.empty()) params_[kind].resume_from = path;
         }, gsv_caption("选择续训断点"), {{gsv_caption("训练检查点"), "*.pt;*.pth"}});
@@ -181,8 +181,8 @@ void GsvTrainingPanel::start() {
     TrainingJobOptions options{
         .kind = kind, .version = version,
         .dataset = dataset, .frontend = to_path(extra["frontend"_id].path()), .train_models = to_path(extra["graphs"_id].path()),
-        .sovits_base = to_path(form["base"_id].path()),
-        .output = to_path(form["output"_id].override_path.value_or("")),
+        .sovits_base = to_path(form["base"_id].path(synthesis_.settings, version_index)),
+        .output = to_path(form["output"_id].path()),
         .resume_from = to_path(params.resume_from), .epochs = params.epochs, .batch = params.batch,
         .save_every = params.save_every, .lora_rank = rank, .max_steps = params.max_steps, .cuda = device_ != 0,
         .amp = static_cast<AmpMode>(amp_), .resume = params.resume, .keep_latest = params.keep_latest,
@@ -194,7 +194,7 @@ void GsvTrainingPanel::start() {
 
 void GsvTrainingPanel::cancel() { synthesis_.cancel_gsv_training(); }
 
-void GsvTrainingPanel::refresh(const Rect& rect, const std::string& suggested_dataset) {
+void GsvTrainingPanel::refresh(const Rect& rect) {
     const auto state = synthesis_.gsv_training_status();
     if (state.running) requestFrame();
     const float fs = metrics::fontSize();
@@ -220,11 +220,10 @@ void GsvTrainingPanel::refresh(const Rect& rect, const std::string& suggested_da
     setVisible(form["base"_id], kind_ != 0);
     auto& version = mode["version"_id];
     if (!state.running) {
-        form["dataset"_id].follow(suggested_dataset);
         if (!version.manual) version.index = std::clamp(synthesis_.settings.cfg.gsv_version, 0, 1);
     }
     auto& base = form["base"_id];
-    base.showOpen = !base.overrides[version.index].empty();
+    mk::setVisible(field_ui::open(base), !base.overrides[version.index].empty());
     auto& params = params_[kind_];
     auto& schedule = form["trainSchedule"_id];
     schedule.spacing = fs * 0.55f;
@@ -264,7 +263,7 @@ void GsvTrainingPanel::refresh(const Rect& rect, const std::string& suggested_da
     auto& extra = advanced["trainExtra"_id];
     extra.spacing = fs * 0.4f;
     extra["limitRow"_id]["limit"_id].value = &params.max_steps;
-    extra["resumeFrom"_id].showOpen = !params.resume_from.empty();
+    mk::setVisible(field_ui::open(extra["resumeFrom"_id]), !params.resume_from.empty());
 
     setEnabled(mode, !state.running);
     setEnabled(form["dataset"_id], !state.running);
@@ -277,7 +276,7 @@ void GsvTrainingPanel::refresh(const Rect& rect, const std::string& suggested_da
     auto& actions = form["trainActions"_id];
     actions.spacing = fs * 0.55f;
     const bool ready = !form["dataset"_id].path().empty() && !extra["graphs"_id].path().empty() &&
-        !extra["frontend"_id].path().empty() && (kind_ == 0 || !base.path().empty());
+        !extra["frontend"_id].path().empty() && (kind_ == 0 || !base.path(synthesis_.settings, version.index).empty());
     setEnabled(actions["run"_id], ready && !state.running && !synthesis_.gsv_busy());
     setEnabled(actions["cancel"_id], state.running && !state.cancelling);
     setEnabled(actions["report"_id], state.completed && !state.output.empty());
@@ -286,9 +285,9 @@ void GsvTrainingPanel::refresh(const Rect& rect, const std::string& suggested_da
     setVisible(progress, state.running || state.completed);
     const auto message = state.cancelling && state.running ? gsv_caption("正在取消 · 等待当前操作结束") : state.message;
     form["status"_id].text = state.job.empty() ? message : state.job + " · " + message;
-    form["checkpoint"_id].override_path = path_filename(state.checkpoint);
+    field_ui::value(form["checkpoint"_id]).text = path_filename(state.checkpoint);
     setVisible(form["checkpoint"_id], !state.checkpoint.empty());
-    form["weights"_id].override_path = path_filename(state.weights);
+    field_ui::value(form["weights"_id]).text = path_filename(state.weights);
     setVisible(form["weights"_id], !state.weights.empty());
 }
 

@@ -40,9 +40,10 @@ const char* const kHalfItems[3] = {"auto（官方规则自动）", "on（强制 
 }
 
 void ConversionPanel::init() {
-	auto& col = root["rvcConvertTabWrap"_id]["rvcConvertScroll"_id]["rvcConvertCol"_id];
-	auto& a = conversion;
-    auto& doneRow = root["rvcDoneRow"_id];
+    ready = ui.events().on<WorkspaceReady>([this](const auto&) { load_defaults(); });
+	auto& col = ui["rvcConvertTabWrap"_id]["rvcConvertScroll"_id]["rvcConvertCol"_id];
+	auto& a = *conversion;
+    auto& doneRow = ui["rvcDoneRow"_id];
 		doneRow["rvcPlay"_id].onClick([&a] {
 			if (a.rvc.out_path.empty() || !path_exists(a.rvc.out_path)) {
 				a.settings.feedback.toast("还没有可试听的结果");
@@ -102,13 +103,13 @@ void ConversionPanel::init() {
 	batch.onClick([this] { switch_conversion_mode(true); });
 
 	auto& input = col["rvcInput"_id];
-	input.valueFn = [&input] {
+	field_ui::value(input).valueFn = [&input] {
 		const auto& source = input.active();
 		if (!source.selected_files.empty()) return "已选择 " + std::to_string(source.selected_files.size()) + " 个音频";
 		return source.input.empty() ? std::string("（未选择）") : source.input;
 	};
-	input.showOpen = false;
-	input.onBrowse = [this, &a, &input] {
+	mk::setVisible(field_ui::open(input), false);
+	field_ui::browse(input).onClick = [this, &a, &input] {
 		if (!input.batch_mode) {
 			files.pick_file([&input](const std::string& path) {
 				if (is_supported_input_ext(path)) input.single.input = path;
@@ -160,10 +161,10 @@ void ConversionPanel::init() {
 	});
 
 	auto& root_row = col["rvcRoot"_id];
-	root_row.label = "RVC 包根目录（含 assets/hubert_base、assets/rmvpe）";
-	root_row.valueFn = [&a] { return a.settings.cfg.rvc_root.empty() ? std::string("（未设置）") : a.settings.cfg.rvc_root; };
-	root_row.showOpen = false;
-	root_row.onBrowse = [this, &a] {
+	field_ui::configure(root_row, "RVC 包根目录（含 assets/hubert_base、assets/rmvpe）");
+	field_ui::value(root_row).valueFn = [&a] { return a.settings.cfg.rvc_root.empty() ? std::string("（未设置）") : a.settings.cfg.rvc_root; };
+	mk::setVisible(field_ui::open(root_row), false);
+	field_ui::browse(root_row).onClick = [this, &a] {
 		files.pick_folder([&a](const std::string& path) {
 			if (path.empty()) return;
 			a.settings.cfg.rvc_root = path;
@@ -173,10 +174,10 @@ void ConversionPanel::init() {
 	};
 
 	auto& model = col["rvcModel"_id];
-	model.label = "RVC 模型（.pth）";
-	model.valueFn = [&a] { return a.settings.cfg.rvc_model.empty() ? std::string("（未设置）") : a.settings.cfg.rvc_model; };
-	model.showOpen = false;
-	model.onBrowse = [this, &a, select_model] {
+	field_ui::configure(model, "RVC 模型（.pth）");
+	field_ui::value(model).valueFn = [&a] { return a.settings.cfg.rvc_model.empty() ? std::string("（未设置）") : a.settings.cfg.rvc_model; };
+	mk::setVisible(field_ui::open(model), false);
+	field_ui::browse(model).onClick = [this, &a, select_model] {
 		files.pick_file([&a, select_model](const std::string& path) {
 			if (path.empty()) return;
 			if (path_extension(path) != ".pth") {
@@ -188,14 +189,14 @@ void ConversionPanel::init() {
 	};
 
 	auto& index = col["rvcIndex"_id];
-	index.label = "索引 .index（可选；留空 = 按模型名 + 说话人自动匹配 added 索引）";
-	index.valueFn = [&a] { return a.settings.cfg.rvc_index.empty() ? std::string("（不使用）") : a.settings.cfg.rvc_index; };
-	index.openLabel = "清空";
-	index.onOpen = [&a] {
+	field_ui::configure(index, "索引 .index（可选；留空 = 按模型名 + 说话人自动匹配 added 索引）");
+	field_ui::value(index).valueFn = [&a] { return a.settings.cfg.rvc_index.empty() ? std::string("（不使用）") : a.settings.cfg.rvc_index; };
+	field_ui::open(index).label = "清空";
+	field_ui::open(index).onClick = [&a] {
 		a.settings.cfg.rvc_index.clear();
 		a.settings.dirty_settings = true;
 	};
-	index.onBrowse = [this, &a] {
+	field_ui::browse(index).onClick = [this, &a] {
 		files.pick_file([&a](const std::string& path) {
 			if (path.empty()) return;
 			a.settings.cfg.rvc_index = path;
@@ -410,7 +411,7 @@ void ConversionPanel::init() {
 
 	setStretch(col["rvcParamsFill"_id], 1.0f);
 
-	auto& actions = root["rvcActions"_id];
+	auto& actions = ui["rvcActions"_id];
 	actions["rvcRun"_id].onClick([&a, &input] { a.start_rvc(input.active()); });
 	actions["rvcCancel"_id].onClick([&a] { a.cancel_rvc(); });
 	actions["rvcOpenOut"_id].onClick([&a, &input] {
@@ -421,7 +422,7 @@ void ConversionPanel::init() {
 }
 
 void ConversionPanel::switch_conversion_mode(bool batch) {
-	if (conversion.rvc.running || files.busy()) return;
+	if (conversion->rvc.running || files.busy()) return;
 	input().batch_mode = batch;
 	requestFrame();
 }

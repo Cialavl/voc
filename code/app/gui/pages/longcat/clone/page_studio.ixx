@@ -126,7 +126,6 @@ inline auto encoderHeadUI() {
 
 inline auto paramsColUI() {
     return column("paramsCol"_id).children(
-        customWidget("paramsTitle"_id, [] { return SectionTitle{}; }),
         stepsHeadUI(),
         sliderInt("steps"_id),
         spacer("paramsGapA"_id),
@@ -143,7 +142,6 @@ inline auto paramsColUI() {
 
 inline auto outputColUI() {
     return column("outputCol"_id).children(
-        customWidget("outputTitle"_id, [] { return SectionTitle{}; }),
         widget<OutputName>(),
         ellipsisLabel("outPath"_id),
         spacer("outputFill"_id));
@@ -225,6 +223,11 @@ inline auto rightColUI() {
     return column("studioRight"_id).children(card("runCard"_id).child(runColUI()), controlsUI());
 }
 
+inline auto switches() {
+    return row("studioViews"_id).margin(0).children(
+        Mk::ui::button("editor"_id, "音色与台词"), Mk::ui::button("run"_id, "运行与参数"));
+}
+
 inline auto layout(const voc::LongCat& app, const float& progress) {
     return row("studioRoot"_id).children(leftColUI(), rightColUI())
         .bind("loadBar"_id, app.engine.progress)
@@ -270,6 +273,8 @@ struct StudioPage {
 	std::function<void()> onLibrary, onResults;
     std::function<void()> onModelSettings;
     int compact_view = 0;
+    decltype(Mk::ui::part(studio_ui::switches())) views{studio_ui::switches()};
+    void visitChildren(auto visit) { visit(views); visit(root); }
 
 	decltype(Mk::ui::part(studio_ui::layout(synthesis, progress.value))) root{studio_ui::layout(synthesis, progress.value)};
 	Mk::wg2::ChromeSlot chromeSlot{};

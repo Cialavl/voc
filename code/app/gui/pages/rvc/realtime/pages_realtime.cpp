@@ -86,14 +86,14 @@ void RealtimePage::connect(DialogService& files) {
 		model_title.subtitle = "留空沿用「变声」页模型；索引留空 = 按官方规则自动匹配 added";
 
 		auto& model = col["rtModel"_id];
-		model.label = "RVC 模型（.pth）";
-		model.valueFn = [&a] {
+		field_ui::configure(model, "RVC 模型（.pth）");
+		field_ui::value(model).valueFn = [&a] {
 			const std::string& path = a.settings.cfg.rt_model.empty() ? a.settings.cfg.rvc_model : a.settings.cfg.rt_model;
 			if (path.empty()) return std::string("（未设置）");
 			return a.settings.cfg.rt_model.empty() ? path + "（沿用变声页）" : path;
 		};
-		model.showOpen = false;
-		model.onBrowse = [this, &a] {
+		mk::setVisible(field_ui::open(model), false);
+		field_ui::browse(model).onClick = [this, &a] {
 			files_->pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
 				if (path_extension(path) != ".pth") {
@@ -107,12 +107,12 @@ void RealtimePage::connect(DialogService& files) {
 		};
 
 		auto& index = col["rtIndex"_id];
-		index.label = "索引 .index（留空 = 自动匹配 added 索引）";
-		index.valueFn = [&a] {
+		field_ui::configure(index, "索引 .index（留空 = 自动匹配 added 索引）");
+		field_ui::value(index).valueFn = [&a] {
 			return a.settings.cfg.rt_index.empty() ? std::string("（自动匹配）") : a.settings.cfg.rt_index;
 		};
-		index.showOpen = false;
-		index.onBrowse = [this, &a] {
+		mk::setVisible(field_ui::open(index), false);
+		field_ui::browse(index).onClick = [this, &a] {
 			files_->pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.settings.cfg.rt_index = path;
@@ -354,13 +354,16 @@ void DeviceSelector::connect(WorkspaceSettings& prefs) {
         const auto& api = backend.items.get().at(i);
         if (prefs.cfg.rt_hostapi == api) return;
         prefs.cfg.rt_hostapi = api;
+        prefs.cfg.rt_input_device.clear();
+        prefs.cfg.rt_output_device.clear();
         prefs.dirty_settings = true;
         reload(prefs.cfg);
     };
     auto bind = [&prefs](auto& choice, auto& entries, auto& configured) {
-        choice.onChange = [&prefs, &entries, &configured](int i) {
-            if (i > std::ssize(entries)) return; // 已保存但暂时不可用的设备
-            configured = i == 0 ? std::string{} : entries[i - 1].name;
+        choice.onChange = [&prefs, &choice, &entries, &configured](int i) {
+            if (i < 0 || i > std::ssize(entries)) return;
+            choice.placeholder = "搜索设备…";
+            configured = i == 0 ? std::string{} : audio::device_key(prefs.cfg.rt_hostapi, entries[i - 1]);
             prefs.dirty_settings = true;
         };
     };
@@ -405,32 +408,34 @@ void DeviceSelector::refresh(WorkspaceSettings& prefs, bool running) {
         host = static_cast<int>(std::ranges::find(apis, cfg.rt_hostapi) - apis.begin());
         if (host == std::ssize(apis)) apis.push_back(cfg.rt_hostapi);
         ui["rtHostapi"_id].items = std::move(apis);
-        auto populate = [](auto& choice, int& current, const auto& entries, const auto& saved) {
+        auto populate = [&cfg](auto& choice, int& current, const auto& entries, const auto& saved) {
             std::vector<std::string> names{"跟随系统默认设备"};
+            const auto* selected = audio::resolve_device(entries, cfg.rt_hostapi, saved);
+            std::unordered_map<std::string, int> counts;
+            for (const auto& entry : entries) ++counts[entry.name];
             current = 0;
             for (const auto& entry : entries) {
-                if (!saved.empty() && entry.name == saved) current = static_cast<int>(names.size());
-                names.push_back((entry.name.empty() ? entry.id : entry.name) + "##" + std::to_string(names.size()));
+                if (!saved.empty() && &entry == selected) current = static_cast<int>(names.size());
+                auto label = entry.name.empty() ? entry.id : entry.name;
+                if (counts[entry.name] > 1) label += " · " + std::to_string(names.size());
+                names.push_back(std::move(label));
             }
-            if (!saved.empty() && !current) {
-                current = static_cast<int>(names.size());
-                names.push_back(saved + "（未连接）");
-            }
+            if (!saved.empty() && !selected) current = -1;
+            choice.placeholder = current < 0 ? "设备未连接或重名，请重新选择" : "搜索设备…";
             choice.items = std::move(names);
         };
         populate(ui["rtInput"_id], input, devices.inputs, cfg.rt_input_device);
         populate(ui["rtOutput"_id], output, devices.outputs, cfg.rt_output_device);
     }
-    if (pending) requestFrame();
     setEnabled(ui["rtHostapi"_id], !running && !pending);
     setEnabled(ui["rtInput"_id], !running && !pending);
     setEnabled(ui["rtOutput"_id], !running && !pending);
     setEnabled(ui["rtExclusive"_id], !running);
     setEnabled(ui["rtSrMode"_id], !running);
     setEnabled(ui["rtDeviceActions"_id], !running && !pending);
-    const auto& name = cfg.rt_input_device.empty() ? devices.default_input_name : cfg.rt_input_device;
-    const auto device = std::ranges::find_if(devices.inputs, [&](const auto& item) { return item.name == name; });
-    const auto rate = device == devices.inputs.end() ? 0 : device->default_sample_rate;
+    const auto* device = input == 0 ? audio::resolve_device(devices.inputs, cfg.rt_hostapi, {})
+        : input > 0 && input <= std::ssize(devices.inputs) ? &devices.inputs[input - 1] : nullptr;
+    const auto rate = device ? device->default_sample_rate : 0;
     ui["rtSrInfo"_id].text = pending ? "正在枚举音频设备…" : !devices.error.empty() ?
         "设备列表：" + devices.error : "设备默认采样率 " + format_rate(rate) +
         (cfg.rt_sr_mode == 1 ? " · 设备采样率" : " · 模型采样率");
@@ -482,12 +487,12 @@ void RealtimePage::refresh() {
 		style_action_row(actions, fs);
 		auto& start = actions["rtStart"_id];
 		start.label = a.realtime.loading ? "启动中…" : "开始实时变声";
-		setEnabled(start, !running && !devices.pending && a.available());
-		apply_button_style(start, style_primary(p, fs), fs);
+		setEnabled(start, !running && devices.ready() && a.available());
+		mk::setStyle(start, style_primary(p, fs));
 		auto& stop = actions["rtStop"_id];
 		stop.label = "停止";
 		setEnabled(stop, running);
-		apply_button_style(stop, style_secondary(p, fs), fs);
+		mk::setStyle(stop, style_secondary(p, fs));
 	}
 
 }

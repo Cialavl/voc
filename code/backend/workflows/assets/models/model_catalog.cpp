@@ -159,16 +159,13 @@ std::vector<ModelFileInfo> rvc_blocks(const AppConfig &cfg) {
     return blocks;
 }
 
-std::string file_state(const std::string &path) {
-    if (path.empty())
-        return std::string("未设置");
-    if (!path_exists(path))
-        return std::string("缺失");
-    if (is_directory(path))
-        return std::string("目录存在");
+PathStatus file_state(const std::string& path) {
+    if (path.empty()) return {};
+    if (!path_exists(path)) return {PathStatus::Missing};
+    if (is_directory(path)) return {PathStatus::Directory};
     std::error_code ec;
     const auto bytes = std::filesystem::file_size(to_path(path), ec);
-    return ec ? std::string("存在") : (std::string("就绪 · ") + format_bytes(bytes));
+    return ec ? PathStatus{PathStatus::File} : PathStatus{PathStatus::File, bytes};
 }
 } // namespace
 std::string missing_gsv_model(const std::string& directory) {
@@ -188,8 +185,9 @@ ModelCatalog scan_models(const AppConfig &cfg) {
         [](const ModelFileInfo &file) { return !file.required || file.present; });
     // 设置页的“恢复自动”和“恢复默认”共享后台生成的配置，点击时不再遍历目录。
     result.automatic = AppConfig::defaults();
+    result.other_gsv_models = AppConfig::auto_gsv_models(1);
     if (cfg.gsv_version != result.automatic.gsv_version)
-        result.automatic.gsv_models = AppConfig::auto_gsv_models(cfg.gsv_version);
+        std::swap(result.automatic.gsv_models, result.other_gsv_models);
     result.automatic.gsv_version = cfg.gsv_version;
     result.train_graphs = AppConfig::auto_gsv_train_graphs();
     result.funasr = AppConfig::auto_asr_dir("funasr");

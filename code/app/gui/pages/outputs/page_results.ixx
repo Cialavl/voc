@@ -61,9 +61,9 @@ inline auto previewBodyUI() {
         childRegion("resWave"_id),
         previewPlayerUI(),
         previewActionsUI(),
-        customWidget("resEngine"_id, [] { return InfoRow{}; }),
-        customWidget("resRate"_id, [] { return InfoRow{}; }),
-        customWidget("resWhere"_id, [] { return InfoRow{}; }),
+        field_ui::infoUI("resEngine"_id),
+        field_ui::infoUI("resRate"_id),
+        field_ui::infoUI("resWhere"_id),
         spacer("resFill"_id),
         label("resPath"_id, ""));
 }

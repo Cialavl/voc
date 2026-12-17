@@ -107,14 +107,19 @@ struct DeviceSelector {
     }
     void connect(WorkspaceSettings& prefs);
     void refresh(WorkspaceSettings& prefs, bool running);
-    bool pending = false;
+    void notify(const auto& signal) { scan->set_completion_signal(signal); }
+    bool ready() const {
+        return loaded && !pending && input >= 0 && output >= 0 &&
+            input <= std::ssize(devices.inputs) && output <= std::ssize(devices.outputs)
+            && !devices.inputs.empty() && !devices.outputs.empty();
+    }
 
 private:
     using Devices = std::pair<std::vector<std::string>, audio::RealtimeDeviceList>;
     std::unique_ptr<tasks::Latest<Devices>> scan = std::make_unique<tasks::Latest<Devices>>();
     audio::RealtimeDeviceList devices;
     int host = 0, input = 0, output = 0;
-    bool loaded = false;
+    bool loaded = false, pending = false;
     void reload(const AppConfig& cfg);
 };
 
@@ -122,8 +127,8 @@ inline auto paramsColUI(WorkspaceSettings& prefs) {
     return column("rtParamsCol"_id).children(
         customWidget("rtTitle"_id, [] { return SectionTitle{}; }),
         customWidget("rtModelTitle"_id, [] { return SectionTitle{}; }),
-        customWidget("rtModel"_id, [] { return PathRow{}; }),
-        customWidget("rtIndex"_id, [] { return PathRow{}; }),
+        field_ui::pathUI("rtModel"_id),
+        field_ui::pathUI("rtIndex"_id),
         component("devices"_id, DeviceSelector{}).connect(prefs),
         customWidget("rtGeneralTitle"_id, [] { return SectionTitle{}; }),
         thresholdHeadUI(),
@@ -181,7 +186,7 @@ struct RealtimePage {
     auto layout() { return realtime_ui::layout(prefs); }
     void connect(DialogService& files);
     void refresh();
-    void notify(const auto& signal) { service_->notify(signal); }
+    void notify(const auto& signal);
     void poll(bool completed) {
         if (completed || service_->realtime.running || service_->realtime_transitioning() || service_->realtime_host.busy())
             service_->poll_realtime();
@@ -193,6 +198,11 @@ private:
 
     DialogService* files_{};
 };
+
+inline void RealtimePage::notify(const auto& signal) {
+    service_->notify(signal);
+    ui.find("devices"_id).notify(signal);
+}
 
 } // namespace voc::ui
 

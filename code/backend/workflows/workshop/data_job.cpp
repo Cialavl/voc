@@ -34,13 +34,23 @@ DataProgress DataJob::snapshot() const {
     return status_;
 }
 
+// 只交付已完成的产物。消费后由对应控件保存，进度快照不复制路径。
+std::string DataJob::take_output() {
+    std::lock_guard lock(mutex_);
+    if (status_.running) return {};
+    return std::exchange(pending_output_, {});
+}
+
 DataJob::DataJob() {
     // running/cancelling mirror the Job slot: cleared by the completion signal
     // after Job publishes its terminal state, not by the work items themselves.
     job_.set_completion_signal([this]() noexcept {
-        std::lock_guard lock(mutex_);
-        status_.running = false;
-        status_.cancelling = false;
+        {
+            std::lock_guard lock(mutex_);
+            status_.running = false;
+            status_.cancelling = false;
+        }
+        if (completed_) completed_();
     });
 }
 
@@ -66,12 +76,7 @@ void DataJob::launch(std::function<void(std::stop_token)> work, bool uvr) {
     std::lock_guard lock(mutex_);
     if (status_.running || job_.running())
         return;
-    auto previous = std::move(status_);
-    status_ = {.running = true,
-               .uvr = uvr,
-               .message = gsv_caption("正在扫描输入"),
-               .manifest = std::move(previous.manifest),
-               .dataset = std::move(previous.dataset)};
+    status_ = {.running = true, .uvr = uvr, .message = gsv_caption("正在扫描输入")};
     try {
         const bool started = job_.start([this, work = std::move(work)](tasks::JobContext context) -> std::monostate {
             try {
@@ -134,7 +139,7 @@ void DataJob::start(gsv::train::SliceOptions request) {
 
 void DataJob::start(vocsp::GsvAsrOptions request) {
     launch([this, request = std::move(request)](std::stop_token stop) {
-        const auto result = vocsp::run_gsv_asr(request, stop, [this](const vocsp::GsvAsrProgress &update) {
+        auto result = vocsp::run_gsv_asr(request, stop, [this](const vocsp::GsvAsrProgress &update) {
             std::scoped_lock lock(mutex_);
             status_.finished = update.finished;
             status_.total = update.total;
@@ -156,8 +161,8 @@ void DataJob::start(vocsp::GsvAsrOptions request) {
             result.cancelled ? gsv_caption("已取消")
                              : (result.manifest.empty() ? gsv_caption("未生成清单") : gsv_caption("识别完成")),
             result.succeeded, result.failed);
-        if (!result.manifest.empty())
-            status_.manifest = result.manifest;
+        if (!result.cancelled && !result.manifest.empty())
+            pending_output_ = std::move(result.manifest);
     });
 }
 
@@ -180,8 +185,8 @@ void DataJob::start(gsv::train::PrepareDatasetOptions request) {
                                      : result.reused  ? gsv_caption("已复用完整数据集")
                                                       : gsv_caption("准备完成"),
                                      result.succeeded, result.failed);
-        if (!result.output.empty())
-            status_.dataset = wide_to_utf8(result.output.wstring());
+        if (!result.cancelled && !result.output.empty())
+            pending_output_ = wide_to_utf8(result.output.wstring());
     });
 }
 

@@ -28,10 +28,10 @@ struct ModelDetails : mk::Button<"details"> {
 inline auto pathsColUI() {
     return column("pathsCol"_id).children(
         customWidget("pathsHead"_id, [] { return SectionTitle{}; }),
-        customWidget("rowRoot"_id, [] { return PathRow{}; }),
-        customWidget("rowVoices"_id, [] { return PathRow{}; }),
-        customWidget("rowOut"_id, [] { return PathRow{}; }),
-        customWidget("rowCfg"_id, [] { return PathRow{}; }),
+        field_ui::pathUI("rowRoot"_id),
+        field_ui::pathUI("rowVoices"_id),
+        field_ui::pathUI("rowOut"_id),
+        field_ui::pathUI("rowCfg"_id),
         row("pathsActions"_id).children(
             button("rescan"_id, "刷新音色库与生成记录"),
             spacer("actionsGrow"_id)),
@@ -57,43 +57,42 @@ inline auto businessNavUI() {
 
 inline auto modelFilesUI() {
     return column("files"_id).children(
-        customWidget("file0"_id, [] { return ModelFileRow{}; }),
-        customWidget("file1"_id, [] { return ModelFileRow{}; }),
-        customWidget("file2"_id, [] { return ModelFileRow{}; }),
-        customWidget("file3"_id, [] { return ModelFileRow{}; }),
-        customWidget("file4"_id, [] { return ModelFileRow{}; }),
-        customWidget("file5"_id, [] { return ModelFileRow{}; }),
-        customWidget("file6"_id, [] { return ModelFileRow{}; }),
-        customWidget("file7"_id, [] { return ModelFileRow{}; }));
+        field_ui::infoUI("file0"_id),
+        field_ui::infoUI("file1"_id),
+        field_ui::infoUI("file2"_id),
+        field_ui::infoUI("file3"_id),
+        field_ui::infoUI("file4"_id),
+        field_ui::infoUI("file5"_id),
+        field_ui::infoUI("file6"_id),
+        field_ui::infoUI("file7"_id));
 }
 
 inline auto modelLoadColUI() {
     return column("modelLoadCol"_id).children(
         row("modelTitle"_id).children(
             customWidget("heading"_id, [] { return SectionTitle{}; }),
-            spacer("titleGrow"_id),
             button("restore"_id, "恢复自动")),
-        customWidget("mlRowLongcat"_id, [] { return PathRow{}; }),
-        customWidget("mlRowGsvModels"_id, [] { return PathRow{}; }),
-        customWidget("mlRowGsvFrontend"_id, [] { return PathRow{}; }),
-        customWidget("mlRowRvcRoot"_id, [] { return PathRow{}; }),
-        customWidget("mlRowRvcModel"_id, [] { return PathRow{}; }),
-        customWidget("mlRowRvcIndex"_id, [] { return PathRow{}; }),
-        customWidget("sliceWhisper"_id, [] { return PathRow{}; }),
-        customWidget("mlRowGsvUvr"_id, [] { return PathRow{}; }),
-        customWidget("fixedDevice"_id, [] { return InfoRow{}; }),
+        field_ui::pathUI("mlRowLongcat"_id),
+        field_ui::pathUI("mlRowGsvModels"_id),
+        field_ui::pathUI("mlRowGsvFrontend"_id),
+        field_ui::pathUI("mlRowRvcRoot"_id),
+        field_ui::pathUI("mlRowRvcModel"_id),
+        field_ui::pathUI("mlRowRvcIndex"_id),
+        field_ui::pathUI("sliceWhisper"_id),
+        field_ui::pathUI("mlRowGsvUvr"_id),
+        field_ui::infoUI("fixedDevice"_id),
         row("deviceMain"_id).children(
             label("deviceLabel"_id, ""),
             spacer("deviceFill"_id),
             widget<Choice<"deviceChoice">>()),
-        customWidget("sliceVad"_id, [] { return PathRow{}; }),
-        customWidget("sliceCtc"_id, [] { return PathRow{}; }),
-        customWidget("denoise"_id, [] { return PathRow{}; }),
+        field_ui::pathUI("sliceVad"_id),
+        field_ui::pathUI("sliceCtc"_id),
+        field_ui::pathUI("denoise"_id),
         row("deviceExtra"_id).children(
             label("deviceLabel"_id, ""),
             spacer("deviceFill"_id),
             widget<Choice<"deviceChoice">>()),
-        customWidget("mlRowGsvTrainingBase"_id, [] { return PathRow{}; }),
+        field_ui::pathUI("mlRowGsvTrainingBase"_id),
         row("summary"_id).children(
             label("status"_id, ""),
             spacer("statusGrow"_id),
@@ -193,7 +192,7 @@ inline auto lookColUI() {
             button("themeLight"_id, "晨光 浅色"),
             spacer("themeGrow"_id)),
         spacer("lookGap"_id),
-        customWidget("scaleInfo"_id, [] { return InfoRow{}; }),
+        field_ui::infoUI("scaleInfo"_id),
         sliderF("scale"_id),
         label("scaleHint"_id, "调整后立即生效，所有界面一起放大/缩小。"),
         spacer("lookFill"_id));
@@ -208,13 +207,13 @@ inline auto lookTabColUI() {
 inline auto aboutColUI() {
     return column("aboutCol"_id).children(
         customWidget("aboutHead"_id, [] { return SectionTitle{}; }),
-        customWidget("abVer"_id, [] { return InfoRow{}; }),
-        customWidget("abUi"_id, [] { return InfoRow{}; }),
-        customWidget("abEngine"_id, [] { return InfoRow{}; }),
-        customWidget("abModel"_id, [] { return InfoRow{}; }),
-        customWidget("abSpec"_id, [] { return InfoRow{}; }),
+        field_ui::infoUI("abVer"_id),
+        field_ui::infoUI("abUi"_id),
+        field_ui::infoUI("abEngine"_id),
+        field_ui::infoUI("abModel"_id),
+        field_ui::infoUI("abSpec"_id),
         spacer("aboutGap"_id),
-        customWidget("abCfg"_id, [] { return PathRow{}; }),
+        field_ui::pathUI("abCfg"_id),
         spacer("aboutFill"_id),
         row("aboutBtns1"_id).children(
             button("docs"_id, "打开文档"),

@@ -19,7 +19,8 @@ struct VersionPicker : Choice<"version"> {
     bool manual = false;
 };
 
-struct BaseWeight : PathRow {
+struct BaseWeight : PathField<> {
+    std::string path(const WorkspaceSettings& settings, int version) const;
     std::array<std::string, 2> overrides;
 };
 
@@ -62,9 +63,9 @@ inline auto saveUI() {
 
 inline auto extraUI() {
     return column("trainExtra"_id).children(
-        customWidget("graphs"_id, [] { return PathRow{}; }),
-        customWidget("frontend"_id, [] { return PathRow{}; }),
-        customWidget("resumeFrom"_id, [] { return PathRow{}; }),
+        customWidget("graphs"_id, [] { return LocalPath{}; }),
+        customWidget("frontend"_id, [] { return LocalPath{}; }),
+        field_ui::pathUI("resumeFrom"_id),
         row("limitRow"_id).children(label("limitLabel"_id, gsv_caption("累计批次上限（0 为不限）")), sliderInt("limit"_id)));
 }
 
@@ -78,17 +79,17 @@ inline auto actionsUI() {
 inline auto formUI() {
     return column("trainingForm"_id).children(
         modeUI(),
-        customWidget("dataset"_id, [] { return SuggestedPath{}; }),
+        customWidget("dataset"_id, [] { return LocalPath{}; }),
         customWidget("base"_id, [] { return BaseWeight{}; }),
-        customWidget("output"_id, [] { return PathRow{}; }),
+        customWidget("output"_id, [] { return LocalPath{}; }),
         scheduleUI(),
         deviceUI(),
         saveUI(),
         actionsUI(),
         progressBar("progress"_id),
         textWrapped("status"_id),
-        customWidget("checkpoint"_id, [] { return PathRow{}; }),
-        customWidget("weights"_id, [] { return PathRow{}; }),
+        field_ui::pathUI("checkpoint"_id),
+        field_ui::pathUI("weights"_id),
         collapsing("trainAdvanced"_id, extraUI()));
 }
 
@@ -103,7 +104,7 @@ struct GsvTrainingPanel {
     Mk::View<GsvTrainingPanel> ui;
     auto layout() { return gsv_training_ui::layout(); }
     void connect(DialogService& dialogs);
-    void refresh(const Rect& rect, const std::string& suggested_dataset);
+    void refresh(const Rect& rect);
 
 private:
     voc::GsvSynthesis& synthesis_;

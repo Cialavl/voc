@@ -100,7 +100,13 @@ void WorkspaceSettings::poll_models(bool refresh_model_catalog) {
         rvc_f0_ = cfg.rvc_f0_method;
         rvc_device_ = cfg.rvc_device;
         gsv_version_ = cfg.gsv_version;
-        models = {};
+        // 重新扫描期间只清空依赖用户选择的结果，保留工作区默认目录。
+        ModelCatalog pending;
+        pending.automatic = std::move(models.automatic);
+        pending.other_gsv_models = std::move(models.other_gsv_models);
+        pending.train_graphs = std::move(models.train_graphs);
+        pending.funasr = std::move(models.funasr);
+        models = std::move(pending);
         refresh_models();
     }
     if (auto result = model_job_.poll()) {

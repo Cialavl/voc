@@ -62,8 +62,6 @@ private:
     std::optional<bool> menu_choice_;
     bool menu_open_ = true;
     std::array<const char*, 7> tool_labels_{};
-    int tool_index_ = -1;
-    int synced_tool_ = -1;
     const Destination* related_ = nullptr;
     const std::deque<LogLine>* events_ = nullptr;
     std::string last_event_;

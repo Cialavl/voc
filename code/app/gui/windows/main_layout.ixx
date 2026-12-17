@@ -14,7 +14,7 @@ using Mk::ui::card;
 
 inline auto toolbarUI() {
     return row("toolbar"_id).margin(0).spacing(6).children(
-        button("menu"_id, "目录"), combo("tools"_id),
+        button("menu"_id, "目录"), widget<Choice<"tools">>(),
         button("first"_id, ""), button("second"_id, ""), button("third"_id, ""),
         button("fourth"_id, ""), button("fifth"_id, ""), button("sixth"_id, ""), button("seventh"_id, ""),
         spacer("fill"_id), button("theme"_id, "浅色"), button("help"_id, "快捷键"));
@@ -24,8 +24,8 @@ inline auto monitorUI() {
     return column("monitor"_id).margin(0).children(
         card("summary"_id).child(column("facts"_id).margin(0).children(
             label("heading"_id, ""), ellipsisLabel("state"_id),
-            customWidget("one"_id, [] { return InfoRow{}; }), customWidget("two"_id, [] { return InfoRow{}; }), customWidget("three"_id, [] { return InfoRow{}; }),
-            customWidget("four"_id, [] { return InfoRow{}; }),
+            field_ui::infoUI("one"_id), field_ui::infoUI("two"_id), field_ui::infoUI("three"_id),
+            field_ui::infoUI("four"_id),
             button("related"_id, ""))),
         card("recent"_id).child(column("events"_id).margin(0).children(
             row("head"_id).margin(0).children(label("heading"_id, "任务日志"),

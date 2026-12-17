@@ -34,18 +34,18 @@ inline auto actionsUI() {
 inline auto formUI() {
     return column("prepareForm"_id).children(
         customWidget("title"_id, [] { return SectionTitle{}; }),
-        customWidget("input"_id, [] { return SuggestedPath{}; }),
-        customWidget("audioRoot"_id, [] { return PathRow{}; }),
-        customWidget("output"_id, [] { return PathRow{}; }),
+        customWidget("input"_id, [] { return LocalPath{}; }),
+        customWidget("audioRoot"_id, [] { return LocalPath{}; }),
+        customWidget("output"_id, [] { return LocalPath{}; }),
         experimentUI(),
-        customWidget("models"_id, [] { return PathRow{}; }),
-        customWidget("frontend"_id, [] { return PathRow{}; }),
+        customWidget("models"_id, [] { return LocalPath{}; }),
+        customWidget("frontend"_id, [] { return LocalPath{}; }),
         parametersUI(),
         inputTextString("shards"_id),
         actionsUI(),
         progressBar("progress"_id),
         textWrapped("status"_id),
-        customWidget("dataset"_id, [] { return PathRow{}; }));
+        field_ui::pathUI("dataset"_id));
 }
 
 inline auto layout() {
@@ -59,8 +59,10 @@ struct GsvPreparePanel {
     Mk::View<GsvPreparePanel> ui;
     auto layout() { return gsv_prepare_ui::layout(); }
     void connect(DialogService& dialogs);
-    void refresh(const Rect& rect, const std::string& suggested_manifest);
-    std::string latest_dataset();
+    void refresh(const Rect& rect);
+    const std::string& latest_dataset() const;
+    void notify(const auto& signal) { job_->notify(signal); }
+    void collect();
 
 private:
     voc::WorkspaceSettings& prefs_;

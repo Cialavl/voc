@@ -59,7 +59,7 @@ PageStatus RvcPage::status() {
         break;
     }
     case 2: {
-        const auto separation = ui.find("rvcTabSep"_id).job.snapshot();
+        const auto separation = ui.find("rvcTabSep"_id).job->snapshot();
         // R16：状态自带任务身份。空闲时标注「上次任务」，避免切换模型/目录后把旧结果当成当前选择。
         const std::string source = separation.source.empty()
             ? std::string()
@@ -101,7 +101,7 @@ Monitor RvcPage::monitor() const {
         }}, &t.lines, &rvc_tools[0]};
     }
     if (tab_index == 2) {
-        auto task = ui.find("rvcTabSep"_id).job.snapshot();
+        auto task = ui.find("rvcTabSep"_id).job->snapshot();
         // R16：展示任务身份（来源 + 代次）；本任务输出数来自状态，不再拿全局结果数充数。
         const std::string source = task.source.empty()
             ? std::string("暂无")
@@ -156,15 +156,10 @@ void RvcPage::init() {
         setStretch(panel, 1.f);
         setVisibleFn(panel, [this, index] { return tab_index == index; });
     };
-    auto& convert = body["rvcTabConvert"_id];
-    tab(convert, 0);
-    tab(body["rvcTabTools"_id], 1);
-    tab(body["rvcTabSep"_id], 2);
-    tab(body["rvcTabFaq"_id], 3);
-    convert.init();
-    body["rvcTabTools"_id].init();
-    body["rvcTabSep"_id].init();
-    ready = ui.events().on<WorkspaceReady>([&convert](const auto&) { convert.load_defaults(); });
+    tab(body.at<Id("rvcTabConvert")>(), 0);
+    tab(body.at<Id("rvcTabTools")>(), 1);
+    tab(body.at<Id("rvcTabSep")>(), 2);
+    tab(body.at<Id("rvcTabFaq")>(), 3);
 }
 
 void RvcPage::refresh() {
@@ -183,34 +178,34 @@ void RvcPage::refresh() {
     };
     if (tab_index == 0) {
         auto& panel = body["rvcTabConvert"_id];
-        configure(panel.root["rvcConvertTabWrap"_id], "rvcConvertScroll"_id);
+        configure(panel.ui["rvcConvertTabWrap"_id], "rvcConvertScroll"_id);
         panel.refresh(fs);
     } else if (tab_index == 1) {
         auto& panel = body["rvcTabTools"_id];
-        configure(panel.root["rvcToolTabWrap"_id], "rvcToolScroll"_id);
+        configure(panel.ui["rvcToolTabWrap"_id], "rvcToolScroll"_id);
         panel.refresh(fs);
     } else if (tab_index == 2) {
         auto& panel = body["rvcTabSep"_id];
-        configure(panel.root["rvcSepWrap"_id], "rvcSepScroll"_id);
+        configure(panel.ui["rvcSepWrap"_id], "rvcSepScroll"_id);
         panel.refresh(fs);
     } else {
         auto& faq = body["rvcTabFaq"_id];
-        configure(faq.root, "rvcFaqScroll"_id);
+        configure(faq.ui.root(), "rvcFaqScroll"_id);
         faq.refresh();
     }
 }
 
 void ConversionPanel::load_defaults() {
-    const auto& mode = conversion.settings.cfg.rvc_use_fp16;
+    const auto& mode = conversion->settings.cfg.rvc_use_fp16;
     form()["rvcHalfMode"_id].index =
         mode == "on" ? 1 : mode == "off" ? 2 : 0;
 }
 
 void ConversionPanel::refresh(float fs) {
-    auto& a = conversion;
+    auto& a = *conversion;
     const auto& p = pal();
     const int device_index = a.settings.cfg.rvc_device;
-    auto& body = root;
+    auto& body = ui.root();
     body.spacing = fs * kFormGapEm;
     auto& cvt = form();
     const bool batch_mode = input().batch_mode;
@@ -225,19 +220,19 @@ void ConversionPanel::refresh(float fs) {
 	setEnabled(model_menu, !a.rvc_runner.busy());
     setEnabled(picker, !picker.scanning);
 	setEnabled(model_menu["rvcModelUnload"_id], !a.settings.cfg.rvc_model.empty());
-	apply_button_style(model_menu["rvcModelRefresh"_id], style_secondary(p, fs), fs);
-	apply_button_style(model_menu["rvcModelUnload"_id], style_secondary(p, fs), fs);
+	mk::setStyle(model_menu["rvcModelRefresh"_id], style_secondary(p, fs));
+	mk::setStyle(model_menu["rvcModelUnload"_id], style_secondary(p, fs));
 	auto& mode = cvt["rvcConvertMode"_id];
 	style_action_row(mode, fs);
 	setEnabled(mode, !a.rvc.running && !files.busy());
-	apply_button_style(mode["rvcSingleMode"_id], batch_mode ? style_secondary(p, fs) : style_primary(p, fs), fs);
-	apply_button_style(mode["rvcBatchMode"_id], batch_mode ? style_primary(p, fs) : style_secondary(p, fs), fs);
-	cvt["rvcInput"_id].label = batch_mode ? "输入音频（可多选）" : "输入音频";
+	mk::setStyle(mode["rvcSingleMode"_id], batch_mode ? style_secondary(p, fs) : style_primary(p, fs));
+	mk::setStyle(mode["rvcBatchMode"_id], batch_mode ? style_primary(p, fs) : style_secondary(p, fs));
+	field_ui::title(cvt["rvcInput"_id]) = batch_mode ? "输入音频（可多选）" : "输入音频";
 	setEnabled(cvt["rvcInput"_id], !a.rvc.running);
     setEnabled(cvt["rvcRoot"_id], !a.rvc.running);
     setEnabled(cvt["rvcModel"_id], !a.rvc.running);
     setEnabled(cvt["rvcIndex"_id], !a.rvc.running);
-    cvt["rvcIndex"_id].showOpen = !a.settings.cfg.rvc_index.empty();
+    mk::setVisible(field_ui::open(cvt["rvcIndex"_id]), !a.settings.cfg.rvc_index.empty());
 	setVisible(cvt["rvcRecursive"_id], batch_mode);
 	setVisible(cvt["rvcOverwrite"_id], batch_mode);
 	setVisible(cvt["rvcPickDir"_id], batch_mode);
@@ -252,7 +247,7 @@ void ConversionPanel::refresh(float fs) {
 		setEnabled(cvt["rvcRecursive"_id], !a.rvc.running);
 		setEnabled(cvt["rvcOverwrite"_id], !a.rvc.running);
 		setEnabled(cvt["rvcPickDir"_id], !a.rvc.running);
-		apply_button_style(cvt["rvcPickDir"_id], style_secondary(p, fs), fs);
+		mk::setStyle(cvt["rvcPickDir"_id], style_secondary(p, fs));
 		auto& batch_output = cvt["rvcBatchOutput"_id];
 		setVisible(batch_output, batch_mode);
 		auto& batch_path = batch_output["rvcBatchOutputPath"_id];
@@ -260,7 +255,7 @@ void ConversionPanel::refresh(float fs) {
 		setEnabled(batch_path, !a.rvc.running);
 		auto& batch_browse = batch_output["rvcBatchOutputBrowse"_id];
 		setEnabled(batch_browse, !a.rvc.running);
-		apply_button_style(batch_browse, style_secondary(p, fs), fs);
+		mk::setStyle(batch_browse, style_secondary(p, fs));
 	}
 
 	// 操作按钮
@@ -270,16 +265,16 @@ void ConversionPanel::refresh(float fs) {
 		auto& run = actions["rvcRun"_id];
 		run.label = a.rvc.running ? "转换中…" : "开始转换";
 		setEnabled(run, !speaker.loading && !a.rvc.running && a.available(input().active()));
-		apply_button_style(run, style_primary(p, fs), fs);
+		mk::setStyle(run, style_primary(p, fs));
 
 		auto& cancel = actions["rvcCancel"_id];
 		cancel.label = "取消";
 		setEnabled(cancel, a.rvc.running);
-		apply_button_style(cancel, style_secondary(p, fs), fs);
+		mk::setStyle(cancel, style_secondary(p, fs));
 
 		auto& open = actions["rvcOpenOut"_id];
 		open.label = "输出目录";
-		apply_button_style(open, style_secondary(p, fs), fs);
+		mk::setStyle(open, style_secondary(p, fs));
 	}
 
 	// 结果操作条：试听 / 打开输出目录（固定在参数卡底部；状态在窗口底部状态栏）
@@ -289,8 +284,8 @@ void ConversionPanel::refresh(float fs) {
 	setVisible(doneRow, has_result);
 	if (has_result) {
 		setEnabled(doneRow["rvcPlay"_id], true);
-		apply_button_style(doneRow["rvcPlay"_id], style_secondary(p, fs), fs);
-		apply_button_style(doneRow["rvcOpenDir"_id], style_ghost(p, fs), fs);
+		mk::setStyle(doneRow["rvcPlay"_id], style_secondary(p, fs));
+		mk::setStyle(doneRow["rvcOpenDir"_id], style_ghost(p, fs));
 	}
 
 	// —— 说话人控件可见性 / sid 范围 ——
@@ -345,7 +340,7 @@ void ConversionPanel::refresh(float fs) {
 		setEnabled(x_row1["rvcXQuery"_id], idle && cuda);
 		setEnabled(x_row2["rvcXCenter"_id], idle && cuda);
 		setEnabled(x_row2["rvcXMax"_id], idle && cuda);
-		apply_button_style(probe_row["rvcProbeFormats"_id], soft_button_style(fs, p.hover, rgba(p.text_muted)), fs);
+		mk::setStyle(probe_row["rvcProbeFormats"_id], soft_button_style(fs, p.hover, rgba(p.text_muted)));
 		setEnabled(probe_row["rvcProbeFormats"_id], idle);
 	}
 

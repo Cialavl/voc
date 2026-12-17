@@ -334,14 +334,14 @@ void SliceWorkbenchPage::start_alignment() {
     }
 }
 
-void SliceWorkbenchPage::refresh_uvr_presets() {
-    const auto& configured = workshop.settings.cfg.gsv_uvr;
-    if (preprocessing().use_uvr && presets().directory != configured) {
-        presets().directory = configured;
-        presets().scanning = true;
-        presets().items = std::vector<std::string>{};
-        presets().paths.clear();
-        presets().scan->submit([configured](std::stop_token stop) {
+void UvrPicker::refresh(const std::string& configured, std::string& error) {
+    if (directory != configured) {
+        directory = configured;
+        scanning = true;
+        items = std::vector<std::string>{};
+        paths.clear();
+        index = 0;
+        scan->submit([configured](std::stop_token stop) {
             UvrPicker::Presets values;
             const auto dir = configured.empty() ? AppConfig::auto_gsv_uvr() : configured;
             if (is_directory(dir)) {
@@ -353,21 +353,20 @@ void SliceWorkbenchPage::refresh_uvr_presets() {
             return values;
         });
     }
-    if (!presets().scanning) return;
-    auto result = presets().scan->poll();
+    if (!scanning) return;
+    auto result = scan->poll();
     if (!result) return;
-    presets().scanning = false;
+    scanning = false;
     if (!result->first) {
-        last_error = "读取 UVR 预设失败：" + task_error(result->second);
+        error = "读取 UVR 预设失败：" + task_error(result->second);
         return;
     }
     std::vector<std::string> labels;
     for (auto& [name, path] : *result->first) {
         labels.push_back(std::move(name));
-        presets().paths.push_back(std::move(path));
+        paths.push_back(std::move(path));
     }
-    presets().items = std::move(labels);
-    presets().index = std::clamp(presets().index, 0, std::max(0, static_cast<int>(presets().items.get().size()) - 1));
+    items = std::move(labels);
 }
 
 void SliceWorkbenchPage::start_preprocess(const std::string& media, const std::string& text_path) {
@@ -377,17 +376,13 @@ void SliceWorkbenchPage::start_preprocess(const std::string& media, const std::s
         return;
     }
     if (preprocessing().use_uvr) {
-        refresh_uvr_presets();
+        presets().refresh(workshop.settings.cfg.gsv_uvr, last_error);
         if (presets().paths.empty()) {
             last_error = "UVR 模型目录里没有可用预设，请检查设置里的 GSV UVR 目录";
             return;
         }
     }
     const std::string denoise_weights = fields()["swDenoiseWeight"_id].path();
-    if (preprocessing().use_denoise && !path_exists(denoise_weights)) {
-        last_error = "降噪模型不存在：" + denoise_weights;
-        return;
-    }
     preprocessing().running = true;
     preprocessing().text_path = text_path;
     phase = std::make_shared<Phase>();
@@ -406,6 +401,8 @@ void SliceWorkbenchPage::start_preprocess(const std::string& media, const std::s
     slice_analysis::PreprocessRequest request{media, role, output_root, denoise_weights, do_uvr, do_denoise,
         uvr_weight, uvr_name, uvr_device_value, denoise_device_value};
     preprocessing().job->submit([phase = phase, request = std::move(request)](std::stop_token token) {
+        if (request.do_denoise && !path_exists(request.denoise_weights))
+            throw std::runtime_error("降噪模型不存在：" + request.denoise_weights);
         return slice_analysis::preprocess(request, token, [phase](std::string text) { phase->set(std::move(text)); });
     });
 }
@@ -440,7 +437,7 @@ void SliceWorkbenchPage::start_asr_analysis() {
         last_error = "没有可识别的音频";
         return;
     }
-    if (workshop.settings.cfg.whisper_model.empty() || !path_exists(workshop.settings.cfg.whisper_model)) {
+    if (workshop.settings.cfg.whisper_model.empty()) {
         last_error = "未配置可用的 Whisper 模型，无法对无文本音频做 ASR";
         return;
     }
@@ -450,6 +447,7 @@ void SliceWorkbenchPage::start_asr_analysis() {
     asr_job.submit([phase = phase, pcm = project.pcm, model = workshop.settings.cfg.whisper_model,
         use_gpu = workshop.settings.cfg.asr_gpu, vad = workshop.settings.cfg.vad_model,
         cache = path_join(fields()["swOutput"_id].path(), ".asr-cache")](std::stop_token token) {
+        if (!path_exists(model)) throw std::runtime_error("未配置可用的 Whisper 模型，无法对无文本音频做 ASR");
         return slice_analysis::transcribe(*pcm, model, use_gpu, token,
             [phase](std::string text) { phase->set(std::move(text)); }, vad, cache);
     });

@@ -402,8 +402,9 @@ void studio_ui::VoicePicker::refresh(const LongCat& a) {
 void studio_ui::ScriptEditor::open(const std::string& path, const std::string& original) {
     if (path.empty()) return;
     reader.submit([path, original](std::stop_token) {
-        if (!path_exists(path) || is_directory(path)) throw std::runtime_error("无法打开台词文件");
-        return Import{path_filename(path), original, read_text_file(path)};
+        auto text = try_read_text_file(path);
+        if (!text) throw std::runtime_error("无法读取台词文件");
+        return Import{path_filename(path), original, std::move(*text)};
     });
 }
 
@@ -419,6 +420,10 @@ void studio_ui::ScriptEditor::receive(WorkspaceSettings& settings) {
 }
 
 void StudioPage::init() {
+    setStretch(views["editor"_id], 1.f);
+    setStretch(views["run"_id], 1.f);
+    views["editor"_id].onClick([this] { compact_view = 0; });
+    views["run"_id].onClick([this] { compact_view = 1; });
 	auto& a = synthesis;
 
 	auto flat = [](auto& box) {
@@ -559,7 +564,6 @@ void StudioPage::init() {
 
 	auto& paramsCol = paramsCard["paramsCol"_id];
 	flat(paramsCol);
-	paramsCol["paramsTitle"_id].title = "生成参数";
 
 	// 组间留白：固定高 Spacer（em 单位，字号缩放后自动跟随，不用每帧改）
 	setSizeOverrides(paramsCol["paramsGapA"_id], {.fixedHEm = 0.22f});
@@ -640,7 +644,6 @@ void StudioPage::init() {
 
 	auto& outputCol = outputCard["outputCol"_id];
 	flat(outputCol);
-	outputCol["outputTitle"_id].title = "输出文件";
 
 	// name 留空 = 无可见标签；frameWidthFor 对空标签不扣宽，输入框铺满卡片。
 	auto& outName = outputCol["outName"_id];
@@ -855,8 +858,6 @@ void StudioPage::draw(const Rect& r) {
     fit(controls["outputTab"_id]["outputScroll"_id]);
     setSizeOverrides(paramsCard, {.fixedH = std::max(scroll_height, fs * 17.f)});
     setSizeOverrides(outputCard, {.fixedH = std::max(scroll_height, fs * 6.5f)});
-    setVisible(paramsCol["paramsTitle"_id], false);
-    setVisible(outputCol["outputTitle"_id], false);
 	// 自绘区尺寸跟随字号
 	auto& stateChip = runHead["runStateChip"_id];
 	stateChip.height = fs * 1.7f;
@@ -904,7 +905,7 @@ void StudioPage::draw(const Rect& r) {
 	const bool voice_playing = a.history.player.playing(voice_src);
 	auto& preview = voiceHead["previewVoice"_id];
 	preview.label = voice_playing ? "停止" : "试听";
-	apply_button_style(preview, voice_playing ? style_toggle(p, fs, true) : style_ghost(p, fs), fs);
+	mk::setStyle(preview, voice_playing ? style_toggle(p, fs, true) : style_ghost(p, fs));
 	auto& picker = voiceHead["voicePicker"_id];
 	const bool can_switch = a.can_select_voice();
 	picker.refresh(a);
@@ -914,8 +915,8 @@ void StudioPage::draw(const Rect& r) {
 	setEnabled(voiceHead["refreshVoices"_id], can_switch);
 	setEnabled(voiceHead["gotoLibrary"_id], can_switch);
 	setVisible(voiceHead["refreshVoices"_id], (compact ? r.w : r.w * 0.55f) > fs * 23.0f);
-	apply_button_style(voiceHead["refreshVoices"_id], style_secondary(p, fs), fs);
-	apply_button_style(voiceHead["gotoLibrary"_id], style_secondary(p, fs), fs);
+	mk::setStyle(voiceHead["refreshVoices"_id], style_secondary(p, fs));
+	mk::setStyle(voiceHead["gotoLibrary"_id], style_secondary(p, fs));
 
 	// —— 最近生成 ——
 	auto& recentBody = recentCol["recentBody"_id];
@@ -928,8 +929,8 @@ void StudioPage::draw(const Rect& r) {
 	// —— 生成参数 ——
 	auto& methodApg = methodRow["methodApg"_id];
 	auto& methodCfg = methodRow["methodCfg"_id];
-	apply_button_style(methodApg, style_toggle(p, fs, a.settings.cfg.method == 0), fs);
-	apply_button_style(methodCfg, style_toggle(p, fs, a.settings.cfg.method == 1), fs);
+	mk::setStyle(methodApg, style_toggle(p, fs, a.settings.cfg.method == 0));
+	mk::setStyle(methodCfg, style_toggle(p, fs, a.settings.cfg.method == 1));
 	setEnabled(paramsCol["encoder"_id], can_switch);
 
 	auto& outName = outputCol["outName"_id];
@@ -952,20 +953,20 @@ void StudioPage::draw(const Rect& r) {
 	auto& modelLoad = modelRow["modelLoad"_id];
 	if (loading) {
 		modelLoad.label = "取消";
-		apply_button_style(modelLoad, style_secondary(p, fs), fs);
+		mk::setStyle(modelLoad, style_secondary(p, fs));
 	} else if (engine_ready) {
 		modelLoad.label = "重新加载";
-		apply_button_style(modelLoad, style_ghost(p, fs), fs);
+		mk::setStyle(modelLoad, style_ghost(p, fs));
 	} else {
 		modelLoad.label = model_issue.empty() ? "加载模型" : "模型设置";
-		apply_button_style(modelLoad, style_secondary(p, fs), fs);
+		mk::setStyle(modelLoad, style_secondary(p, fs));
 	}
 	setEnabled(modelLoad, a.can_load() || loading || (!active && !model_issue.empty() && onModelSettings));
 
 	// 卸载：引擎已加载且空闲时出现（ghost 按钮，不与主操作抢视觉）
 	auto& modelUnload = modelRow["modelUnload"_id];
 	setVisible(modelUnload, a.can_unload());
-	apply_button_style(modelUnload, style_ghost(p, fs), fs);
+	mk::setStyle(modelUnload, style_ghost(p, fs));
 
 	// 加载进度：阶段文案（左）+ 百分比（右）+ ProgressBar（overlay 同步百分比）
 	auto& loadStage = loadRow["loadStage"_id];
@@ -1020,14 +1021,14 @@ void StudioPage::draw(const Rect& r) {
 	setVisible(startRun, !active);
 	setVisible(cancelRun, active);
 	setEnabled(startRun, a.can_run());
-	apply_button_style(startRun, style_primary(p, fs), fs);
-	apply_button_style(cancelRun, style_secondary(p, fs), fs);
+	mk::setStyle(startRun, style_primary(p, fs));
+	mk::setStyle(cancelRun, style_secondary(p, fs));
 
 	setVisible(doneRow, done);
 	if (done) {
 		auto& playLastBtn = doneRow["playLast"_id];
 		playLastBtn.label = a.history.player.playing(a.run.out_path) ? "停止" : "播放";
-		apply_button_style(playLastBtn, style_secondary(p, fs), fs);
+		mk::setStyle(playLastBtn, style_secondary(p, fs));
 		setStyle(doneRow["openFolder"_id], style_ghost(p, fs));
 	}
 
@@ -1139,8 +1140,9 @@ void StudioPage::draw(const Rect& r) {
 
 	// —— 布局（控件树一次性求解）——
     if (compact) {
-        static const std::vector<std::string> views{"音色与台词", "运行与参数"};
-        segmented("##studioView", {r.x, r.y, r.w, fs * 2.15f}, views, compact_view);
+        setStyle(views["editor"_id], style_toggle(p, fs, compact_view == 0));
+        setStyle(views["run"_id], style_toggle(p, fs, compact_view == 1));
+        layout(views, {r.x, r.y, r.w, fs * 2.15f});
         const Rect content{r.x, r.y + view_bar, r.w, std::max(0.f, r.h - view_bar)};
         if (compact_view == 0) layout(left, content);
         else layout(right, content);

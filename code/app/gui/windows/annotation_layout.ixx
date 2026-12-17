@@ -94,9 +94,9 @@ void AnnotationPrompt::draw(const Rect&) {
     danger.text = p.danger;
     auto& accept = choices["accept"_id];
     accept.label = gsv_caption(write_back ? "确认写回" : "保存");
-    apply_button_style(accept, write_back ? danger : style_primary(p, fs), fs);
-    apply_button_style(choices["discard"_id], danger, fs);
-    apply_button_style(choices["cancel"_id], style_secondary(p, fs), fs);
+    mk::setStyle(accept, write_back ? danger : style_primary(p, fs));
+    mk::setStyle(choices["discard"_id], danger);
+    mk::setStyle(choices["cancel"_id], style_secondary(p, fs));
     mk::layout(root, local_rect(inset(mk::metrics::screenContentRect(), fs * .65f, fs * .5f)));
     if (mk::backend::IsKeyPressed(mk::Key::Escape)) choice = Choice::Cancel;
     else if (choice != Choice::None) mk::closePopup();

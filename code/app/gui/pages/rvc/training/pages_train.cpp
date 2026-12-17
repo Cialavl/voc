@@ -178,9 +178,8 @@ void draw_train_diagnostics(const RvcTrainDiagnostics& data) {
 } // namespace
 
 
-void TrainPage::connect(WorkspaceSettings& prefs, DialogService& files) {
+void TrainPage::connect(WorkspaceSettings& prefs) {
     service_ = std::make_unique<RvcTraining>(prefs);
-    files_ = &files;
     auto& a = *service_;
     ui.root().marginX = 0.0f;
 	ui.root().marginY = 0.0f;
@@ -196,13 +195,13 @@ void TrainPage::connect(WorkspaceSettings& prefs, DialogService& files) {
 		head.subtitle = "纯 C++/LibTorch：素材 → 特征 → 微调 net_g → 导出 .pth";
 
 		auto& media = col["trainMedia"_id];
-		media.label = "训练素材（单文件；或用下方训练目录）";
-		media.valueFn = [&a] {
+		field_ui::configure(media, "训练素材（单文件；或用下方训练目录）");
+		field_ui::value(media).valueFn = [&a] {
 			return a.settings.cfg.rvc_train_media.empty() ? std::string("（未选择）") : a.settings.cfg.rvc_train_media;
 		};
-		media.showOpen = false;
-		media.onBrowse = [this, &a] {
-			files_->pick_file([&a](const std::string& path) {
+		mk::setVisible(field_ui::open(media), false);
+		field_ui::browse(media).onClick = [this, &a] {
+			files_.pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.settings.cfg.rvc_train_media = path;
 				a.settings.dirty_settings = true;
@@ -217,7 +216,7 @@ void TrainPage::connect(WorkspaceSettings& prefs, DialogService& files) {
 		mediaDir["trainMediaDirLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		auto& mediaDirPick = mediaDir["trainMediaDirPick"_id];
 		mediaDirPick.onClick([this, &a] {
-			files_->pick_folder([&a](const std::string& path) {
+			files_.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.settings.cfg.rvc_train_media = path;
 				a.settings.dirty_settings = true;
@@ -244,13 +243,13 @@ void TrainPage::connect(WorkspaceSettings& prefs, DialogService& files) {
 		single_id.onChange = [&a](const std::int32_t&) { a.settings.dirty_settings = true; };
 
 		auto& dataset = col["trainDataset"_id];
-		dataset.label = "数据集目录（特征缓存）";
-		dataset.valueFn = [&a] {
+		field_ui::configure(dataset, "数据集目录（特征缓存）");
+		field_ui::value(dataset).valueFn = [&a] {
 			return a.settings.cfg.rvc_train_dataset.empty() ? std::string("（未设置）") : a.settings.cfg.rvc_train_dataset;
 		};
-		dataset.showOpen = false;
-		dataset.onBrowse = [this, &a] {
-			files_->pick_folder([&a](const std::string& path) {
+		mk::setVisible(field_ui::open(dataset), false);
+		field_ui::browse(dataset).onClick = [this, &a] {
+			files_.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.settings.cfg.rvc_train_dataset = path;
 				a.settings.dirty_settings = true;
@@ -258,17 +257,15 @@ void TrainPage::connect(WorkspaceSettings& prefs, DialogService& files) {
 			}, "选择数据集目录");
 		};
 
-		auto& editor = col["trainSpeakerEditor"_id];
-        editor.connect(files);
 
 		auto& output = col["trainOutput"_id];
-		output.label = "模型输出目录";
-		output.valueFn = [&a] {
+		field_ui::configure(output, "模型输出目录");
+		field_ui::value(output).valueFn = [&a] {
 			return a.settings.cfg.rvc_train_output.empty() ? std::string("（未设置）") : a.settings.cfg.rvc_train_output;
 		};
-		output.showOpen = false;
-		output.onBrowse = [this, &a] {
-			files_->pick_folder([&a](const std::string& path) {
+		mk::setVisible(field_ui::open(output), false);
+		field_ui::browse(output).onClick = [this, &a] {
+			files_.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.settings.cfg.rvc_train_output = path;
 				a.settings.dirty_settings = true;
@@ -277,12 +274,12 @@ void TrainPage::connect(WorkspaceSettings& prefs, DialogService& files) {
 		};
 
 		auto& baseRow = col["trainBase"_id];
-		baseRow.label = "生成器底模 G（默认 RVC v2 40 kHz）";
-		baseRow.valueFn = [&a] { return a.rvc_train_base_path(); };
-		baseRow.openLabel = "用默认";
-		baseRow.onOpen = [&a] { a.settings.cfg.rvc_train_base_model.clear(); a.settings.dirty_settings = true; };
-		baseRow.onBrowse = [this, &a] {
-			files_->pick_file([&a](const std::string& path) {
+		field_ui::configure(baseRow, "生成器底模 G（默认 RVC v2 40 kHz）");
+		field_ui::value(baseRow).valueFn = [&a] { return a.rvc_train_base_path(); };
+		field_ui::open(baseRow).label = "用默认";
+		field_ui::open(baseRow).onClick = [&a] { a.settings.cfg.rvc_train_base_model.clear(); a.settings.dirty_settings = true; };
+		field_ui::browse(baseRow).onClick = [this, &a] {
+			files_.pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.settings.cfg.rvc_train_base_model = path;
 				a.settings.dirty_settings = true;
@@ -291,15 +288,15 @@ void TrainPage::connect(WorkspaceSettings& prefs, DialogService& files) {
 		};
 
 		auto& discriminator = col["trainDiscriminatorBase"_id];
-		discriminator.label = "判别器底模 D";
-		discriminator.valueFn = [&a] {
+		field_ui::configure(discriminator, "判别器底模 D");
+		field_ui::value(discriminator).valueFn = [&a] {
 			auto path = a.rvc_train_discriminator_path();
 			return path.empty() ? std::string("随机初始化") : path;
 		};
-		discriminator.openLabel = "用默认";
-		discriminator.onOpen = [&a] { a.settings.cfg.rvc_train_discriminator_base.clear(); a.settings.dirty_settings = true; };
-		discriminator.onBrowse = [this, &a] {
-			files_->pick_file([&a](const std::string& path) {
+		field_ui::open(discriminator).label = "用默认";
+		field_ui::open(discriminator).onClick = [&a] { a.settings.cfg.rvc_train_discriminator_base.clear(); a.settings.dirty_settings = true; };
+		field_ui::browse(discriminator).onClick = [this, &a] {
+			files_.pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.settings.cfg.rvc_train_discriminator_base = path;
 				a.settings.dirty_settings = true;
@@ -562,91 +559,94 @@ void TrainPage::connect(WorkspaceSettings& prefs, DialogService& files) {
 }
 
 void train_ui::SpeakerEditor::connect(DialogService& files) {
-    auto& editor = root;
-		auto& path_row = editor["trainSpeakerPathRow"_id];
-		auto& speaker_path = path_row["trainSpeakerPath"_id];
-		setStretch(speaker_path, 1.0f);
-		speaker_path.placeholder = "说话人音频目录";
-		speaker_path.onChange = [this](const std::string& value) { speaker_rows_[speaker_row_].path = value; };
-		auto& browse = path_row["trainSpeakerBrowse"_id];
-		browse.onClick([this, &files] {
-			files.pick_folder([this, row = speaker_row_, source = speaker_source_](const std::string& path) {
-				if (!path.empty() && source == speaker_source_ && row < speaker_rows_.size())
-					speaker_rows_[row].path = path;
-			}, "选择该说话人的音频目录");
-		});
-		auto& speaker_name = editor["trainSpeakerName"_id];
-		speaker_name.placeholder = "说话人名称";
-		speaker_name.onChange = [this](const std::string& value) { speaker_rows_[speaker_row_].name = value; };
-		auto& speaker_id = editor["trainSpeakerId"_id];
-		speaker_id.placeholder = "说话人 ID（0–109）";
-		speaker_id.onChange = [this](const std::string& value) { speaker_rows_[speaker_row_].id = value; };
-		auto& repeat = editor["trainSpeakerRepeat"_id];
-		repeat.placeholder = "重复次数（正整数）";
-		repeat.onChange = [this](const std::string& value) { speaker_rows_[speaker_row_].repeat = value; };
-		auto& nav = editor["trainSpeakerNav"_id];
-		nav["trainSpeakerPrev"_id].onClick([this] { if (speaker_row_ > 0) --speaker_row_; });
-		nav["trainSpeakerNext"_id].onClick([this] { if (speaker_row_ + 1 < speaker_rows_.size()) ++speaker_row_; });
-		nav["trainSpeakerAdd"_id].onClick([this] {
-			speaker_rows_.emplace_back();
-			speaker_row_ = speaker_rows_.size() - 1;
-		});
-		nav["trainSpeakerRemove"_id].onClick([this] {
-			if (speaker_rows_.size() > 1) {
-				speaker_rows_.erase(speaker_rows_.begin() + speaker_row_);
-				speaker_row_ = std::min(speaker_row_, speaker_rows_.size() - 1);
+    auto& editor = ui.root();
+	auto& path_row = editor["trainSpeakerPathRow"_id];
+	auto& speaker_path = path_row["trainSpeakerPath"_id];
+	setStretch(speaker_path, 1.0f);
+	speaker_path.placeholder = "说话人音频目录";
+	speaker_path.onChange = [this](const std::string& value) { speaker_rows_[speaker_row_].path = value; };
+	auto& browse = path_row["trainSpeakerBrowse"_id];
+	browse.onClick([this, &files] {
+		files.pick_folder([this, row = speaker_row_, source = speaker_source_](const std::string& path) {
+			if (!path.empty() && source == speaker_source_ && row < speaker_rows_.size()) {
+				speaker_rows_[row].path = path;
+				if (row == speaker_row_) select_row(row);
 			}
-		});
-		auto& save = editor["trainSpeakerSave"_id];
-		save.onClick([this] { this->save(); });
+		}, "选择该说话人的音频目录");
+	});
+	auto& speaker_name = editor["trainSpeakerName"_id];
+	speaker_name.placeholder = "说话人名称";
+	speaker_name.onChange = [this](const std::string& value) { speaker_rows_[speaker_row_].name = value; };
+	auto& speaker_id = editor["trainSpeakerId"_id];
+	speaker_id.placeholder = "说话人 ID（0–109）";
+	speaker_id.onChange = [this](const std::string& value) { speaker_rows_[speaker_row_].id = value; };
+	auto& repeat = editor["trainSpeakerRepeat"_id];
+	repeat.placeholder = "重复次数（正整数）";
+	repeat.onChange = [this](const std::string& value) { speaker_rows_[speaker_row_].repeat = value; };
+	auto& nav = editor["trainSpeakerNav"_id];
+	nav["trainSpeakerPrev"_id].onClick([this] { if (speaker_row_ > 0) select_row(speaker_row_ - 1); });
+	nav["trainSpeakerNext"_id].onClick([this] { if (speaker_row_ + 1 < speaker_rows_.size()) select_row(speaker_row_ + 1); });
+	nav["trainSpeakerAdd"_id].onClick([this] {
+		speaker_rows_.emplace_back();
+		select_row(speaker_rows_.size() - 1);
+	});
+	nav["trainSpeakerRemove"_id].onClick([this] {
+		if (speaker_rows_.size() > 1) {
+			speaker_rows_.erase(speaker_rows_.begin() + speaker_row_);
+			select_row(std::min(speaker_row_, speaker_rows_.size() - 1));
+		}
+	});
+	auto& save = editor["trainSpeakerSave"_id];
+	save.onClick([this] { this->save(); });
+	select_row(0);
+	editor["trainSpeakerStatus"_id].text = "先选择数据集目录。";
+}
 
+void train_ui::SpeakerEditor::select_row(std::size_t index) {
+	speaker_row_ = index;
+	const auto& row = speaker_rows_[index];
+	ui.find("trainSpeakerPath"_id).setText(row.path);
+	ui["trainSpeakerName"_id].setText(row.name);
+	ui["trainSpeakerId"_id].setText(row.id);
+	ui["trainSpeakerRepeat"_id].setText(row.repeat);
+	ui["trainSpeakerPosition"_id].text = std::format("第 {} 行 / 共 {} 行", index + 1, speaker_rows_.size());
 }
 
 void train_ui::SpeakerEditor::save() {
-	if (speaker_source_.empty() || manifest.busy()) return;
-	manifest.save(speaker_source_, speaker_rows_);
-	speaker_status_ = "正在扫描音频并保存清单…";
+	if (speaker_source_.empty() || manifest->busy()) return;
+	manifest->save(speaker_source_, speaker_rows_);
+	ui["trainSpeakerStatus"_id].text = "正在扫描音频并保存清单…";
 }
 
 void train_ui::SpeakerEditor::refresh(float fs, RvcTraining& training, DialogService& files) {
-    auto& editor = root;
+    auto& editor = ui.root();
 	editor.spacing = fs * kFormGapEm;
 	const auto& dataset_dir = training.settings.cfg.rvc_train_dataset;
 	const auto source = dataset_dir.empty() ? std::string{} : rvc_speaker_source_path(dataset_dir);
 	if (source != speaker_source_) {
 		if (!speaker_source_.empty()) {
 			speaker_rows_.assign(2, {});
-			speaker_row_ = 0;
+			select_row(0);
 		}
 		speaker_source_ = source;
 		if (source.empty()) {
-			manifest.cancel();
-			speaker_status_.clear();
+			manifest->cancel();
+			ui["trainSpeakerStatus"_id].text = "先选择数据集目录。";
 		} else {
-			manifest.load(source);
-			speaker_status_ = "正在读取清单…";
+			manifest->load(source);
+			ui["trainSpeakerStatus"_id].text = "正在读取清单…";
 		}
 	}
-	if (auto update = manifest.poll()) {
+	if (auto update = manifest->poll()) {
 		if (!update->rows.empty()) {
 			speaker_rows_ = std::move(update->rows);
-			speaker_row_ = 0;
+			select_row(0);
 		}
-		speaker_status_ = std::move(update->message);
-		if (update->saved) training.settings.feedback.toast(speaker_status_);
+		ui["trainSpeakerStatus"_id].text = std::move(update->message);
+		if (update->saved) training.settings.feedback.toast(ui["trainSpeakerStatus"_id].text.get());
 	}
-	const auto& row = speaker_rows_[speaker_row_];
 	auto& path_row = editor["trainSpeakerPathRow"_id];
-	auto sync_text = [](auto& input, const std::string& value) {
-		if (input.text != value) input.setText(value);
-	};
-	sync_text(path_row["trainSpeakerPath"_id], row.path);
-	sync_text(editor["trainSpeakerName"_id], row.name);
-	sync_text(editor["trainSpeakerId"_id], row.id);
-	sync_text(editor["trainSpeakerRepeat"_id], row.repeat);
-	editor["trainSpeakerPosition"_id].text = std::format("第 {} 行 / 共 {} 行", speaker_row_ + 1, speaker_rows_.size());
-
-	const bool ready = !training.rvc_train.running && !files.busy() && !manifest.busy();
+	const bool ready = !training.rvc_train.running && !files.busy() && !manifest->busy();
 	setEnabled(path_row["trainSpeakerPath"_id], ready);
 	setEnabled(editor["trainSpeakerName"_id], ready);
 	setEnabled(editor["trainSpeakerId"_id], ready);
@@ -659,9 +659,8 @@ void train_ui::SpeakerEditor::refresh(float fs, RvcTraining& training, DialogSer
 	setEnabled(nav["trainSpeakerRemove"_id], ready && speaker_rows_.size() > 1);
 	auto& save = editor["trainSpeakerSave"_id];
 	setEnabled(save, ready && !speaker_source_.empty());
-	apply_button_style(save, style_secondary(pal(), fs), fs);
+	mk::setStyle(save, style_secondary(pal(), fs));
 	auto& status = editor["trainSpeakerStatus"_id];
-	status.text = speaker_source_.empty() ? "先选择数据集目录。" : speaker_status_;
 	setVisible(status, !status.text.empty());
 }
 
@@ -691,8 +690,8 @@ void TrainPage::refresh() {
 	setVisible(params["trainMedia"_id], !edit_speakers);
 	setVisible(params["trainMediaDirRow"_id], !edit_speakers);
 	auto& speaker_editor = params["trainSpeakerEditor"_id];
-	setVisible(speaker_editor, edit_speakers);
-	if (edit_speakers) speaker_editor.refresh(fs, a, *files_);
+	setVisible(params.at<Id("trainSpeakerEditor")>(), edit_speakers);
+	if (edit_speakers) speaker_editor.refresh(fs, a, files_);
 	{
 		setSizeOverrides(params["trainMedia"_id], {.fixedHEm = 3.15f});
 		setSizeOverrides(params["trainDataset"_id], {.fixedHEm = 3.15f});
@@ -703,8 +702,8 @@ void TrainPage::refresh() {
 	{
 		auto& baseInfo = params["trainBaseInfo"_id];
 		const auto base = a.rvc_train_base_path();
-		params["trainBase"_id].showOpen = !a.settings.cfg.rvc_train_base_model.empty();
-		params["trainDiscriminatorBase"_id].showOpen = !a.settings.cfg.rvc_train_discriminator_base.empty();
+		mk::setVisible(field_ui::open(params["trainBase"_id]), !a.settings.cfg.rvc_train_base_model.empty());
+		mk::setVisible(field_ui::open(params["trainDiscriminatorBase"_id]), !a.settings.cfg.rvc_train_discriminator_base.empty());
 		baseInfo.text = base.empty() ? std::string("初始模型：未设置") : ("初始模型：" + path_filename(base));
 		set_text_color(baseInfo, p.text_dim);
 	}
@@ -718,25 +717,25 @@ void TrainPage::refresh() {
 		setEnabled(params["trainStage"_id], !a.rvc_train.running);
 		setEnabled(params["trainSaveLatest"_id], !a.rvc_train.running);
 		setEnabled(params["trainSaveWeights"_id], !a.rvc_train.running);
-		setEnabled(run, (!edit_speakers || !speaker_editor.manifest.busy()) && a.available(stage));
-		apply_button_style(run, style_primary(p, fs), fs);
+		setEnabled(run, (!edit_speakers || !speaker_editor.manifest->busy()) && a.available(stage));
+		mk::setStyle(run, style_primary(p, fs));
 
 		auto& cancel = actions["trainCancel"_id];
 		cancel.label = "取消";
 		setEnabled(cancel, a.rvc_train.running);
-		apply_button_style(cancel, style_secondary(p, fs), fs);
+		mk::setStyle(cancel, style_secondary(p, fs));
 
 		auto& open = actions["trainOpenOut"_id];
 		open.label = "输出目录";
-		apply_button_style(open, style_secondary(p, fs), fs);
+		mk::setStyle(open, style_secondary(p, fs));
 		auto& logs = actions["trainOpenLogs"_id];
 		setVisible(logs, !a.rvc_train.checkpoint_dir.empty());
-		apply_button_style(logs, style_secondary(p, fs), fs);
+		mk::setStyle(logs, style_secondary(p, fs));
 
 		auto& use = actions["trainUseModel"_id];
 		use.label = "用此模型";
 		setEnabled(use, !a.rvc_train.running && a.rvc_train.done && !a.rvc_train.model_path.empty());
-		apply_button_style(use, style_secondary(p, fs), fs);
+		mk::setStyle(use, style_secondary(p, fs));
 
 	}
 
@@ -744,33 +743,33 @@ void TrainPage::refresh() {
 		auto& ganRow = params["trainGanRow"_id];
 		auto& ganToggle = ganRow["trainGanToggle"_id];
 		ganToggle.label = a.settings.cfg.rvc_train_use_gan ? "已开启" : "已关闭";
-		apply_button_style(ganToggle,
+		mk::setStyle(ganToggle,
 			soft_button_style(fs, a.settings.cfg.rvc_train_use_gan ? p.accent_soft : p.hover,
-				rgba(a.settings.cfg.rvc_train_use_gan ? p.accent : p.text_muted)), fs);
+				rgba(a.settings.cfg.rvc_train_use_gan ? p.accent : p.text_muted)));
 		setEnabled(ganToggle, !a.rvc_train.running);
 
 		auto& indexRow = params["trainIndexRow"_id];
 		auto& indexToggle = indexRow["trainIndexToggle"_id];
 		indexToggle.label = a.settings.cfg.rvc_train_build_index ? "已开启" : "已关闭";
-		apply_button_style(indexToggle,
+		mk::setStyle(indexToggle,
 			soft_button_style(fs, a.settings.cfg.rvc_train_build_index ? p.accent_soft : p.hover,
-				rgba(a.settings.cfg.rvc_train_build_index ? p.accent : p.text_muted)), fs);
+				rgba(a.settings.cfg.rvc_train_build_index ? p.accent : p.text_muted)));
 		setEnabled(indexToggle, !a.rvc_train.running);
 
 		auto& hfRow = params["trainHfRow"_id];
 		auto& hfToggle = hfRow["trainHfToggle"_id];
 		hfToggle.label = a.settings.cfg.rvc_train_hf_teacher ? "已开启" : "已关闭";
-		apply_button_style(hfToggle,
+		mk::setStyle(hfToggle,
 			soft_button_style(fs, a.settings.cfg.rvc_train_hf_teacher ? p.accent_soft : p.hover,
-				rgba(a.settings.cfg.rvc_train_hf_teacher ? p.accent : p.text_muted)), fs);
+				rgba(a.settings.cfg.rvc_train_hf_teacher ? p.accent : p.text_muted)));
 		setEnabled(hfToggle, !a.rvc_train.running);
 
 		auto& slicerRow = params["trainSlicerRow"_id];
 		auto& slicerToggle = slicerRow["trainSlicerToggle"_id];
 		slicerToggle.label = a.settings.cfg.rvc_train_official_slicer ? "已开启" : "已关闭";
-		apply_button_style(slicerToggle,
+		mk::setStyle(slicerToggle,
 			soft_button_style(fs, a.settings.cfg.rvc_train_official_slicer ? p.accent_soft : p.hover,
-				rgba(a.settings.cfg.rvc_train_official_slicer ? p.accent : p.text_muted)), fs);
+				rgba(a.settings.cfg.rvc_train_official_slicer ? p.accent : p.text_muted)));
 		setEnabled(slicerToggle, !a.rvc_train.running);
 
 		// 断点续训 / 梯度裁剪：持久化开关（cfg.rvc_train_resume / rvc_train_grad_clip；默认 开/关），
@@ -779,9 +778,9 @@ void TrainPage::refresh() {
 		auto& resumeToggle = resumeRow["trainResumeToggle"_id];
 		const bool resume_on = a.settings.cfg.rvc_train_resume;
 		resumeToggle.label = resume_on ? "已开启" : "已关闭";
-		apply_button_style(resumeToggle,
+		mk::setStyle(resumeToggle,
 			soft_button_style(fs, resume_on ? p.accent_soft : p.hover,
-				rgba(resume_on ? p.accent : p.text_muted)), fs);
+				rgba(resume_on ? p.accent : p.text_muted)));
 		setEnabled(resumeToggle, !a.rvc_train.running);
 
 		auto& gradClipRow = params["trainGradClipRow"_id];
@@ -790,9 +789,9 @@ void TrainPage::refresh() {
 		char clip_buf[32];
 		std::snprintf(clip_buf, sizeof(clip_buf), "%.2f", static_cast<double>(a.settings.cfg.rvc_train_grad_clip_value));
 		gradClipToggle.label = clip_on ? (std::string("已开启（") + clip_buf + "）") : std::string("已关闭");
-		apply_button_style(gradClipToggle,
+		mk::setStyle(gradClipToggle,
 			soft_button_style(fs, clip_on ? p.accent_soft : p.hover,
-				rgba(clip_on ? p.accent : p.text_muted)), fs);
+				rgba(clip_on ? p.accent : p.text_muted)));
 		setEnabled(gradClipToggle, !a.rvc_train.running);
 
 		// —— P1-8 训练性能（AMP / GPU 数据缓存）：仅 CUDA 训练可启用；CPU 或 CPU-only 构建置灰 ——
@@ -815,9 +814,9 @@ void TrainPage::refresh() {
 		const bool cache_on = a.settings.cfg.rvc_train_cache_device;
 		cacheRow["trainCacheLabel"_id].text = "GPU 数据缓存（数据集常驻显存，提速）" + perf_suffix;
 		cacheToggle.label = cache_on ? "已开启" : "已关闭";
-		apply_button_style(cacheToggle,
+		mk::setStyle(cacheToggle,
 			soft_button_style(fs, cache_on && perf_available ? p.accent_soft : p.hover,
-				rgba(cache_on && perf_available ? p.accent : p.text_muted)), fs);
+				rgba(cache_on && perf_available ? p.accent : p.text_muted)));
 		setEnabled(cacheToggle, perf_available && !a.rvc_train.running);
 
 		auto& budgetRow = params["trainCacheBudgetRow"_id];

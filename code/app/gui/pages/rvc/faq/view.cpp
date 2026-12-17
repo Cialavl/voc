@@ -29,10 +29,10 @@ std::string RvcFaq::faq_text(const std::string& root) {
 void RvcFaq::refresh() {
     if (directory != settings.cfg.rvc_root) {
         directory = settings.cfg.rvc_root;
-        read.submit([dir = *directory](std::stop_token) { return faq_text(dir); });
+        read->submit([dir = *directory](std::stop_token) { return faq_text(dir); });
     }
-    auto& text = root["rvcFaqScroll"_id]["rvcFaqText"_id];
-    if (auto result = read.poll())
+    auto& text = ui["rvcFaqScroll"_id]["rvcFaqText"_id];
+    if (auto result = read->poll())
         text.text = result->first ? std::move(*result->first) : "无法加载常见问题";
 }
 

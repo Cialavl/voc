@@ -42,6 +42,37 @@ std::optional<std::int64_t> read_position(std::string_view text) {
 }
 
 
+void slice_workbench_ui::Preprocessing::init() {
+    ui["swPreLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+    auto& uvr_box = ui["swUvr"_id];
+    uvr_box.name = "人声分离（UVR）";
+    uvr_box.checked = &use_uvr;
+    auto& denoise_box = ui["swDenoise"_id];
+    denoise_box.name = "降噪（FRCRN）";
+    denoise_box.checked = &use_denoise;
+    setStretch(ui["swPreGrow"_id], 1.f);
+}
+
+void slice_workbench_ui::PlaybackControls::connect(SliceWorkbenchPage& page) {
+    ui["swSettings"_id].onClick([&page] { page.expand_settings = !page.expand_settings; });
+    auto& play = ui["swPlay"_id];
+    play.onClick([this, &page] { page.play_selected(kSpeedValues[std::clamp(speed_index, 0, 5)]); });
+    auto& stop = ui["swStop"_id];
+    stop.onClick([&page] { page.stop_preview(); });
+    ui["swSpeedLabel"_id].textColor = mk::ColorSlot::TextDisabled;
+    auto& speed = ui["swSpeed"_id];
+    speed.name = "";
+    speed.current = &speed_index;
+    speed.items = kSpeedItems;
+    speed.count = 6;
+    auto& boundaries = ui["swBoundaries"_id];
+    boundaries.name = "切割线";
+    boundaries.checked = &page.axis().show_boundaries;
+    auto& time_label = ui["swTime"_id];
+    time_label.textColor = mk::ColorSlot::TextDisabled;
+    setStretch(ui["swPlayGrow"_id], 1.f);
+}
+
 void SliceWorkbenchPage::load_defaults() {
     // 工程打开后固定输入和输出。设置页改动不应让进行中的任务切换目录。
     auto& raw = fields()["swRaw"_id];
@@ -51,7 +82,8 @@ void SliceWorkbenchPage::load_defaults() {
     rescan_characters();
 }
 
-void SliceWorkbenchPage::init() {
+void SliceWorkbenchPage::init(Mk::EventBus& events) {
+    ready = events.on<WorkspaceReady>([this](const auto&) { load_defaults(); });
     root.border = false;
     root.padding = {0.f, 0.f};
     auto& controls = root["swSheet"_id]["swControls"_id];
@@ -60,10 +92,10 @@ void SliceWorkbenchPage::init() {
     title.subtitle = "选择角色后自动读取素材里的 TXT，按空行分段。没有原文时可直接识别音频。";
 
     auto& raw = controls["swRaw"_id];
-    raw.label = "原始素材目录";
-    raw.compact = true;
-    raw.showOpen = false;
-    raw.onBrowse = [this, &raw] {
+    field_ui::title(raw) = "原始素材目录";
+    field_ui::compact(raw, true);
+    mk::setVisible(field_ui::open(raw), false);
+    field_ui::browse(raw).onClick = [this, &raw] {
         dialogs.pick_folder([this, &raw](const std::string& path) {
             if (path.empty() || path == raw.path()) return;
             raw.override_path = path;
@@ -73,7 +105,7 @@ void SliceWorkbenchPage::init() {
     };
 
     auto& output = controls["swOutput"_id];
-    output.compact = true;
+    field_ui::compact(output, true);
     output.folder(dialogs, workshop.settings.log, workshop.settings.feedback, "输出目录", false);
 
     auto& role_row = controls["swRoleRow"_id];
@@ -93,31 +125,16 @@ void SliceWorkbenchPage::init() {
     force.name = "仅识别音频";
     force.checked = &force_asr;
 
-    auto& pre_row = controls["swPreRow"_id];
-    pre_row["swPreLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-    auto& uvr_box = pre_row["swUvr"_id];
-    uvr_box.name = "人声分离（UVR）";
-    uvr_box.checked = &preprocessing().use_uvr;
-    auto& denoise_box = pre_row["swDenoise"_id];
-    denoise_box.name = "降噪（FRCRN）";
-    denoise_box.checked = &preprocessing().use_denoise;
     auto& pre_cfg = controls["swPreCfgRow"_id];
     pre_cfg["swUvrPresetLabel"_id].textColor = mk::ColorSlot::TextDisabled;
     auto& preset = pre_cfg["swUvrPreset"_id];
     preset.name = "##preset";
     preset.selected = &presets().index;
-    pre_cfg["swDeviceLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-    auto& device = pre_cfg["swDevice"_id];
-    static const char* const kPreDevices[] = {"CPU", "CUDA", "DirectML"};
-    device.name = "";
-    device.items = kPreDevices;
-    device.count = 3;
-
     auto& denoise_row = controls["swDenoiseWeight"_id];
-    denoise_row.compact = true;
+    field_ui::compact(denoise_row, true);
     denoise_row.file(dialogs, "降噪权重（FRCRN）", "*.bin");
     denoise_row.defaultPath = [this] { return workshop.settings.models.denoise; };
-    denoise_row.valueFn = [&denoise_row] {
+    field_ui::value(denoise_row).valueFn = [&denoise_row] {
         const auto path = denoise_row.path();
         return path.empty() ? std::string("（未找到，请选择 pytorch_model.bin）") : path;
     };
@@ -126,24 +143,6 @@ void SliceWorkbenchPage::init() {
     analyze.onClick([this] { start_analysis(); });
     auto& cancel = role_row["swCancel"_id];
     cancel.onClick([this] { cancel_analysis(); });
-
-    auto& play_row = controls["swPlayRow"_id];
-    play_row["swSettings"_id].onClick([this] { expand_settings = !expand_settings; });
-    auto& play = play_row["swPlay"_id];
-    play.onClick([this] { play_selected(kSpeedValues[std::clamp(playback().speed_index, 0, 5)]); });
-    auto& stop = play_row["swStop"_id];
-    stop.onClick([this] { stop_preview(); });
-    play_row["swSpeedLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-    auto& speed = play_row["swSpeed"_id];
-    speed.name = "";
-    speed.current = &playback().speed_index;
-    speed.items = kSpeedItems;
-    speed.count = 6;
-    auto& boundaries = play_row["swBoundaries"_id];
-    boundaries.name = "切割线";
-    boundaries.checked = &axis().show_boundaries;
-    auto& time_label = play_row["swTime"_id];
-    time_label.textColor = mk::ColorSlot::TextDisabled;
 
     auto& timeline = controls["swTimeline"_id];
     timeline.idname = "##swTimeline";
@@ -171,10 +170,8 @@ void SliceWorkbenchPage::init() {
     auto& footer = controls["swFooter"_id];
     // 剩余宽度只给组间留白，避免宽屏上相邻的操作相隔几百像素。
     const auto grow = [](auto& spacer) { spacer.width = 1.f; setStretch(spacer, 1.f); };
-    grow(play_row["swPlayGrow"_id]);
     grow(controls["swReview"_id]["grow"_id]);
     grow(footer["swFooterGrow"_id]);
-    grow(controls["swPreRow"_id]["swPreGrow"_id]);
     grow(controls["swPreCfgRow"_id]["swPreCfgGrow"_id]);
     footer["swExportLongcat"_id].onClick([this] {
         if (!project.valid() || project.cuts.empty()) return;

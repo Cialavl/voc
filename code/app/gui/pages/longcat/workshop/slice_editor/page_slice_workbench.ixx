@@ -86,6 +86,7 @@ struct RolePicker : mk::SearchCombo<"swRole"> {
 };
 
 struct UvrPicker : mk::SearchCombo<"swUvrPreset"> {
+    void refresh(const std::string& configured, std::string& error);
     using Presets = std::vector<std::pair<std::string, std::filesystem::path>>;
     std::unique_ptr<tasks::Latest<Presets>> scan = std::make_unique<tasks::Latest<Presets>>();
     std::optional<std::string> directory;
@@ -110,7 +111,7 @@ inline auto roleRowUI() {
 }
 
 inline auto preprocessRowUI() {
-    return row("swPreRow"_id).children(
+    return row("swPreFields"_id).children(
         label("swPreLabel"_id, "预处理"),
         checkBox("swUvr"_id),
         checkBox("swDenoise"_id),
@@ -121,13 +122,11 @@ inline auto preprocessConfigRowUI() {
     return row("swPreCfgRow"_id).children(
         label("swUvrPresetLabel"_id, "UVR 预设"),
         widget<UvrPicker>(),
-        label("swDeviceLabel"_id, "设备"),
-        widget<Choice<"swDevice">>(),
         spacer("swPreCfgGrow"_id));
 }
 
 inline auto playRowUI() {
-    return row("swPlayRow"_id).children(
+    return row("swPlayFields"_id).children(
         button("swSettings"_id, ""),
         button("swPlay"_id, "播放区间"),
         button("swStop"_id, "停止"),
@@ -187,9 +186,9 @@ inline auto edgeRowUI(auto id, const char* caption, const char* setHead) {
 }
 
 struct PlaybackControls {
-    decltype(Mk::ui::part(playRowUI())) root{playRowUI()};
-    mk::ChromeSlot chromeSlot{};
-    decltype(auto) operator[](auto key) & { return root[key]; }
+    Mk::View<PlaybackControls> ui;
+    auto layout() { return playRowUI(); }
+    void connect(SliceWorkbenchPage& page);
     bool playing = false;
     double play_start = 0., play_duration = 0.;
 	int speed_index = 2;     // 0.5 / 0.75 / 1 / 1.25 / 1.5 / 2
@@ -203,26 +202,26 @@ struct PlaybackControls {
 };
 
 struct Preprocessing {
-    decltype(Mk::ui::part(preprocessRowUI())) root{preprocessRowUI()};
-    mk::ChromeSlot chromeSlot{};
-    decltype(auto) operator[](auto key) & { return root[key]; }
+    Mk::View<Preprocessing> ui;
+    auto layout() { return preprocessRowUI(); }
+    void init();
     bool use_uvr = false, use_denoise = false;
     bool running = false;
     std::string media, text_path;
     std::unique_ptr<tasks::Latest<std::string>> job = std::make_unique<tasks::Latest<std::string>>();
 };
 
-inline auto controlsUI() {
+inline auto controlsUI(SliceWorkbenchPage& page) {
     return column("swControls"_id).children(
         customWidget("swTitle"_id, [] { return SectionTitle{}; }),
-        customWidget("swRaw"_id, [] { return PathRow{}; }),
-        customWidget("swOutput"_id, [] { return PathRow{}; }),
+        customWidget("swRaw"_id, [] { return LocalPath{}; }),
+        customWidget("swOutput"_id, [] { return LocalPath{}; }),
         roleRowUI(),
-        customWidget("swPreRow"_id, [] { return Preprocessing{}; }),
+        component("swPreRow"_id, Preprocessing{}),
         preprocessConfigRowUI(),
-        customWidget("swDenoiseWeight"_id, [] { return PathRow{}; }),
+        customWidget("swDenoiseWeight"_id, [] { return LocalPath{}; }),
         widget<SliceTimeline>(),
-        customWidget("swPlayRow"_id, [] { return PlaybackControls{}; }),
+        component("swPlayRow"_id, PlaybackControls{}).connect(page),
         edgeRowUI("swFirst"_id, "起点 (ms)", "播放头设为起点"),
         edgeRowUI("swLast"_id, "终点 (ms)", "播放头设为终点"),
         editRowUI(),
@@ -232,24 +231,23 @@ inline auto controlsUI() {
         textWrapped("swStatus"_id));
 }
 
-inline auto bodyUI() {
-    return card("swCard"_id).child(controlsUI());
+inline auto bodyUI(SliceWorkbenchPage& page) {
+    return card("swCard"_id).child(controlsUI(page));
 }
 
+// Scroll 按子项的 hint 设置滚动范围。内容较少时让时间轴和列表占满视口。
 struct Sheet {
-    decltype(Mk::ui::part(bodyUI())) root{bodyUI()};
-    float minimum_height = 0.f;
+    explicit Sheet(SliceWorkbenchPage& page) : root(bodyUI(page)) {}
+    decltype(Mk::ui::part(bodyUI(std::declval<SliceWorkbenchPage&>()))) root;
     mk::ChromeSlot chromeSlot{};
     mk::Size hint(const mk::Size& available) const {
-        return {available.w, std::max(available.h, minimum_height)};
+        return {available.w, std::max(available.h, mk::hintOf(root, available).h)};
     }
-    mk::Policy policy() const { return {}; }
     decltype(auto) operator[](auto key) & { return root[key]; }
-    void draw(const Rect& bounds) { mk::layout(root, bounds); }
 };
 
-inline auto layout() {
-    return scroll("swScroll"_id, customWidget("swSheet"_id, [] { return Sheet{}; }));
+inline auto layout(SliceWorkbenchPage& page) {
+    return scroll("swScroll"_id, customWidget("swSheet"_id, [&page] { return Sheet{page}; }));
 }
 
 } // namespace slice_workbench_ui
@@ -264,7 +262,7 @@ struct SliceWorkbenchPage {
 
     SliceWorkbenchPage(WorkspaceSettings& prefs, VoiceCatalog& voices, DialogService& files, const WindowAppearance& native)
         : workshop{prefs, voices}, dialogs(files), appearance(native) {}
-    void notify(const auto& signal) { workshop.notify(signal); }
+    void notify(const auto& signal);
     void poll(bool) { if (workshop.slice.running) workshop.poll_slicing(); }
     decltype(auto) operator[](auto key) & { return root[key]; }
 
@@ -353,7 +351,7 @@ struct SliceWorkbenchPage {
     bool preparing_analysis = false;
     std::uint64_t analysis_generation = 0;
 
-	decltype(Mk::ui::part(slice_workbench_ui::layout())) root{slice_workbench_ui::layout()};
+	decltype(Mk::ui::part(slice_workbench_ui::layout(std::declval<SliceWorkbenchPage&>()))) root{slice_workbench_ui::layout(*this)};
     Mk::wg2::ChromeSlot chromeSlot{};
     auto& fields() { return root["swSheet"_id]["swControls"_id]; }
     auto& axis() { return fields()["swTimeline"_id]; }
@@ -364,7 +362,8 @@ struct SliceWorkbenchPage {
     auto& playback() { return fields()["swPlayRow"_id]; }
     auto& preprocessing() { return fields()["swPreRow"_id]; }
 
-	void init();
+	Mk::EventSubscription ready;
+    void init(Mk::EventBus& events);
     void load_defaults();
     void update();
 	void draw(const Rect& rect);
@@ -372,6 +371,7 @@ struct SliceWorkbenchPage {
 
 private:
     friend class StartupHooks;
+    friend struct slice_workbench_ui::PlaybackControls;
     friend struct SliceTimeline;
     friend struct IntervalList;
     friend struct ScriptList;
@@ -389,7 +389,6 @@ private:
 	void start_alignment();
 	void start_preprocess(const std::string& media, const std::string& text_path);
 	void poll_preprocess();
-	void refresh_uvr_presets();
 	void poll_asr();
 	void import_result();
 	void accept_analysis(std::vector<SliceCut> cuts, std::vector<std::string> excluded);
@@ -413,6 +412,20 @@ private:
 	void select_cut(int index, bool center_texts);
 
 };
+
+inline void SliceWorkbenchPage::notify(const auto& signal) {
+    workshop.notify(signal);
+    roles().scan->set_completion_signal(signal);
+    presets().scan->set_completion_signal(signal);
+    playback().preview_job->set_completion_signal(signal);
+    preprocessing().job->set_completion_signal(signal);
+    script_job.set_completion_signal(signal);
+    prepare_job.set_completion_signal(signal);
+    asr_job.set_completion_signal(signal);
+    decode_job.set_completion_signal(signal);
+    import_job.set_completion_signal(signal);
+    export_job.set_completion_signal(signal);
+}
 
 } // namespace voc::ui
 

@@ -78,12 +78,12 @@ void FactoryPage::connect(WorkspaceSettings& prefs, VoiceCatalog& voices, Dialog
 		setSizeOverrides(col["factoryVoices"_id], {.fixedHEm = 3.15f});
 
 		auto& raw = col["factoryRaw"_id];
-		raw.label = "素材目录（每个角色一个子文件夹）";
-		raw.valueFn = [&a] {
+		field_ui::configure(raw, "素材目录（每个角色一个子文件夹）");
+		field_ui::value(raw).valueFn = [&a] {
 			const std::string& dir = a.settings.cfg.raw_dir;
 			return dir.empty() ? std::string("（未设置）") : dir;
 		};
-		raw.onBrowse = [&dialogs, &a] {
+		field_ui::browse(raw).onClick = [&dialogs, &a] {
 			dialogs.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.settings.cfg.raw_dir = path;
@@ -91,15 +91,15 @@ void FactoryPage::connect(WorkspaceSettings& prefs, VoiceCatalog& voices, Dialog
 				a.settings.feedback.toast("素材目录已更新");
 			}, "选择素材目录");
 		};
-		raw.showOpen = false;
+		mk::setVisible(field_ui::open(raw), false);
 
 		auto& voices = col["factoryVoices"_id];
-		voices.label = "输出音色库";
-		voices.valueFn = [&a] {
+		field_ui::configure(voices, "输出音色库");
+		field_ui::value(voices).valueFn = [&a] {
 			const std::string& dir = a.settings.cfg.voices_dir;
 			return dir.empty() ? std::string("（未设置）") : dir;
 		};
-		voices.onBrowse = [&dialogs, &a] {
+		field_ui::browse(voices).onClick = [&dialogs, &a] {
 			dialogs.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
 				a.settings.cfg.voices_dir = path;
@@ -108,7 +108,7 @@ void FactoryPage::connect(WorkspaceSettings& prefs, VoiceCatalog& voices, Dialog
 				a.settings.feedback.toast("输出音色库已更新");
 			}, "选择输出目录");
 		};
-		voices.showOpen = false;
+		mk::setVisible(field_ui::open(voices), false);
 
 		// 切片预设（与 设置 → 声音切片 共用同一套参数）
 		auto& presetRow = col["factoryPresetRow"_id];
@@ -156,12 +156,12 @@ void FactoryPage::refresh() {
 	// —— 左：路径行按钮 / 预设高亮 / 操作按钮 ——
 	{
 		auto& presetRow = params["factoryPresetRow"_id];
-		apply_button_style(presetRow["factorySliceQuick"_id],
-			style_toggle(p, fs, config.slice_preset == "quick"), fs);
-		apply_button_style(presetRow["factorySliceStd"_id],
-			style_toggle(p, fs, config.slice_preset == "standard"), fs);
-		apply_button_style(presetRow["factorySliceHigh"_id],
-			style_toggle(p, fs, config.slice_preset == "high"), fs);
+		mk::setStyle(presetRow["factorySliceQuick"_id],
+			style_toggle(p, fs, config.slice_preset == "quick"));
+		mk::setStyle(presetRow["factorySliceStd"_id],
+			style_toggle(p, fs, config.slice_preset == "standard"));
+		mk::setStyle(presetRow["factorySliceHigh"_id],
+			style_toggle(p, fs, config.slice_preset == "high"));
 
 		auto& presetHint = params["factoryPresetHint"_id];
 		presetHint.text = std::string("当前：")
@@ -178,7 +178,7 @@ void FactoryPage::refresh() {
 		{
 			auto s = style_primary(p, fs);
 			s.padding = Vec2{fs * 1.05f, fs * .44f};
-			apply_button_style(run, s, fs);
+			mk::setStyle(run, s);
 		}
 
 		auto& cancel = actions["factoryCancel"_id];
@@ -193,11 +193,11 @@ void FactoryPage::refresh() {
 			s.active = Vec4{p.danger.x, p.danger.y, p.danger.z, 0.30f};
 			s.border = Vec4{p.danger.x, p.danger.y, p.danger.z, 0.42f};
 			s.text = p.danger;
-			apply_button_style(cancel, s, fs);
+			mk::setStyle(cancel, s);
 		}
 
 		auto& open = actions["factoryOpen"_id];
-		apply_button_style(open, soft_button_style(fs, p.hover, rgba(p.text_muted)), fs);
+		mk::setStyle(open, soft_button_style(fs, p.hover, rgba(p.text_muted)));
 	}
 }
 

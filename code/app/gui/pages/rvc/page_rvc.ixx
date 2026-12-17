@@ -18,17 +18,17 @@ export extern "C++" {
 
 namespace voc::ui {
 
-struct ConversionInput : PathRow {
+struct ConversionInput : PathField<> {
     RvcConversion::Source single, batch;
     bool batch_mode = false;
     auto& active() { return batch_mode ? batch : single; }
 };
 
-struct SeparationInput : PathRow {
+struct SeparationInput : LocalPath {
     std::vector<std::string> files;
 };
 
-struct SeparationModels : PathRow {
+struct SeparationModels : LocalPath {
     tasks::Latest<std::string> scan;
     std::string uvr, rvc;
     bool scanning = false;
@@ -215,15 +215,15 @@ inline auto convertColUI() {
         customWidget("rvcParamsTitle"_id, [] { return SectionTitle{}; }),
         spacer("rvcHeadGap"_id),
         modelMenuUI(),
-        customWidget("rvcModel"_id, [] { return PathRow{}; }),
+        field_ui::pathUI("rvcModel"_id),
         convertModeUI(),
         customWidget("rvcInput"_id, [] { return ConversionInput{}; }),
         checkBox("rvcRecursive"_id),
         checkBox("rvcOverwrite"_id),
         button("rvcPickDir"_id, "选择输入目录（批量转换）"),
         batchOutputUI(),
-        customWidget("rvcRoot"_id, [] { return PathRow{}; }),
-        customWidget("rvcIndex"_id, [] { return PathRow{}; }),
+        field_ui::pathUI("rvcRoot"_id),
+        field_ui::pathUI("rvcIndex"_id),
         pitchHeadUI(),
         inputInt("rvcPitch"_id),
         f0HeadUI(),
@@ -315,8 +315,8 @@ inline auto toolInfoActionsUI() {
 
 inline auto mergeToolBodyUI() {
     return column("rvcMergeToolBody"_id).children(
-        customWidget("rvcToolA"_id, [] { return PathRow{}; }),
-        customWidget("rvcToolB"_id, [] { return PathRow{}; }),
+        customWidget("rvcToolA"_id, [] { return LocalPath{}; }),
+        customWidget("rvcToolB"_id, [] { return LocalPath{}; }),
         alphaHeadUI(),
         sliderF("rvcToolAlpha"_id),
         mergeSrHeadUI(),
@@ -334,7 +334,7 @@ inline auto mergeToolBodyUI() {
 
 inline auto extractToolBodyUI() {
     return column("rvcExtractToolBody"_id).children(
-        customWidget("rvcToolExtractModel"_id, [] { return PathRow{}; }),
+        customWidget("rvcToolExtractModel"_id, [] { return LocalPath{}; }),
         extractSrHeadUI(),
         combo("rvcToolSr"_id),
         extractF0HeadUI(),
@@ -398,10 +398,10 @@ inline auto separationColUI() {
             widget<SeparationPreset>()),
         label("rvcSepModelInfo"_id, ""),
         customWidget("rvcSepModels"_id, [] { return SeparationModels{}; }),
-        customWidget("rvcSepWeights"_id, [] { return PathRow{}; }),
-        customWidget("rvcSepYaml"_id, [] { return PathRow{}; }),
-        customWidget("rvcSepPrimary"_id, [] { return PathRow{}; }),
-        customWidget("rvcSepSecondary"_id, [] { return PathRow{}; }),
+        customWidget("rvcSepWeights"_id, [] { return LocalPath{}; }),
+        customWidget("rvcSepYaml"_id, [] { return LocalPath{}; }),
+        customWidget("rvcSepPrimary"_id, [] { return LocalPath{}; }),
+        customWidget("rvcSepSecondary"_id, [] { return LocalPath{}; }),
         row("rvcSepDeviceRow"_id).children(
             label("caption"_id, ""),
             combo("rvcSepDevice"_id)),
@@ -437,26 +437,34 @@ inline auto separationUI() {
 } // namespace rvc_ui
 
 struct ConversionPanel {
-    RvcConversion conversion;
+    ConversionPanel(WorkspaceSettings& prefs, OutputHistory& history, DialogService& dialogs)
+        : conversion(std::make_unique<RvcConversion>(prefs, history)), files(dialogs) {}
+    std::unique_ptr<RvcConversion> conversion;
     DialogService& files;
+    Mk::EventSubscription ready;
     mk::Motion progress;
-    decltype(Mk::ui::part(rvc_ui::conversionUI())) root{rvc_ui::conversionUI()};
-    mk::ChromeSlot chromeSlot{};
+    Mk::View<ConversionPanel> ui;
+    auto layout() { return rvc_ui::conversionUI(); }
     void init();
     void load_defaults();
     void refresh(float fs);
-    auto& form() { return root["rvcConvertTabWrap"_id]["rvcConvertScroll"_id]["rvcConvertCol"_id]; }
-    auto& input() { return form()["rvcInput"_id]; }
+    auto& form();
+    ConversionInput& input();
     void switch_conversion_mode(bool batch);
 };
 
 struct ModelToolsPanel {
     WorkspaceSettings& settings;
     DialogService& files;
-    RvcModelToolController controller{settings.log, settings.feedback};
+    std::unique_ptr<RvcModelToolController> controller;
+    ModelToolsPanel(WorkspaceSettings& prefs, DialogService& dialogs)
+        : settings(prefs), files(dialogs),
+          controller(std::make_unique<RvcModelToolController>(prefs.log, prefs.feedback)) {}
+    ModelToolsPanel(ModelToolsPanel&&) = default;
     mk::Motion progress;
     struct ExtractLogOptions { int sample_rate_index, f0_index, version_index; };
-    tasks::Latest<std::optional<ExtractLogOptions>> hints;
+    using Hints = tasks::Latest<std::optional<ExtractLogOptions>>;
+    std::unique_ptr<Hints> hints = std::make_unique<Hints>();
     bool reading = false;
 	float tool_alpha_ = 0.5f;
 	bool tool_force_ = false;
@@ -468,28 +476,26 @@ struct ModelToolsPanel {
 	int tool_merge_f0_index_ = 0;
 	int tool_merge_version_index_ = 0;
 
-	// extract-small 的 info / no-half（官方 process_ckpt extract_small_model）
-
 	bool tool_extract_no_half_ = false;
 
-    decltype(Mk::ui::part(rvc_ui::toolsUI())) root{rvc_ui::toolsUI()};
-    mk::ChromeSlot chromeSlot{};
+    Mk::View<ModelToolsPanel> ui;
+    auto layout() { return rvc_ui::toolsUI(); }
     void init();
     void refresh(float fs);
-    auto& form() { return root["rvcToolTabWrap"_id]["rvcToolScroll"_id]["rvcToolCol"_id]; }
-    auto& merge_form() { return form()["rvcMergeGroup"_id]["rvcMergeToolBody"_id]; }
-    auto& extract_form() { return form()["rvcExtractGroup"_id]["rvcExtractToolBody"_id]; }
-    auto& info_form() { return form()["rvcInfoGroup"_id]["rvcInfoToolBody"_id]; }
-    ~ModelToolsPanel() { if (controller.rvc_tool.active()) controller.cancel_rvc_model_tool(); }
+    auto& form();
+    auto& merge_form();
+    auto& extract_form();
+    auto& info_form();
+    ~ModelToolsPanel() { if (controller && controller->rvc_tool.active()) controller->cancel_rvc_model_tool(); }
 };
 
 struct SeparationPanel {
     WorkspaceSettings& settings;
     DialogService& files;
-    SeparationJob job;
+    std::unique_ptr<SeparationJob> job = std::make_unique<SeparationJob>();
     int separation_device_ = 0, separation_format_ = 1, separation_bitrate_ = 320;
-    decltype(Mk::ui::part(rvc_ui::separationUI())) root{rvc_ui::separationUI()};
-    mk::ChromeSlot chromeSlot{};
+    Mk::View<SeparationPanel> ui;
+    auto layout() { return rvc_ui::separationUI(); }
     void init();
     void refresh(float fs);
     void start();
@@ -497,13 +503,20 @@ struct SeparationPanel {
 
 struct RvcFaq {
     WorkspaceSettings& settings;
-    tasks::Latest<std::string> read;
+    std::unique_ptr<tasks::Latest<std::string>> read = std::make_unique<tasks::Latest<std::string>>();
     std::optional<std::string> directory;
-    decltype(Mk::ui::part(rvc_ui::faqTabUI())) root{rvc_ui::faqTabUI()};
-    mk::ChromeSlot chromeSlot{};
+    Mk::View<RvcFaq> ui;
+    auto layout() { return rvc_ui::faqTabUI(); }
     static std::string faq_text(const std::string& root);
     void refresh();
 };
+
+inline auto& ConversionPanel::form() { return ui.find("rvcConvertCol"_id); }
+inline ConversionInput& ConversionPanel::input() { return form()["rvcInput"_id]; }
+inline auto& ModelToolsPanel::form() { return ui.find("rvcToolCol"_id); }
+inline auto& ModelToolsPanel::merge_form() { return ui.find("rvcMergeToolBody"_id); }
+inline auto& ModelToolsPanel::extract_form() { return ui.find("rvcExtractToolBody"_id); }
+inline auto& ModelToolsPanel::info_form() { return ui.find("rvcInfoToolBody"_id); }
 
 struct RvcPage {
     static constexpr int destination = screen::Conversion;
@@ -512,23 +525,22 @@ struct RvcPage {
     DialogService& files;
     int tab_index = 0;
     Mk::View<RvcPage> ui;
-    Mk::EventSubscription ready;
     auto layout() {
         using namespace Mk::ui;
         return row("rvcRoot"_id).margin(0).children(Mk::ui::card("rvcParamsCard"_id).child(
             column("rvcParamsBody"_id).margin(0).children(
-                customWidget("rvcTabConvert"_id, [this] { return ConversionPanel{{prefs, history}, files}; }),
-                customWidget("rvcTabTools"_id, [this] { return ModelToolsPanel{prefs, files}; }),
-                customWidget("rvcTabSep"_id, [this] { return SeparationPanel{prefs, files}; }),
-                customWidget("rvcTabFaq"_id, [this] { return RvcFaq{prefs}; }))));
+                component("rvcTabConvert"_id, ConversionPanel{prefs, history, files}),
+                component("rvcTabTools"_id, ModelToolsPanel{prefs, files}),
+                component("rvcTabSep"_id, SeparationPanel{prefs, files}),
+                component("rvcTabFaq"_id, RvcFaq{prefs}))));
     }
     void init();
     void refresh();
     PageStatus status();
     Monitor monitor() const;
     ConversionInput& input() const { return ui.find("rvcTabConvert"_id).input(); }
-    RvcConversion& conversion() const { return ui.find("rvcTabConvert"_id).conversion; }
-    RvcModelToolController& tools() const { return ui.find("rvcTabTools"_id).controller; }
+    RvcConversion& conversion() const { return *ui.find("rvcTabConvert"_id).conversion; }
+    RvcModelToolController& tools() const { return *ui.find("rvcTabTools"_id).controller; }
     void notify(const auto& signal);
     void poll(bool completed) {
         if (completed || conversion().rvc.running) conversion().poll_rvc();
@@ -542,7 +554,9 @@ inline void RvcPage::notify(const auto& signal) {
     auto& form = ui.find("rvcTabConvert"_id).form();
     form["rvcSpeaker"_id].read.set_completion_signal(signal);
     form["rvcModelMenu"_id]["rvcModelPreset"_id].scan.set_completion_signal(signal);
-    ui.find("rvcTabFaq"_id).read.set_completion_signal(signal);
+    ui.find("rvcTabFaq"_id).read->set_completion_signal(signal);
+    ui.find("rvcTabTools"_id).hints->set_completion_signal(signal);
+    ui.find("rvcTabSep"_id).ui.find("rvcSepModels"_id).scan.set_completion_signal(signal);
 }
 } // namespace voc::ui
 }

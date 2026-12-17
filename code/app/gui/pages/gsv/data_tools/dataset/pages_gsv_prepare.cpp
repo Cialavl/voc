@@ -27,11 +27,10 @@ void GsvPreparePanel::connect(DialogService& dialogs) {
     form["title"_id].subtitle = gsv_caption("从标注清单生成音素、BERT、HuBERT、32 kHz 音频和语义 token。");
     auto& input = form["input"_id];
     input.file(dialogs, gsv_caption("输入标注清单", "标注文件路径 (含文件后缀 *.list)"), "*.list");
-    input.openLabel = gsv_caption("用最近");
+    field_ui::reset(input).label = gsv_caption("用最近");
     auto& root = form["audioRoot"_id];
     root.folder(dialogs, app.log, app.feedback, gsv_caption("音频根目录（可选）"), false);
-    root.openLabel = gsv_caption("清空");
-    root.onOpen = [&root] { root.override_path.reset(); };
+    root.allow_clear(gsv_caption("清空"));
     auto& output = form["output"_id];
     output.folder(dialogs, app.log, app.feedback, gsv_caption("实验输出根目录"));
     output.defaultPath = [this] { return path_join(prefs_.cfg.root, "training/gsv/datasets"); };
@@ -61,14 +60,18 @@ void GsvPreparePanel::connect(DialogService& dialogs) {
     actions["run"_id].onClick([this] { start(); });
     actions["cancel"_id].onClick([this] { cancel(); });
     auto& dataset = form["dataset"_id];
-    dataset.label = gsv_caption("已发布的训练数据集");
-    dataset.showBrowse = false;
-    dataset.valueFn = [this] { return latest_dataset(); };
-    dataset.onOpen = [this] { open_path(prefs_.log, prefs_.feedback, latest_dataset()); };
+    field_ui::configure(dataset, gsv_caption("已发布的训练数据集"));
+    mk::setVisible(field_ui::browse(dataset), false);
+    field_ui::open(dataset).onClick = [this] { open_path(prefs_.log, prefs_.feedback, latest_dataset()); };
 }
 
-std::string GsvPreparePanel::latest_dataset() {
-    return job_->snapshot().dataset;
+const std::string& GsvPreparePanel::latest_dataset() const {
+    return field_ui::value(ui["prepareScroll"_id]["prepareForm"_id]["dataset"_id]).text.get();
+}
+
+void GsvPreparePanel::collect() {
+    if (auto path = job_->take_output(); !path.empty())
+        field_ui::value(ui["prepareScroll"_id]["prepareForm"_id]["dataset"_id]).text = std::move(path);
 }
 
 void GsvPreparePanel::start() {
@@ -94,7 +97,7 @@ void GsvPreparePanel::start() {
 
 void GsvPreparePanel::cancel() { job_->cancel(); }
 
-void GsvPreparePanel::refresh(const Rect& rect, const std::string& suggested_manifest) {
+void GsvPreparePanel::refresh(const Rect& rect) {
     const auto state = job_->snapshot();
     if (state.running) requestFrame();
     const float fs = metrics::fontSize();
@@ -105,9 +108,7 @@ void GsvPreparePanel::refresh(const Rect& rect, const std::string& suggested_man
     scroll.padding = {fs * 0.6f, fs * 0.4f};
     auto& form = scroll["prepareForm"_id];
     form.spacing = fs * 0.45f;
-    if (!state.running) form["input"_id].follow(suggested_manifest);
     const auto input = form["input"_id].path();
-    form["audioRoot"_id].showOpen = !form["audioRoot"_id].path().empty();
     auto& experiment = form["experiment"_id];
     experiment["name"_id].placeholder = input.empty() ? gsv_caption("默认使用清单名称") : path_stem(input);
     setEnabled(form["input"_id], !state.running);
@@ -131,7 +132,7 @@ void GsvPreparePanel::refresh(const Rect& rect, const std::string& suggested_man
     std::string message = state.running && state.cancelling ? gsv_caption("正在取消") : state.message;
     if (!state.last_error.empty()) message += "\n" + state.last_error;
     status.text = std::move(message);
-    setVisible(form["dataset"_id], !state.dataset.empty());
+    setVisible(form["dataset"_id], !latest_dataset().empty());
 }
 
 } // namespace voc::ui

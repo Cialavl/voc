@@ -134,7 +134,7 @@ inline auto speakerNavUI() {
 }
 
 inline auto speakerEditorUI() {
-    return column("trainSpeakerEditor"_id).children(
+    return column("trainSpeakerFields"_id).children(
         label("trainSpeakerPosition"_id, ""),
         speakerPathRowUI(),
         inputTextString("trainSpeakerName"_id),
@@ -188,32 +188,32 @@ inline auto actionsUI() {
 }
 
 struct SpeakerEditor {
-    decltype(Mk::ui::part(speakerEditorUI())) root{speakerEditorUI()};
-    mk::ChromeSlot chromeSlot{};
-    SpeakerManifestJob manifest;
+    Mk::View<SpeakerEditor> ui;
+    auto layout() { return speakerEditorUI(); }
+    std::unique_ptr<SpeakerManifestJob> manifest = std::make_unique<SpeakerManifestJob>();
 	std::vector<SpeakerRowDraft> speaker_rows_ = std::vector<SpeakerRowDraft>(2);
 	std::size_t speaker_row_ = 0;
 	std::string speaker_source_;
-	std::string speaker_status_;
+    void select_row(std::size_t index);
 
     void connect(DialogService& files);
     void refresh(float fs, RvcTraining& training, DialogService& files);
     void save();
 };
 
-inline auto paramsColUI() {
+inline auto paramsColUI(DialogService& files) {
     return column("trainParamsCol"_id).children(
         customWidget("trainParamsTitle"_id, [] { return SectionTitle{}; }),
-        customWidget("trainMedia"_id, [] { return PathRow{}; }),
+        field_ui::pathUI("trainMedia"_id),
         mediaDirRowUI(),
         datasetModeHeadUI(),
         widget<Choice<"trainDatasetMode">>(),
         sliderInt("trainSingleSpeakerId"_id),
-        customWidget("trainDataset"_id, [] { return PathRow{}; }),
-        customWidget("trainSpeakerEditor"_id, [] { return SpeakerEditor{}; }),
-        customWidget("trainOutput"_id, [] { return PathRow{}; }),
-        customWidget("trainBase"_id, [] { return PathRow{}; }),
-        customWidget("trainDiscriminatorBase"_id, [] { return PathRow{}; }),
+        field_ui::pathUI("trainDataset"_id),
+        component("trainSpeakerEditor"_id, SpeakerEditor{}).connect(files),
+        field_ui::pathUI("trainOutput"_id),
+        field_ui::pathUI("trainBase"_id),
+        field_ui::pathUI("trainDiscriminatorBase"_id),
         label("trainBaseInfo"_id, ""),
         epochHeadUI(),
         sliderInt("trainEpochs"_id),
@@ -253,12 +253,12 @@ inline auto paramsColUI() {
         spacer("trainFill"_id));
 }
 
-inline auto paramsBodyUI() {
-    return column("trainParamsBody"_id).children(scroll("trainParamsScroll"_id, paramsColUI()), actionsUI());
+inline auto paramsBodyUI(DialogService& files) {
+    return column("trainParamsBody"_id).children(scroll("trainParamsScroll"_id, paramsColUI(files)), actionsUI());
 }
 
-inline auto layout() {
-    return row("trainRoot"_id).children(card("trainParamsCard"_id).child(paramsBodyUI()));
+inline auto layout(DialogService& files) {
+    return row("trainRoot"_id).children(card("trainParamsCard"_id).child(paramsBodyUI(files)));
 }
 
 } // namespace train_ui
@@ -272,10 +272,11 @@ struct TrainPage {
 	std::function<void()> onConversion;
     int stage_index = 0;
     Mk::View<TrainPage> ui;
-    auto layout() { return train_ui::layout(); }
-    void connect(WorkspaceSettings& prefs, DialogService& files);
+    auto layout() { return train_ui::layout(files_); }
+    explicit TrainPage(DialogService& files) : files_(files) {}
+    void connect(WorkspaceSettings& prefs);
     void refresh();
-    void notify(const auto& signal) { service_->notify(signal); }
+    void notify(const auto& signal);
     void poll(bool completed) {
         if (completed || service_->rvc_train.running) service_->poll_rvc_train();
     }
@@ -284,8 +285,13 @@ struct TrainPage {
 private:
     std::unique_ptr<RvcTraining> service_;
     mk::Motion progress_;
-    DialogService* files_{};
+    DialogService& files_;
 };
+
+inline void TrainPage::notify(const auto& signal) {
+    service_->notify(signal);
+    ui.find("trainSpeakerEditor"_id).manifest->notify(signal);
+}
 
 } // namespace voc::ui
 

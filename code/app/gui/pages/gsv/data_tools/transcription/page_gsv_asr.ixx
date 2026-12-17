@@ -2,6 +2,7 @@ export module voc.gui.pages.gsv.data_tools.transcription.page_gsv_asr;
 import std;
 export import voc.workflows.workspace;
 import mkui;
+import voc.tasks.tasks;
 import voc.gui.pages.gsv.gsv_i18n;
 export import voc.gui.components;
 export import voc.workflows.workshop.data_job;
@@ -20,7 +21,7 @@ inline auto backendOptionsUI() {
         label("backendLabel"_id, gsv_caption("引擎", "ASR 模型")),
         combo("backend"_id),
         label("sizeLabel"_id, gsv_caption("模型", "ASR 模型尺寸")),
-        combo("size"_id),
+        widget<Choice<"size">>(),
         label("precisionLabel"_id, gsv_caption("精度", "数据类型精度")),
         combo("precision"_id));
 }
@@ -41,18 +42,18 @@ inline auto actionsUI() {
 inline auto formUI() {
     return column("asrForm"_id).children(
         customWidget("title"_id, [] { return SectionTitle{}; }),
-        customWidget("input"_id, [] { return PathRow{}; }),
+        customWidget("input"_id, [] { return LocalPath{}; }),
         backendOptionsUI(),
-        customWidget("model"_id, [] { return PathRow{}; }),
-        customWidget("ct2Model"_id, [] { return PathRow{}; }),
-        customWidget("funasrModel"_id, [] { return PathRow{}; }),
-        customWidget("output"_id, [] { return PathRow{}; }),
+        customWidget("model"_id, [] { return LocalPath{}; }),
+        customWidget("ct2Model"_id, [] { return LocalPath{}; }),
+        customWidget("funasrModel"_id, [] { return LocalPath{}; }),
+        customWidget("output"_id, [] { return LocalPath{}; }),
         parametersUI(),
-        customWidget("vad"_id, [] { return PathRow{}; }),
+        customWidget("vad"_id, [] { return LocalPath{}; }),
         actionsUI(),
         progressBar("progress"_id),
         textWrapped("status"_id),
-        customWidget("manifest"_id, [] { return PathRow{}; }));
+        field_ui::pathUI("manifest"_id));
 }
 
 inline auto layout() {
@@ -67,7 +68,12 @@ struct GsvAsrPanel {
     auto layout() { return gsv_asr_ui::layout(); }
     void connect(DialogService& dialogs);
     void refresh(const Rect& rect);
-    std::string last_manifest() const;
+    const std::string& last_manifest() const;
+    void notify(const auto& signal) {
+        job_->notify(signal);
+        lookup_->set_completion_signal(signal);
+    }
+    void collect();
 
 private:
     voc::WorkspaceSettings& prefs_;
@@ -84,6 +90,9 @@ private:
 
     void start();
     void cancel();
+    std::unique_ptr<tasks::Latest<std::string>> lookup_ = std::make_unique<tasks::Latest<std::string>>();
+    std::string preset_path_;
+    void resolve_preset();
     std::string ct2_path() const;
 };
 
