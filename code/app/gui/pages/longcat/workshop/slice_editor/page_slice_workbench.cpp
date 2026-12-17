@@ -87,14 +87,11 @@ void SliceWorkbenchPage::init(Mk::EventBus& events) {
     root.border = false;
     root.padding = {0.f, 0.f};
     auto& controls = root["swSheet"_id]["swControls"_id];
-    auto& title = controls["swTitle"_id];
-    title.title = "语音切片工作台";
-    title.subtitle = "选择角色后自动读取素材里的 TXT，按空行分段。没有原文时可直接识别音频。";
+    field_ui::heading(controls["swTitle"_id], "语音切片工作台", "选择角色后自动读取素材里的 TXT，按空行分段。没有原文时可直接识别音频。");
 
     auto& raw = controls["swRaw"_id];
     field_ui::title(raw) = "原始素材目录";
-    field_ui::compact(raw, true);
-    mk::setVisible(field_ui::open(raw), false);
+    field_ui::compact(raw.ui.root(), true);
     field_ui::browse(raw).onClick = [this, &raw] {
         dialogs.pick_folder([this, &raw](const std::string& path) {
             if (path.empty() || path == raw.path()) return;
@@ -105,14 +102,13 @@ void SliceWorkbenchPage::init(Mk::EventBus& events) {
     };
 
     auto& output = controls["swOutput"_id];
-    field_ui::compact(output, true);
-    output.folder(dialogs, workshop.settings.log, workshop.settings.feedback, "输出目录", false);
+    field_ui::compact(output.ui.root(), true);
+    output.folder(dialogs, "输出目录");
 
     auto& role_row = controls["swRoleRow"_id];
     role_row["swRoleLabel"_id].textColor = mk::ColorSlot::TextDisabled;
     auto& role = role_row["swRole"_id];
     role.name = "##role";
-    role.selected = &role.index;
     role.onChange = [this, &role](int) {
         if (project.character == role.character()) return;
         clear_loaded_audio();
@@ -129,9 +125,8 @@ void SliceWorkbenchPage::init(Mk::EventBus& events) {
     pre_cfg["swUvrPresetLabel"_id].textColor = mk::ColorSlot::TextDisabled;
     auto& preset = pre_cfg["swUvrPreset"_id];
     preset.name = "##preset";
-    preset.selected = &presets().index;
     auto& denoise_row = controls["swDenoiseWeight"_id];
-    field_ui::compact(denoise_row, true);
+    field_ui::compact(denoise_row.ui.root(), true);
     denoise_row.file(dialogs, "降噪权重（FRCRN）", "*.bin");
     denoise_row.defaultPath = [this] { return workshop.settings.models.denoise; };
     field_ui::value(denoise_row).valueFn = [&denoise_row] {

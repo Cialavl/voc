@@ -39,9 +39,7 @@ auto& bind_slice_slider(Row& row, const char* title, T& value, T minimum, T maxi
 
 void GsvSlicePanel::connect(DialogService& dialogs) {
     auto& form = ui["sliceScroll"_id]["sliceForm"_id];
-	auto& title = form["sliceTitle"_id];
-	title.title = gsv_caption("音频切片", "语音切分");
-	title.subtitle = gsv_caption("按静音切分素材，输出 32 kHz 单声道 WAV。");
+	field_ui::heading(form["sliceTitle"_id], gsv_caption("音频切片", "语音切分"), gsv_caption("按静音切分素材，输出 32 kHz 单声道 WAV。"));
 	auto& input = form["sliceInput"_id];
 	const auto select_input = [&input](const std::string& path) { if (!path.empty()) input.override_path = path; };
 	field_ui::title(input) = gsv_caption("输入音频或目录", "音频自动切分输入路径，可文件可文件夹");
@@ -91,8 +89,8 @@ void GsvSlicePanel::refresh(const Rect& rect) {
 	form.spacing = fs * 0.45f;
 	const auto state = job_->snapshot();
 	if (state.running) requestFrame();
-	setEnabled(form["sliceInput"_id], !state.running);
-	setEnabled(form["sliceOutput"_id], !state.running);
+	setEnabled(form.at<mk::Id("sliceInput")>(), !state.running);
+	setEnabled(form.at<mk::Id("sliceOutput")>(), !state.running);
 	auto& actions = form["sliceActions"_id];
 	actions.spacing = fs * 0.6f;
 	setEnabled(actions["sliceRun"_id], !state.running && !form["sliceInput"_id].path().empty() && !form["sliceOutput"_id].path().empty());

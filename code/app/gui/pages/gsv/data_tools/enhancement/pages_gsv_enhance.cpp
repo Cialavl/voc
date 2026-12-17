@@ -46,13 +46,12 @@ void GsvEnhancePanel::connect(DialogService& dialogs) {
     auto& form = ui["enhanceScroll"_id]["enhanceForm"_id];
 	auto& input = form["input"_id];
 	field_ui::title(input) = gsv_caption("输入音频或目录", "音频自动切分输入路径，可文件可文件夹");
-	field_ui::open(input).label = gsv_caption("选目录");
 	field_ui::value(input).valueFn = [this, &input] {
 		const auto& paths = input.paths(uvr_);
 		if (paths.empty()) return std::string{};
 		return paths.size() == 1 ? paths.front() : gsv_format("已选择 {} 个文件", paths.size());
 	};
-	field_ui::open(input).onClick = [this, &dialogs, &input] {
+	input.ui["content"_id]["folder"_id].onClick = [this, &dialogs, &input] {
 		auto& paths = input.paths(uvr_);
 		dialogs.pick_folder([&paths](const std::string& chosen) { if (!chosen.empty()) paths = {chosen}; }, gsv_caption("选择输入目录"));
 	};
@@ -62,12 +61,11 @@ void GsvEnhancePanel::connect(DialogService& dialogs) {
 			gsv_caption("选择输入音频"), {{gsv_caption("音频文件"), "*.wav;*.wave;*.flac;*.mp3;*.m4a;*.aac;*.wma"}, {gsv_caption("所有文件"), "*.*"}});
 	};
 	auto& directory = form["modelsDirectory"_id];
-	directory.folder(dialogs, app.log, app.feedback, gsv_caption("UVR5 模型目录"), false);
+	directory.folder(dialogs, gsv_caption("UVR5 模型目录"));
 	directory.defaultPath = [&app] { return app.cfg.gsv_uvr.empty() ? app.models.automatic.gsv_uvr : app.cfg.gsv_uvr; };
 	auto& models = form["enhanceModels"_id];
 	auto& picker = models["preset"_id];
 	picker.name = "##uvrPreset";
-	picker.selected = &picker.index;
 	setStretch(picker, 1.0f);
 	models["refresh"_id].onClick([&picker] { picker.rescan = true; });
 	auto& weight = form["uvrWeight"_id];
@@ -224,17 +222,17 @@ void GsvEnhancePanel::refresh(const Rect& rect, bool uvr) {
 	const bool onnx = extension == ".onnx" || (selected && selected->directory);
 	const bool roformer = extension == ".ckpt";
 	if (!picker.submitted && !onnx && uvr_device_ == 2) uvr_device_ = 0;
-	setVisible(form["modelsDirectory"_id], uvr);
+	setVisible(form.at<mk::Id("modelsDirectory")>(), uvr);
 	setVisible(models, uvr);
-	setVisible(form["uvrWeight"_id], uvr && !selected);
-	setVisible(form["roformerConfig"_id], uvr && roformer);
-	setVisible(form["denoiseWeight"_id], !uvr);
+	setVisible(form.at<mk::Id("uvrWeight")>(), uvr && !selected);
+	setVisible(form.at<mk::Id("roformerConfig")>(), uvr && roformer);
+	setVisible(form.at<mk::Id("denoiseWeight")>(), !uvr);
 	auto& stems = form["enhanceStems"_id];
 	setVisible(stems, uvr);
 	setEnabled(stems, !state.running);
-	setVisible(form["vocalOutput"_id], uvr && write_vocal_);
-	setVisible(form["instrumentOutput"_id], uvr && write_instrument_);
-	setVisible(form["denoiseOutput"_id], !uvr);
+	setVisible(form.at<mk::Id("vocalOutput")>(), uvr && write_vocal_);
+	setVisible(form.at<mk::Id("instrumentOutput")>(), uvr && write_instrument_);
+	setVisible(form.at<mk::Id("denoiseOutput")>(), !uvr);
 	auto& parameters = form["enhanceParameters"_id];
 	auto& device = parameters["device"_id];
 	device.current = uvr ? &uvr_device_ : &denoise_device_;
@@ -249,14 +247,14 @@ void GsvEnhancePanel::refresh(const Rect& rect, bool uvr) {
 	setVisible(quality["aggression"_id], has_aggression);
 	setVisible(quality["bitrateLabel"_id], has_bitrate);
 	setVisible(quality["bitrate"_id], has_bitrate);
-	setEnabled(form["input"_id], !state.running);
-	setEnabled(form["modelsDirectory"_id], !state.running);
-	setEnabled(form["uvrWeight"_id], !state.running);
-	setEnabled(form["roformerConfig"_id], !state.running);
-	setEnabled(form["denoiseWeight"_id], !state.running);
-	setEnabled(form["vocalOutput"_id], !state.running);
-	setEnabled(form["instrumentOutput"_id], !state.running);
-	setEnabled(form["denoiseOutput"_id], !state.running);
+	setEnabled(form.at<mk::Id("input")>(), !state.running);
+	setEnabled(form.at<mk::Id("modelsDirectory")>(), !state.running);
+	setEnabled(form.at<mk::Id("uvrWeight")>(), !state.running);
+	setEnabled(form.at<mk::Id("roformerConfig")>(), !state.running);
+	setEnabled(form.at<mk::Id("denoiseWeight")>(), !state.running);
+	setEnabled(form.at<mk::Id("vocalOutput")>(), !state.running);
+	setEnabled(form.at<mk::Id("instrumentOutput")>(), !state.running);
+	setEnabled(form.at<mk::Id("denoiseOutput")>(), !state.running);
 	setEnabled(models, !state.running);
 	setEnabled(parameters, !state.running);
 	setEnabled(quality, !state.running);

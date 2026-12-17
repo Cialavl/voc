@@ -57,53 +57,11 @@ inline auto segmentsHeadUI() {
         label("trainSegmentsValue"_id, ""));
 }
 
-inline auto ganRowUI() {
-    return row("trainGanRow"_id).children(
-        label("trainGanLabel"_id, "判别器 GAN 微调（MPD/MSD）"),
-        spacer("trainGanGrow"_id),
-        button("trainGanToggle"_id, ""));
-}
-
-inline auto indexRowUI() {
-    return row("trainIndexRow"_id).children(
-        label("trainIndexLabel"_id, "训练后构建 faiss index"),
-        spacer("trainIndexGrow"_id),
-        button("trainIndexToggle"_id, ""));
-}
-
-inline auto hfRowUI() {
-    return row("trainHfRow"_id).children(
-        label("trainHfLabel"_id, "高频保持（冻结底模蒸馏）"),
-        spacer("trainHfGrow"_id),
-        button("trainHfToggle"_id, ""));
-}
-
-inline auto slicerRowUI() {
-    return row("trainSlicerRow"_id).children(
-        label("trainSlicerLabel"_id, "官方 Slicer2 + 每切片归一化"),
-        spacer("trainSlicerGrow"_id),
-        button("trainSlicerToggle"_id, ""));
-}
-
-inline auto resumeRowUI() {
-    return row("trainResumeRow"_id).children(
-        label("trainResumeLabel"_id, "断点续训（中断后自动从最近 epoch 继续）"),
-        spacer("trainResumeGrow"_id),
-        button("trainResumeToggle"_id, ""));
-}
-
-inline auto gradClipRowUI() {
-    return row("trainGradClipRow"_id).children(
-        label("trainGradClipLabel"_id, "梯度裁剪（官方口径：默认关，只统计 norm）"),
-        spacer("trainGradClipGrow"_id),
-        button("trainGradClipToggle"_id, ""));
-}
-
 inline auto ampRowUI() {
     return row("trainAmpRow"_id).children(
         label("trainAmpLabel"_id, "AMP（CUDA fp16 自动混合精度）"),
         spacer("trainAmpGrow"_id),
-        widget<Choice<"trainAmpMode">>());
+        combo("trainAmpMode"_id));
 }
 
 inline auto saveEveryHeadUI() {
@@ -152,13 +110,6 @@ inline auto ampInitHeadUI() {
         label("trainAmpInitValue"_id, ""));
 }
 
-inline auto cacheRowUI() {
-    return row("trainCacheRow"_id).children(
-        label("trainCacheLabel"_id, "GPU 数据缓存（数据集常驻显存，提速）"),
-        spacer("trainCacheGrow"_id),
-        button("trainCacheToggle"_id, ""));
-}
-
 inline auto cacheBudgetRowUI() {
     return row("trainCacheBudgetRow"_id).children(
         label("trainCacheBudgetLabel"_id, "GPU 数据缓存预算（MB，0=不限）"),
@@ -203,17 +154,17 @@ struct SpeakerEditor {
 
 inline auto paramsColUI(DialogService& files) {
     return column("trainParamsCol"_id).children(
-        customWidget("trainParamsTitle"_id, [] { return SectionTitle{}; }),
-        field_ui::pathUI("trainMedia"_id),
+        field_ui::headingUI("trainParamsTitle"_id),
+        field_ui::browseUI("trainMedia"_id),
         mediaDirRowUI(),
         datasetModeHeadUI(),
-        widget<Choice<"trainDatasetMode">>(),
+        combo("trainDatasetMode"_id),
         sliderInt("trainSingleSpeakerId"_id),
-        field_ui::pathUI("trainDataset"_id),
+        field_ui::browseUI("trainDataset"_id),
         component("trainSpeakerEditor"_id, SpeakerEditor{}).connect(files),
-        field_ui::pathUI("trainOutput"_id),
-        field_ui::pathUI("trainBase"_id),
-        field_ui::pathUI("trainDiscriminatorBase"_id),
+        field_ui::browseUI("trainOutput"_id),
+        field_ui::pathUI("trainBase"_id, button("reset"_id, "用默认"), button("browse"_id, "浏览")),
+        field_ui::pathUI("trainDiscriminatorBase"_id, button("reset"_id, "用默认"), button("browse"_id, "浏览")),
         label("trainBaseInfo"_id, ""),
         epochHeadUI(),
         sliderInt("trainEpochs"_id),
@@ -229,22 +180,22 @@ inline auto paramsColUI(DialogService& files) {
         sliderInt("trainMinutes"_id),
         segmentsHeadUI(),
         sliderInt("trainSegments"_id),
-        ganRowUI(),
-        indexRowUI(),
-        hfRowUI(),
-        slicerRowUI(),
-        resumeRowUI(),
-        gradClipRowUI(),
+        checkBox("trainGan"_id),
+        checkBox("trainIndex"_id),
+        checkBox("trainHf"_id),
+        checkBox("trainSlicer"_id),
+        checkBox("trainResume"_id),
+        checkBox("trainGradClip"_id),
         ampRowUI(),
         ampInitHeadUI(),
         sliderF("trainAmpInitScale"_id),
-        cacheRowUI(),
+        checkBox("trainCache"_id),
         cacheBudgetRowUI(),
         deviceHeadUI(),
-        widget<Choice<"trainDevice">>(),
+        combo("trainDevice"_id),
         textWrapped("trainDeviceInfo"_id),
         label("trainF0MethodLabel"_id, "训练音高提取"),
-        widget<Choice<"trainF0Method">>(),
+        combo("trainF0Method"_id),
         label("trainShardLabel"_id, "特征提取设备（按顺序分片）"),
         inputTextString("trainFeatureDevices"_id),
         inputTextString("trainPitchDevices"_id),
@@ -270,7 +221,6 @@ struct TrainPage {
 
 
 	std::function<void()> onConversion;
-    int stage_index = 0;
     Mk::View<TrainPage> ui;
     auto layout() { return train_ui::layout(files_); }
     explicit TrainPage(DialogService& files) : files_(files) {}
@@ -284,6 +234,7 @@ struct TrainPage {
 
 private:
     std::unique_ptr<RvcTraining> service_;
+    Mk::EventSubscription ready_;
     mk::Motion progress_;
     DialogService& files_;
 };

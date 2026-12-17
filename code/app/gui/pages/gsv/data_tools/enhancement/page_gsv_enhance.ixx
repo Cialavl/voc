@@ -12,7 +12,11 @@ export extern "C++" {
 
 namespace voc::ui {
 
-struct EnhancementInput : PathField<> {
+struct EnhancementInput {
+    Mk::View<EnhancementInput> ui;
+    auto layout() { using namespace Mk::ui; return field_ui::pathUI("path"_id, button("folder"_id, "选目录"), button("browse"_id, "浏览")); }
+    void init() { field_ui::configure(ui.root(), {}); }
+
     std::vector<std::string> separation, denoise;
     auto& paths(bool uvr) { return uvr ? separation : denoise; }
 };
@@ -24,7 +28,6 @@ struct EnhancementPresets : mk::SearchCombo<"preset"> {
     bool rescan = false;
     std::vector<gsv::train::UvrPreset> presets;
     std::string error;
-    int index = 0;
 
     void refresh(const std::string& directory, bool manual);
     void cancel();
@@ -72,16 +75,16 @@ inline auto actionsUI() {
 inline auto formUI() {
     return column("enhanceForm"_id).children(
         customWidget("title"_id, [] { return SectionTitle{}; }),
-        customWidget("input"_id, [] { return EnhancementInput{}; }),
-        customWidget("modelsDirectory"_id, [] { return LocalPath{}; }),
+        component("input"_id, EnhancementInput{}),
+        component("modelsDirectory"_id, LocalPath<>{}),
         modelsUI(),
-        customWidget("uvrWeight"_id, [] { return LocalPath{}; }),
-        customWidget("roformerConfig"_id, [] { return LocalPath{}; }),
-        customWidget("denoiseWeight"_id, [] { return LocalPath{}; }),
+        component("uvrWeight"_id, LocalPath<>{}),
+        component("roformerConfig"_id, LocalPath<>{}),
+        component("denoiseWeight"_id, LocalPath<>{}),
         stemsUI(),
-        customWidget("vocalOutput"_id, [] { return LocalPath{}; }),
-        customWidget("instrumentOutput"_id, [] { return LocalPath{}; }),
-        customWidget("denoiseOutput"_id, [] { return LocalPath{}; }),
+        component("vocalOutput"_id, LocalPath<true>{}),
+        component("instrumentOutput"_id, LocalPath<true>{}),
+        component("denoiseOutput"_id, LocalPath<true>{}),
         parametersUI(),
         qualityUI(),
         actionsUI(),

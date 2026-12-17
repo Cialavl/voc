@@ -228,18 +228,18 @@ void ConversionPanel::refresh(float fs) {
 	mk::setStyle(mode["rvcSingleMode"_id], batch_mode ? style_secondary(p, fs) : style_primary(p, fs));
 	mk::setStyle(mode["rvcBatchMode"_id], batch_mode ? style_primary(p, fs) : style_secondary(p, fs));
 	field_ui::title(cvt["rvcInput"_id]) = batch_mode ? "输入音频（可多选）" : "输入音频";
-	setEnabled(cvt["rvcInput"_id], !a.rvc.running);
+	setEnabled(cvt.at<mk::Id("rvcInput")>(), !a.rvc.running);
     setEnabled(cvt["rvcRoot"_id], !a.rvc.running);
     setEnabled(cvt["rvcModel"_id], !a.rvc.running);
     setEnabled(cvt["rvcIndex"_id], !a.rvc.running);
-    mk::setVisible(field_ui::open(cvt["rvcIndex"_id]), !a.settings.cfg.rvc_index.empty());
+    mk::setVisible(field_ui::reset(cvt["rvcIndex"_id]), !a.settings.cfg.rvc_index.empty());
 	setVisible(cvt["rvcRecursive"_id], batch_mode);
 	setVisible(cvt["rvcOverwrite"_id], batch_mode);
 	setVisible(cvt["rvcPickDir"_id], batch_mode);
 
 	// 路径与输入选项
 	{
-		setSizeOverrides(cvt["rvcInput"_id], {.fixedHEm = 3.15f});
+		setSizeOverrides(cvt.at<mk::Id("rvcInput")>(), {.fixedHEm = 3.15f});
 		setSizeOverrides(cvt["rvcRoot"_id], {.fixedHEm = 3.15f});
 		setSizeOverrides(cvt["rvcModel"_id], {.fixedHEm = 3.15f});
 		setSizeOverrides(cvt["rvcIndex"_id], {.fixedHEm = 3.15f});

@@ -104,8 +104,6 @@ void ModelToolsPanel::init() {
 	merge_group.defaultOpen = true;
 	extract_group.defaultOpen = true;
 	info_group.defaultOpen = false;
-	auto& title = tools["rvcToolTitle"_id];
-	title.title = "RVC 模型工具";
 	setStretch(tools["rvcToolFill"_id], 1.0f);
 	auto& extract_model = extract_body["rvcToolExtractModel"_id];
 	const auto select_extract_source = [this](const std::string& path) {
@@ -118,7 +116,6 @@ void ModelToolsPanel::init() {
 	auto& tool_a = merge_body["rvcToolA"_id];
 	field_ui::title(tool_a) = "模型 A（融合 / 提取 / 模型信息，.pth）";
 	field_ui::value(tool_a).valueFn = [&tool_a] { return tool_a.override_path.value_or("（未选择）"); };
-	mk::setVisible(field_ui::open(tool_a), false);
 	field_ui::browse(tool_a).onClick = [this, select_extract_source] {
 		files.pick_file(
 			[this, select_extract_source](const std::string& path) {
@@ -143,7 +140,6 @@ void ModelToolsPanel::init() {
 	auto& tool_b = merge_body["rvcToolB"_id];
 	field_ui::title(tool_b) = "模型 B（融合输入，可选，.pth）";
 	field_ui::value(tool_b).valueFn = [&tool_b] { return tool_b.override_path.value_or("（未选择）"); };
-	mk::setVisible(field_ui::open(tool_b), false);
 	field_ui::browse(tool_b).onClick = [this] {
 		files.pick_file(
 			[this](const std::string& path) {
@@ -229,7 +225,6 @@ void ModelToolsPanel::init() {
 		const auto value = extract_form()["rvcToolExtractModel"_id].path();
 		return value.empty() ? std::string("（未选择）") : value;
 	};
-	mk::setVisible(field_ui::open(extract_model), false);
 	field_ui::reset(extract_model).onClick = [&extract_model, select_extract_source] {
 		extract_model.override_path.reset();
 		if (const auto path = extract_model.path(); !path.empty()) select_extract_source(path);
@@ -385,14 +380,14 @@ void ModelToolsPanel::refresh(float fs) {
 		auto& tool_a = merge["rvcToolA"_id];
 		auto& tool_b = merge["rvcToolB"_id];
 		auto& extract_model = extract["rvcToolExtractModel"_id];
-		setSizeOverrides(tool_a, {.fixedHEm = 3.15f});
-		setSizeOverrides(tool_b, {.fixedHEm = 3.15f});
-		setSizeOverrides(extract_model, {.fixedHEm = 3.15f});
+		setSizeOverrides(tool_a.ui.root(), {.fixedHEm = 3.15f});
+		setSizeOverrides(tool_b.ui.root(), {.fixedHEm = 3.15f});
+		setSizeOverrides(extract_model.ui.root(), {.fixedHEm = 3.15f});
 
 		const bool tool_busy = controller->rvc_tool.running;
-        setEnabled(tool_a, !tool_busy);
-        setEnabled(tool_b, !tool_busy);
-        setEnabled(extract_model, !tool_busy);
+        setEnabled(tool_a.ui.root(), !tool_busy);
+        setEnabled(tool_b.ui.root(), !tool_busy);
+        setEnabled(extract_model.ui.root(), !tool_busy);
 		auto& tool_actions_row = body["rvcToolActions"_id];
 		style_action_row(tool_actions_row, fs);
 		auto& merge_run = tool_actions_row["rvcToolMergeRun"_id];

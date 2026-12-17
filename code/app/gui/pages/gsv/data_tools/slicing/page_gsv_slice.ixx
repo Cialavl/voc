@@ -26,9 +26,9 @@ inline auto actionsUI() {
 
 inline auto formUI() {
     return column("sliceForm"_id).children(
-        customWidget("sliceTitle"_id, [] { return SectionTitle{}; }),
-        customWidget("sliceInput"_id, [] { return LocalPath{}; }),
-        customWidget("sliceOutput"_id, [] { return LocalPath{}; }),
+        field_ui::headingUI("sliceTitle"_id),
+        component("sliceInput"_id, LocalPath<true>{}),
+        component("sliceOutput"_id, LocalPath<true>{}),
         row("threshold"_id).children(label("label"_id, ""), inputInt("value"_id)),
         row("minLength"_id).children(label("label"_id, ""), inputInt("value"_id)),
         row("minInterval"_id).children(label("label"_id, ""), inputInt("value"_id)),

@@ -16,7 +16,9 @@ export extern "C++" {
 
 namespace voc::ui {
 
-struct ReferenceAudioRow : PathField<> {
+struct ReferenceAudioRow {
+    decltype(Mk::ui::part(field_ui::browseUI(Mk::ui::IdTag<"path">{}))) root{field_ui::browseUI(Mk::ui::IdTag<"path">{})};
+    mk::ChromeSlot chromeSlot{};
     struct ReferenceCheck {
         std::string path;
         gsv::Status status;
@@ -30,7 +32,9 @@ struct ReferenceAudioRow : PathField<> {
     void connect(GsvSynthesis& a, DialogService& dialogs);
 };
 
-struct GsvModelRow : PathField<> {
+struct GsvModelRow {
+    decltype(Mk::ui::part(field_ui::browseUI(Mk::ui::IdTag<"path">{}))) root{field_ui::browseUI(Mk::ui::IdTag<"path">{})};
+    mk::ChromeSlot chromeSlot{};
     tasks::Latest<std::pair<std::string, std::string>> check;
     bool pending = false;
     void connect(GsvSynthesis& synthesis, DialogService& files);
@@ -40,7 +44,7 @@ struct GsvModelRow : PathField<> {
 struct WeightPicker : mk::SearchCombo<"gsvWeightPreset"> {
     tasks::Latest<std::vector<assets::WeightCandidate>> scan;
     std::vector<std::string> paths;
-    int index = 0, type = -1;
+    int type = -1;
     bool scanning = false, identifying = false;
     std::string project, directory, base;
     struct Checkpoint { std::string path, version; };
@@ -115,7 +119,7 @@ inline auto batchToggleRowUI() {
 inline auto cacheDitRowUI() {
     return row("gsvCacheDitRow"_id).children(
         label("gsvCacheDitLabel"_id, "cache-dit"),
-        widget<Choice<"gsvCacheDit">>());
+        combo("gsvCacheDit"_id));
 }
 
 inline auto cacheDitParamsRowUI() {
@@ -150,35 +154,35 @@ inline auto advancedUI() {
 inline auto modeRowUI() {
     return row("gsvModeRow"_id).children(
         label("gsvVersionLabel"_id, ""),
-        widget<Choice<"gsvVersion">>(),
+        combo("gsvVersion"_id),
         label("gsvDeviceLabel"_id, ""),
-        widget<Choice<"gsvDevice">>());
+        combo("gsvDevice"_id));
 }
 
 inline auto fp16RowUI() {
-    return row("gsvFp16Row"_id).children(label("gsvFp16Label"_id, ""), widget<Choice<"gsvFp16">>());
+    return row("gsvFp16Row"_id).children(label("gsvFp16Label"_id, ""), combo("gsvFp16"_id));
 }
 
 inline auto languageRowUI() {
     return row("gsvLanguageRow"_id).children(
         label("gsvLanguageLabel"_id, ""),
-        widget<Choice<"gsvLanguage">>(),
+        combo("gsvLanguage"_id),
         label("gsvRefLanguageLabel"_id, ""),
-        widget<Choice<"gsvRefLanguage">>());
+        combo("gsvRefLanguage"_id));
 }
 
 inline auto splitRowUI() {
     return row("gsvSplitRow"_id).children(
         label("gsvSplitLabel"_id, ""),
-        widget<Choice<"gsvSplit">>());
+        combo("gsvSplit"_id));
 }
 
 inline auto samplingRowUI() {
     return row("gsvSamplingRow"_id).children(
         label("gsvStepsLabel"_id, ""),
-        widget<Choice<"gsvSteps">>(),
+        combo("gsvSteps"_id),
         label("gsvCfgLabel"_id, ""),
-        widget<Choice<"gsvCfg">>());
+        combo("gsvCfg"_id));
 }
 
 inline auto actionsUI() {
@@ -190,8 +194,8 @@ inline auto actionsUI() {
 
 inline auto weightRowUI() {
     return row("gsvWeightRow"_id).children(
-        widget<Choice<"gsvWeightType">>(),
-        field_ui::pathUI("gsvWeightFile"_id));
+        combo("gsvWeightType"_id),
+        field_ui::pathUI("gsvWeightFile"_id, button("reset"_id, "清除"), button("browse"_id, "浏览")));
 }
 
 inline auto weightPickRowUI() {
@@ -202,7 +206,7 @@ inline auto weightPickRowUI() {
 
 inline auto paramsColUI() {
     return column("gsvParamsCol"_id).children(
-        customWidget("gsvParamsTitle"_id, [] { return SectionTitle{}; }),
+        field_ui::headingUI("gsvParamsTitle"_id),
         customWidget("gsvModels"_id, [] { return GsvModelRow{}; }),
         weightRowUI(),
         weightPickRowUI(),

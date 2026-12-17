@@ -37,7 +37,6 @@ struct OutputName : mk::InputTextString<"outName"> {
 };
 
 struct VoicePicker : mk::SearchCombo<"voicePicker"> {
-    int index = -1;
     std::optional<std::size_t> revision;
     std::string last_voice;
     std::vector<std::string> recent, paths;
@@ -46,7 +45,7 @@ struct VoicePicker : mk::SearchCombo<"voicePicker"> {
 
 inline auto scriptHeadUI() {
     return row("scriptHead"_id).children(
-        customWidget("scriptTitle"_id, [] { return SectionTitle{}; }),
+        label("scriptTitle"_id, "台词脚本"),
         spacer("scriptHeadGrow"_id),
         button("openTxt"_id, "打开 .txt"),
         button("sampleText"_id, "示例"));
@@ -84,7 +83,7 @@ inline auto voiceColUI() {
 
 inline auto recentHeadUI() {
     return row("recentHead"_id).children(
-        customWidget("recentTitle"_id, [] { return SectionTitle{}; }),
+        label("recentTitle"_id, "最近生成"),
         spacer("recentHeadGrow"_id),
         widget<mk::TextLink<"allResults">>());
 }
@@ -136,7 +135,7 @@ inline auto paramsColUI() {
         row("methodRow"_id).children(button("methodApg"_id, "APG 推荐"), button("methodCfg"_id, "CFG 经典")),
         spacer("paramsGapC"_id),
         encoderHeadUI(),
-        widget<Choice<"encoder">>(),
+        combo("encoder"_id),
         spacer("paramsFill"_id));
 }
 
@@ -149,7 +148,7 @@ inline auto outputColUI() {
 
 inline auto runHeadUI() {
     return row("runHead"_id).children(
-        customWidget("runTitle"_id, [] { return SectionTitle{}; }),
+        label("runTitle"_id, "运行"),
         spacer("runHeadGrow"_id),
         childRegion("runStateChip"_id));
 }

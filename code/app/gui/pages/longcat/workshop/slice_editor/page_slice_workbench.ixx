@@ -68,7 +68,6 @@ struct RolePicker : mk::SearchCombo<"swRole"> {
     using Scan = tasks::Latest<std::vector<std::string>>;
     std::unique_ptr<Scan> scan = std::make_unique<Scan>();
     bool scanning = false;
-    int index = 0;
 
     std::string character() const {
         return index >= 0 && index < std::ssize(items.get()) ? items.get()[index] : std::string{};
@@ -92,7 +91,6 @@ struct UvrPicker : mk::SearchCombo<"swUvrPreset"> {
     std::optional<std::string> directory;
     bool scanning = false;
     std::vector<std::filesystem::path> paths;
-    int index = 0;
 };
 
 namespace slice_workbench_ui {
@@ -213,13 +211,13 @@ struct Preprocessing {
 
 inline auto controlsUI(SliceWorkbenchPage& page) {
     return column("swControls"_id).children(
-        customWidget("swTitle"_id, [] { return SectionTitle{}; }),
-        customWidget("swRaw"_id, [] { return LocalPath{}; }),
-        customWidget("swOutput"_id, [] { return LocalPath{}; }),
+        field_ui::headingUI("swTitle"_id),
+        component("swRaw"_id, LocalPath<>{}),
+        component("swOutput"_id, LocalPath<>{}),
         roleRowUI(),
         component("swPreRow"_id, Preprocessing{}),
         preprocessConfigRowUI(),
-        customWidget("swDenoiseWeight"_id, [] { return LocalPath{}; }),
+        component("swDenoiseWeight"_id, LocalPath<>{}),
         widget<SliceTimeline>(),
         component("swPlayRow"_id, PlaybackControls{}).connect(page),
         edgeRowUI("swFirst"_id, "起点 (ms)", "播放头设为起点"),

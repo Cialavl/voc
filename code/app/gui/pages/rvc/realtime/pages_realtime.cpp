@@ -77,13 +77,9 @@ void RealtimePage::connect(DialogService& files) {
 		auto& card = ui["rtParamsCard"_id];
 		auto& col = card["rtParamsBody"_id]["rtParamsRoot"_id]["rtParamsScroll"_id]["rtParamsCol"_id];
 
-		auto& title = col["rtTitle"_id];
-		title.title = "实时变声";
-		title.subtitle = "RVC 实时变声和 TorchGate 降噪";
+		field_ui::heading(col["rtTitle"_id], "实时变声", "RVC 实时变声和 TorchGate 降噪");
 
-		auto& model_title = col["rtModelTitle"_id];
-		model_title.title = "模型";
-		model_title.subtitle = "留空沿用「变声」页模型；索引留空 = 按官方规则自动匹配 added";
+		field_ui::heading(col["rtModelTitle"_id], "模型", "留空沿用「变声」页模型；索引留空 = 按官方规则自动匹配 added");
 
 		auto& model = col["rtModel"_id];
 		field_ui::configure(model, "RVC 模型（.pth）");
@@ -92,7 +88,6 @@ void RealtimePage::connect(DialogService& files) {
 			if (path.empty()) return std::string("（未设置）");
 			return a.settings.cfg.rt_model.empty() ? path + "（沿用变声页）" : path;
 		};
-		mk::setVisible(field_ui::open(model), false);
 		field_ui::browse(model).onClick = [this, &a] {
 			files_->pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
@@ -111,7 +106,6 @@ void RealtimePage::connect(DialogService& files) {
 		field_ui::value(index).valueFn = [&a] {
 			return a.settings.cfg.rt_index.empty() ? std::string("（自动匹配）") : a.settings.cfg.rt_index;
 		};
-		mk::setVisible(field_ui::open(index), false);
 		field_ui::browse(index).onClick = [this, &a] {
 			files_->pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
@@ -121,9 +115,7 @@ void RealtimePage::connect(DialogService& files) {
 			}, "选择实时变声 RVC 索引", {{"faiss 索引", "*.index"}, {"所有文件", "*.*"}});
 		};
 
-		auto& general_title = col["rtGeneralTitle"_id];
-		general_title.title = "常规设置";
-		general_title.subtitle = "运行中可热更新（对齐官方事件循环的 hot update 参数）";
+		field_ui::heading(col["rtGeneralTitle"_id], "常规设置", "运行中可热更新（对齐官方事件循环的 hot update 参数）");
 
 		auto& threshold_head = col["rtThresholdHead"_id];
 		threshold_head["rtThresholdLabel"_id].textColor = mk::ColorSlot::TextDisabled;
@@ -226,9 +218,7 @@ void RealtimePage::connect(DialogService& files) {
 		f0.items = kF0Items;
 		f0.count = 3;
 
-		auto& perf_title = col["rtPerfTitle"_id];
-		perf_title.title = "性能设置";
-		perf_title.subtitle = "采样长度 / 淡入淡出 / 额外推理时长在停止后生效（官方不支持热更新）";
+		field_ui::heading(col["rtPerfTitle"_id], "性能设置", "采样长度 / 淡入淡出 / 额外推理时长在停止后生效（官方不支持热更新）");
 
 		auto& block_head = col["rtBlockHead"_id];
 		block_head["rtBlockLabel"_id].textColor = mk::ColorSlot::TextDisabled;
@@ -306,9 +296,7 @@ void RealtimePage::connect(DialogService& files) {
 			o_denoise.onChange = [&a](bool) { a.settings.dirty_settings = true; };
 		}
 
-		auto& run_title = col["rtRunTitle"_id];
-		run_title.title = "运行";
-		run_title.subtitle = "开始/停止会加载或释放模型与设备（首次加载约 1~3 秒）";
+		field_ui::heading(col["rtRunTitle"_id], "运行", "开始/停止会加载或释放模型与设备（首次加载约 1~3 秒）");
 
 		col["rtModeLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		auto& mode = col["rtMode"_id];
@@ -338,9 +326,7 @@ void RealtimePage::connect(DialogService& files) {
 
 namespace realtime_ui {
 void DeviceSelector::connect(WorkspaceSettings& prefs) {
-    auto& title = ui["rtAudioTitle"_id];
-    title.title = "音频设备";
-    title.subtitle = "选择音频接口、输入和输出设备";
+    field_ui::heading(ui["rtAudioTitle"_id], "音频设备", "选择音频接口、输入和输出设备");
     auto& backend = ui["rtHostapi"_id];
     auto& mic = ui["rtInput"_id];
     auto& speakers = ui["rtOutput"_id];

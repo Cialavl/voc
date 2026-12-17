@@ -9,8 +9,6 @@ namespace {
 
 constexpr float kPi = 3.14159265358979f;
 
-float clamp01(float v) { return std::clamp(v, 0.0f, 1.0f); }
-
 Vec2 center_of(const Rect& r) { return Vec2{r.x + r.w * 0.5f, r.y + r.h * 0.5f}; }
 
 float default_font_size() { return mk::metrics::fontSize(); }
@@ -45,13 +43,6 @@ Rect cut_top(Rect& r, float h, float gap) {
 	return out;
 }
 
-Rect cut_bottom(Rect& r, float h, float gap) {
-	const float take = std::min(h, r.h);
-	Rect out{r.x, r.y + r.h - take, r.w, take};
-	r.h = std::max(0.0f, r.h - take - gap);
-	return out;
-}
-
 Rect cut_left(Rect& r, float w, float gap) {
 	const float take = std::min(w, r.w);
 	Rect out{r.x, r.y, take, r.h};
@@ -60,32 +51,9 @@ Rect cut_left(Rect& r, float w, float gap) {
 	return out;
 }
 
-Rect cut_right(Rect& r, float w, float gap) {
-	const float take = std::min(w, r.w);
-	Rect out{r.x + r.w - take, r.y, take, r.h};
-	r.w = std::max(0.0f, r.w - take - gap);
-	return out;
-}
-
-void split_columns(const Rect& r, float gap, std::initializer_list<float> weights, std::vector<Rect>& out) {
-	out.clear();
-	float total = 0.0f;
-	for (const float w : weights) total += std::max(0.0f, w);
-	if (total <= 0.0f) return;
-	const float usable = std::max(0.0f, r.w - gap * static_cast<float>(weights.size() - 1));
-	float x = r.x;
-	for (const float w : weights) {
-		const float cw = usable * (std::max(0.0f, w) / total);
-		out.push_back(Rect{x, r.y, cw, r.h});
-		x += cw + gap;
-	}
-}
-
 // ============ 颜色 ============
 
 Color32 rgba(const Vec4& c, float alpha) { return mk::color(c, alpha); }
-
-Color32 mix_color(Color32 a, Color32 b, float t) { return mk::mix(a, b, t); }
 
 // ============ 文字 ============
 

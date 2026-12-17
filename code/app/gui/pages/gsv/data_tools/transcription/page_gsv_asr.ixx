@@ -21,7 +21,7 @@ inline auto backendOptionsUI() {
         label("backendLabel"_id, gsv_caption("引擎", "ASR 模型")),
         combo("backend"_id),
         label("sizeLabel"_id, gsv_caption("模型", "ASR 模型尺寸")),
-        widget<Choice<"size">>(),
+        combo("size"_id),
         label("precisionLabel"_id, gsv_caption("精度", "数据类型精度")),
         combo("precision"_id));
 }
@@ -41,19 +41,19 @@ inline auto actionsUI() {
 
 inline auto formUI() {
     return column("asrForm"_id).children(
-        customWidget("title"_id, [] { return SectionTitle{}; }),
-        customWidget("input"_id, [] { return LocalPath{}; }),
+        field_ui::headingUI("title"_id),
+        component("input"_id, LocalPath<>{}),
         backendOptionsUI(),
-        customWidget("model"_id, [] { return LocalPath{}; }),
-        customWidget("ct2Model"_id, [] { return LocalPath{}; }),
-        customWidget("funasrModel"_id, [] { return LocalPath{}; }),
-        customWidget("output"_id, [] { return LocalPath{}; }),
+        component("model"_id, LocalPath<>{}),
+        component("ct2Model"_id, LocalPath<>{}),
+        component("funasrModel"_id, LocalPath<>{}),
+        component("output"_id, LocalPath<true>{}),
         parametersUI(),
-        customWidget("vad"_id, [] { return LocalPath{}; }),
+        component("vad"_id, LocalPath<>{}),
         actionsUI(),
         progressBar("progress"_id),
         textWrapped("status"_id),
-        field_ui::pathUI("manifest"_id));
+        field_ui::resultUI("manifest"_id));
 }
 
 inline auto layout() {
@@ -81,9 +81,7 @@ private:
     std::vector<std::string> languages_;
     std::vector<const char*> language_labels_;
     std::vector<const char*> nano_language_labels_;
-    int language_ = 0, device_ = 0;
-    int nano_language_ = 0;
-    int backend_ = 0, size_ = 5, precision_ = 0;
+    int language_ = 0, nano_language_ = 0;
     bool use_vad_ = true;
 
     std::unique_ptr<DataJob> job_ = std::make_unique<DataJob>();

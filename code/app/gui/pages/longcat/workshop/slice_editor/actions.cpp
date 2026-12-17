@@ -392,7 +392,7 @@ void SliceWorkbenchPage::start_preprocess(const std::string& media, const std::s
     const std::string output_root = fields()["swOutput"_id].path();
     const bool do_uvr = preprocessing().use_uvr;
     const bool do_denoise = preprocessing().use_denoise;
-    const std::size_t preset_index = static_cast<std::size_t>(std::clamp(presets().index, 0,
+    const std::size_t preset_index = static_cast<std::size_t>(std::clamp(presets().selection(), 0,
         std::max(0, static_cast<int>(presets().paths.size()) - 1)));
     const std::string uvr_weight = presets().paths.empty() ? std::string() : utf8_path(presets().paths[preset_index]);
     const std::string uvr_name = presets().items.get().empty() ? std::string("UVR") : presets().items.get()[preset_index];

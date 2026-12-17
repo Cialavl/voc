@@ -87,7 +87,6 @@ struct AppConfig {
 	bool  rvc_train_grad_clip = false;   // 梯度裁剪（默认关 = 官方口径；持久化到 settings.ini）
 	float rvc_train_grad_clip_value = 1.0f; // 梯度裁剪阈值（仅在 rvc_train_grad_clip=true 时生效）
 	// —— P1-8 训练性能（task-27；默认关 = 旧行为；仅 CUDA 训练生效，CPU 自动回退/置灰）——
-	bool  rvc_train_use_amp = false;       // AMP：CUDA fp16 autocast + 手写 GradScaler
 	bool  rvc_train_cache_device = false;  // 把数据集张量一次性缓存到训练 device（GPU）
 	int   rvc_train_cache_max_mb = 2048;   // GPU 数据缓存预算 MB（0 = 不限制）
 	// —— 官方 webui 训练高级参数（INTEGRATION R30/R39 + RVC audit #80/#86/#90）——

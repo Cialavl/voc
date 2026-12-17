@@ -878,6 +878,15 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
     });
     if (!env_utf8("VOC_GUI_OUTPUT_FIXTURE").empty()) {
         checks.action([&] {
+            auto& training = app.panel<TrainPage>().ui;
+            const auto& cfg = app.prefs.cfg;
+            if (training.find("trainFeatureDevices"_id).text.get() != cfg.rvc_train_feature_devices ||
+                training.find("trainPitchDevices"_id).text.get() != cfg.rvc_train_pitch_devices ||
+                training.find("trainAmpMode"_id).selection() != cfg.rvc_train_amp_mode ||
+                training.find("trainGan"_id).checked.get() != &cfg.rvc_train_use_gan) {
+                std::cerr << "[voc] training controls do not match the loaded workspace\n";
+                passed = false;
+            }
             // 同一帧内用内存数据来回切换，不提交音频任务，也不改工作区配置。
             auto& panel = app.panel<RvcPage>().ui.find("rvcTabConvert"_id);
             auto& source = panel.input();
@@ -925,17 +934,16 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
         checks.action([&, index] { main.get()->open(rvc_tools[index]); });
         checks.shot("rvc-" + std::to_string(rvc_tools[index].view));
     }
-    // 模拟选择，与 Choice 的交互顺序一致，先写绑定值再触发选择事件。
+    // 路由检查直接调用业务回调，原生下拉框的输入行为由框架用例覆盖。
     checks.action([&] {
         auto& tools = main.get()->window["toolbar"_id]["tools"_id];
-        if (tools.count.get() != std::ssize(rvc_tools) || !tools.current.get() ||
-            *tools.current.get() != 5) {
+        if (tools.count.get() != std::ssize(rvc_tools) || tools.selection() != 5) {
             std::cerr << "[voc] unexpected RVC toolbar selection\n";
             passed = false;
             return;
         }
-        *tools.current.get() = 6;
-        tools.onChange(*tools.current.get());
+        tools.index = 6;
+        tools.onChange(tools.selection());
     });
     // 模块输出不占用目录项。分别从下拉框、页面链接和顶部按钮进入。
     const auto check_output = [&](Destination route, int source, std::string_view leaf, int tool, int count) {
@@ -946,7 +954,7 @@ bool run_gui_checks(Mk::WindowRef<Workbench> main, const std::string& directory)
             const auto& title = output.root["resListCard"_id]["resListCol"_id]["resListHead"_id]["resListTitle"_id];
             const bool bad_route = !main.get()->selected(route) || main.get()->sidebar_page() != source ||
                 book.pageCount() != screen::Count || book.currentTitle() != leaf ||
-                book.nav().selected.get() != book.current.get() || !tools.current.get() || *tools.current.get() != tool ||
+                book.nav().selected.get() != book.current.get() || tools.selection() != tool ||
                 tools.count.get() != tool + 1 || !output.current();
             const bool bad_list = !env_utf8("VOC_GUI_OUTPUT_FIXTURE").empty() &&
                 (!output.selected() || output.selected()->module != route.filter ||

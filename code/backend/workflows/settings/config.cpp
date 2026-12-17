@@ -474,8 +474,6 @@ AppConfig AppConfig::load() {
 		c.rvc_train_grad_clip = std::atoi(it->second.c_str()) != 0;
 	if (const auto it = kv.find("rvc_train_grad_clip_value"); it != kv.end())
 		c.rvc_train_grad_clip_value = static_cast<float>(std::atof(it->second.c_str()));
-	if (const auto it = kv.find("rvc_train_use_amp"); it != kv.end())
-		c.rvc_train_use_amp = std::atoi(it->second.c_str()) != 0;
 	if (const auto it = kv.find("rvc_train_cache_device"); it != kv.end())
 		c.rvc_train_cache_device = std::atoi(it->second.c_str()) != 0;
 	if (const auto it = kv.find("rvc_train_cache_max_mb"); it != kv.end())
@@ -490,6 +488,8 @@ AppConfig AppConfig::load() {
 		c.rvc_train_amp_init_scale = static_cast<float>(std::atof(it->second.c_str()));
 	if (const auto it = kv.find("rvc_train_amp_mode"); it != kv.end())
 		c.rvc_train_amp_mode = std::atoi(it->second.c_str());
+	else if (const auto legacy = kv.find("rvc_train_use_amp"); legacy != kv.end())
+		c.rvc_train_amp_mode = std::atoi(legacy->second.c_str()) != 0 ? 1 : 0;
 	if (const auto it = kv.find("rvc_train_dataset_mode"); it != kv.end())
 		c.rvc_train_dataset_mode = std::atoi(it->second.c_str());
 	if (const auto it = kv.find("rvc_train_speaker_id"); it != kv.end())
@@ -811,7 +811,6 @@ bool AppConfig::save() const {
 	    << "rvc_train_resume=" << (rvc_train_resume ? 1 : 0) << '\n'
 	    << "rvc_train_grad_clip=" << (rvc_train_grad_clip ? 1 : 0) << '\n'
 	    << "rvc_train_grad_clip_value=" << rvc_train_grad_clip_value << '\n'
-	    << "rvc_train_use_amp=" << (rvc_train_use_amp ? 1 : 0) << '\n'
 	    << "rvc_train_cache_device=" << (rvc_train_cache_device ? 1 : 0) << '\n'
 	    << "rvc_train_cache_max_mb=" << rvc_train_cache_max_mb << '\n'
 	    << "rvc_train_save_every=" << rvc_train_save_every << '\n'

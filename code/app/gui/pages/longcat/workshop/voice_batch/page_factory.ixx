@@ -16,9 +16,9 @@ using Mk::ui::card;
 
 inline auto paramsColUI() {
     return column("factoryParams"_id).children(
-        customWidget("factoryHead"_id, [] { return SectionTitle{}; }),
-        field_ui::pathUI("factoryRaw"_id),
-        field_ui::pathUI("factoryVoices"_id),
+        field_ui::headingUI("factoryHead"_id),
+        field_ui::browseUI("factoryRaw"_id),
+        field_ui::browseUI("factoryVoices"_id),
         row("factoryPresetRow"_id).children(
             label("factoryPresetLabel"_id, "切片预设"),
             spacer("factoryPresetGrow"_id),

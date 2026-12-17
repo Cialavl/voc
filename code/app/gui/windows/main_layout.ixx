@@ -14,7 +14,7 @@ using Mk::ui::card;
 
 inline auto toolbarUI() {
     return row("toolbar"_id).margin(0).spacing(6).children(
-        button("menu"_id, "目录"), widget<Choice<"tools">>(),
+        button("menu"_id, "目录"), combo("tools"_id),
         button("first"_id, ""), button("second"_id, ""), button("third"_id, ""),
         button("fourth"_id, ""), button("fifth"_id, ""), button("sixth"_id, ""), button("seventh"_id, ""),
         spacer("fill"_id), button("theme"_id, "浅色"), button("help"_id, "快捷键"));

@@ -18,6 +18,7 @@ enum Business { Clone, Synthesis, Conversion, Recognition, Enhancement, Business
 
 struct ModelDetails : mk::Button<"details"> {
     std::array<bool, BusinessCount> expanded{}, had_issues{};
+    std::tuple<int, std::size_t, bool> displayed{-1, 0, false};
 
     void update(int group, bool missing) {
         if (missing && !had_issues[group]) expanded[group] = true;
@@ -27,11 +28,11 @@ struct ModelDetails : mk::Button<"details"> {
 
 inline auto pathsColUI() {
     return column("pathsCol"_id).children(
-        customWidget("pathsHead"_id, [] { return SectionTitle{}; }),
+        field_ui::headingUI("pathsHead"_id),
         field_ui::pathUI("rowRoot"_id),
         field_ui::pathUI("rowVoices"_id),
         field_ui::pathUI("rowOut"_id),
-        field_ui::pathUI("rowCfg"_id),
+        field_ui::resultUI("rowCfg"_id),
         row("pathsActions"_id).children(
             button("rescan"_id, "刷新音色库与生成记录"),
             spacer("actionsGrow"_id)),
@@ -55,18 +56,6 @@ inline auto businessNavUI() {
         spacer("navFill"_id));
 }
 
-inline auto modelFilesUI() {
-    return column("files"_id).children(
-        field_ui::infoUI("file0"_id),
-        field_ui::infoUI("file1"_id),
-        field_ui::infoUI("file2"_id),
-        field_ui::infoUI("file3"_id),
-        field_ui::infoUI("file4"_id),
-        field_ui::infoUI("file5"_id),
-        field_ui::infoUI("file6"_id),
-        field_ui::infoUI("file7"_id));
-}
-
 inline auto modelLoadColUI() {
     return column("modelLoadCol"_id).children(
         row("modelTitle"_id).children(
@@ -84,20 +73,20 @@ inline auto modelLoadColUI() {
         row("deviceMain"_id).children(
             label("deviceLabel"_id, ""),
             spacer("deviceFill"_id),
-            widget<Choice<"deviceChoice">>()),
+            combo("deviceChoice"_id)),
         field_ui::pathUI("sliceVad"_id),
         field_ui::pathUI("sliceCtc"_id),
-        field_ui::pathUI("denoise"_id),
+        field_ui::resultUI("denoise"_id),
         row("deviceExtra"_id).children(
             label("deviceLabel"_id, ""),
             spacer("deviceFill"_id),
-            widget<Choice<"deviceChoice">>()),
+            combo("deviceChoice"_id)),
         field_ui::pathUI("mlRowGsvTrainingBase"_id),
         row("summary"_id).children(
             label("status"_id, ""),
             spacer("statusGrow"_id),
             widget<ModelDetails>()),
-        modelFilesUI(),
+        runtimeList("files"_id),
         label("hint"_id, ""),
         progressBar("modelsBar"_id),
         row("modelsActions"_id).children(
@@ -147,7 +136,7 @@ inline auto sliceAdvancedUI() {
 
 inline auto sliceColUI() {
     return column("sliceCol"_id).children(
-        customWidget("sliceHead"_id, [] { return SectionTitle{}; }),
+        field_ui::headingUI("sliceHead"_id),
         label("sliceIntro"_id, ""),
         row("slicePresetRow"_id).children(
             label("slicePresetLabel"_id, "切片预设"),
@@ -185,7 +174,7 @@ inline auto sliceTabColUI() {
 
 inline auto lookColUI() {
     return column("lookCol"_id).children(
-        customWidget("lookHead"_id, [] { return SectionTitle{}; }),
+        field_ui::headingUI("lookHead"_id),
         label("themeLabel"_id, "界面主题"),
         row("themeRow"_id).children(
             button("themeDark"_id, "暗夜 深色"),
@@ -206,14 +195,14 @@ inline auto lookTabColUI() {
 
 inline auto aboutColUI() {
     return column("aboutCol"_id).children(
-        customWidget("aboutHead"_id, [] { return SectionTitle{}; }),
+        field_ui::headingUI("aboutHead"_id),
         field_ui::infoUI("abVer"_id),
         field_ui::infoUI("abUi"_id),
         field_ui::infoUI("abEngine"_id),
         field_ui::infoUI("abModel"_id),
         field_ui::infoUI("abSpec"_id),
         spacer("aboutGap"_id),
-        field_ui::pathUI("abCfg"_id),
+        field_ui::resultUI("abCfg"_id),
         spacer("aboutFill"_id),
         row("aboutBtns1"_id).children(
             button("docs"_id, "打开文档"),

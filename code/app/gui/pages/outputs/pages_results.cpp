@@ -307,9 +307,10 @@ void ResultsPage::sync_list(bool entering) {
             total_bytes += item.bytes;
             if (!item.format.empty()) formats.insert(item.format);
         }
-        rows.subtitle = std::to_string(rows.visible.size()) + " 个文件";
-        if (total_bytes) rows.subtitle += " · " + format_bytes(total_bytes);
-        if (formats.size() == 1) rows.subtitle += " · " + *formats.begin();
+        auto subtitle = std::to_string(rows.visible.size()) + " 个文件";
+        if (total_bytes) subtitle += " · " + format_bytes(total_bytes);
+        if (formats.size() == 1) subtitle += " · " + *formats.begin();
+        root["resListCard"_id]["resListCol"_id]["resListHead"_id]["resListTitle"_id].subtitle = std::move(subtitle);
         rows.revision = a.results_revision;
         rows.listed_filter = filter;
     }
@@ -506,7 +507,6 @@ void ResultsPage::draw(const Rect& r) {
 	auto& listHead = listCard["resListCol"_id]["resListHead"_id];
 	listHead.spacing = fs * 0.35f;
 	listHead["resListTitle"_id].title = output_title(filter);
-	listHead["resListTitle"_id].subtitle = list().subtitle;
 	apply_secondary_style(listHead["resOpenDir"_id], fs);
 	apply_secondary_style(listHead["resRefresh"_id], fs);
 	mk::setShrinkPriority(listHead["resListTitle"_id], 1);

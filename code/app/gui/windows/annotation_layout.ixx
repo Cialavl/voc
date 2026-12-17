@@ -23,11 +23,11 @@ inline auto confirmationUI() {
 
 struct AnnotationPrompt {
     mk::ChromeSlot chromeSlot{};
-    enum class Choice { None, Accept, Discard, Cancel };
+    enum class Response { None, Accept, Discard, Cancel };
     decltype(Mk::ui::part(confirmationUI())) root{confirmationUI()};
     AnnotationPrompt();
     bool write_back = false;
-    Choice choice = Choice::None;
+    Response choice = Response::None;
     mk::Size hint(const mk::Size& space) const { return space; }
     mk::Policy policy() const { return {}; }
     void draw(const mk::Rect&);
@@ -40,44 +40,23 @@ inline auto annotationDialogUI() {
 }
 
 using AnnotationDialog = decltype(Mk::ui::part(annotationDialogUI()));
-AnnotationPrompt::Choice draw_annotation_dialog(AnnotationDialog& dialog, bool write_back);
+AnnotationPrompt::Response draw_annotation_dialog(AnnotationDialog& dialog, bool write_back);
 
 Rect local_rect(const Rect& r) {
     const auto p = mk::toWindowLocal(tl(r));
     return {p.x, p.y, r.w, r.h};
 }
 
-// InputTextMultiline 只提供定长数组。用 MKUI 的动态字符串接收变长编辑，
-// 同长度修改由多行控件直接写入原字符串。
-bool edit_transcript(const Rect& r, std::string& text, int id) {
-    using Buffer = mk::InputTextString<"transcript">;
-    struct Edit {
-        Buffer buffer;
-        bool resized = false;
-    } edit;
-    mk::placeCursorScreen(r);
-    mk::backend::PushID(id);
-    const bool changed = mk::backend::InputTextMultiline("##transcript", text.data(), text.size() + 1,
-        {r.w, r.h}, mk::inputtextflags::CallbackResize, [](mk::TextEditData* event, void* user) {
-            auto& state = *static_cast<Edit*>(user);
-            state.resized = event->isResizeEvent();
-            return Buffer::resizeCallback(event, &state.buffer);
-        }, &edit);
-    mk::backend::PopID();
-    if (edit.resized) text = edit.buffer.text.get();
-    return changed;
-}
-
 AnnotationPrompt::AnnotationPrompt() {
     auto& choices = root["choices"_id];
     mk::setStretch(root["fill"_id], 1.f);
-    const auto bind = [this](auto& button, Choice result) {
+    const auto bind = [this](auto& button, Response result) {
         mk::setStretch(button, 1.f);
         button.onClick([this, result] { choice = result; });
     };
-    bind(choices["accept"_id], Choice::Accept);
-    bind(choices["discard"_id], Choice::Discard);
-    bind(choices["cancel"_id], Choice::Cancel);
+    bind(choices["accept"_id], Response::Accept);
+    bind(choices["discard"_id], Response::Discard);
+    bind(choices["cancel"_id], Response::Cancel);
 }
 
 void AnnotationPrompt::draw(const Rect&) {
@@ -98,11 +77,11 @@ void AnnotationPrompt::draw(const Rect&) {
     mk::setStyle(choices["discard"_id], danger);
     mk::setStyle(choices["cancel"_id], style_secondary(p, fs));
     mk::layout(root, local_rect(inset(mk::metrics::screenContentRect(), fs * .65f, fs * .5f)));
-    if (mk::backend::IsKeyPressed(mk::Key::Escape)) choice = Choice::Cancel;
-    else if (choice != Choice::None) mk::closePopup();
+    if (mk::backend::IsKeyPressed(mk::Key::Escape)) choice = Response::Cancel;
+    else if (choice != Response::None) mk::closePopup();
 }
 
-AnnotationPrompt::Choice draw_annotation_dialog(AnnotationDialog& dialog, bool write_back) {
+AnnotationPrompt::Response draw_annotation_dialog(AnnotationDialog& dialog, bool write_back) {
     auto& content = dialog["annotationPrompt"_id];
     content.write_back = write_back;
     if (dialog.open) {
@@ -114,7 +93,7 @@ AnnotationPrompt::Choice draw_annotation_dialog(AnnotationDialog& dialog, bool w
         mk::setNextWindowPos({center.x - size.x * .5f, center.y - size.y * .5f});
     }
     mk::layout(dialog, {});
-    return std::exchange(content.choice, AnnotationPrompt::Choice::None);
+    return std::exchange(content.choice, AnnotationPrompt::Response::None);
 }
 
 namespace annotation_ui {
@@ -195,23 +174,11 @@ struct Wave {
     }
 };
 
-struct Transcript {
-    mk::ChromeSlot chromeSlot{};
-    std::string* value{};
-    int revision{};
-    std::function<void()> onChange;
-    mk::Size hint(const mk::Size& space) const { return {space.w, mk::metrics::fontSize() * 3.f}; }
-    mk::Policy policy() const { return {mk::Policy::Expanding, mk::Policy::Expanding}; }
-    void draw(const Rect& bounds) {
-        if (value && edit_transcript(screen_rect(bounds), *value, revision)) onChange();
-    }
-};
-
 struct DialogLayer {
     mk::ChromeSlot chromeSlot{};
     AnnotationDialog prompt{annotationDialogUI()};
     void visitChildren(auto visit) { visit(prompt); }
-    std::function<void(AnnotationPrompt::Choice)> onResponse;
+    std::function<void(AnnotationPrompt::Response)> onResponse;
     std::function<void()> onSave;
     mk::Size hint(const mk::Size&) const { return {}; }
     mk::Policy policy() const { return {}; }
@@ -246,7 +213,7 @@ auto editorUI() {
             ellipsisLabel("time"_id), button("split"_id, gsv_caption("在当前位置拆分"))),
         row("heading"_id).margin(0).children(label("title"_id, gsv_caption("标注文本")),
             spacer("fill"_id), label("index"_id, "")),
-        customWidget("transcript"_id, [] { return Transcript{}; }),
+        inputTextMultilineString("transcript"_id),
         row("edits"_id).margin(0).children(label("caption"_id, gsv_caption("合并间隔（秒）")),
             inputTextString("gap"_id), button("merge"_id, gsv_caption("合并选中")),
             spacer("fill"_id), button("delete"_id, gsv_caption("删除选中")))));

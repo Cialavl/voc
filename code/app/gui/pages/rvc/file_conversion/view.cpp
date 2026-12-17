@@ -57,9 +57,7 @@ void ConversionPanel::init() {
 		});
 		doneRow["rvcOpenDir"_id].onClick([&a] { open_path(a.settings.log, a.settings.feedback, path_parent(a.rvc.out_path)); });
     setVisible(doneRow, false);
-	auto& head = col["rvcParamsTitle"_id];
-	head.title = "RVC 变声";
-	head.subtitle = "用 RVC 模型把任意音频转成目标音色（进程内推理，无需 Python）";
+	field_ui::heading(col["rvcParamsTitle"_id], "RVC 变声", "用 RVC 模型把任意音频转成目标音色（进程内推理，无需 Python）");
 	setSizeOverrides(col["rvcHeadGap"_id], {.fixedHEm = 0.35f});
 	auto& model_menu = col["rvcModelMenu"_id];
 	// 显式给下拉行高度：Combo 的 Preferred/Minimum 策略在 125%/150% 缩放下
@@ -68,7 +66,6 @@ void ConversionPanel::init() {
 	setSizeOverrides(model_menu["rvcModelPreset"_id], {.fixedHEm = 2.65f});
 	setStretch(model_menu["rvcModelPreset"_id], 1.0f);
 	auto& picker = model_menu["rvcModelPreset"_id];
-    picker.selected = &picker.index;
     picker.name = "##model";
     // 目录候选和手动浏览共用同一条切换路径，避免沿用上一模型的索引。
     const auto select_model = [&a](const std::string& path) {
@@ -108,7 +105,6 @@ void ConversionPanel::init() {
 		if (!source.selected_files.empty()) return "已选择 " + std::to_string(source.selected_files.size()) + " 个音频";
 		return source.input.empty() ? std::string("（未选择）") : source.input;
 	};
-	mk::setVisible(field_ui::open(input), false);
 	field_ui::browse(input).onClick = [this, &a, &input] {
 		if (!input.batch_mode) {
 			files.pick_file([&input](const std::string& path) {
@@ -163,7 +159,6 @@ void ConversionPanel::init() {
 	auto& root_row = col["rvcRoot"_id];
 	field_ui::configure(root_row, "RVC 包根目录（含 assets/hubert_base、assets/rmvpe）");
 	field_ui::value(root_row).valueFn = [&a] { return a.settings.cfg.rvc_root.empty() ? std::string("（未设置）") : a.settings.cfg.rvc_root; };
-	mk::setVisible(field_ui::open(root_row), false);
 	field_ui::browse(root_row).onClick = [this, &a] {
 		files.pick_folder([&a](const std::string& path) {
 			if (path.empty()) return;
@@ -176,7 +171,6 @@ void ConversionPanel::init() {
 	auto& model = col["rvcModel"_id];
 	field_ui::configure(model, "RVC 模型（.pth）");
 	field_ui::value(model).valueFn = [&a] { return a.settings.cfg.rvc_model.empty() ? std::string("（未设置）") : a.settings.cfg.rvc_model; };
-	mk::setVisible(field_ui::open(model), false);
 	field_ui::browse(model).onClick = [this, &a, select_model] {
 		files.pick_file([&a, select_model](const std::string& path) {
 			if (path.empty()) return;
@@ -191,8 +185,7 @@ void ConversionPanel::init() {
 	auto& index = col["rvcIndex"_id];
 	field_ui::configure(index, "索引 .index（可选；留空 = 按模型名 + 说话人自动匹配 added 索引）");
 	field_ui::value(index).valueFn = [&a] { return a.settings.cfg.rvc_index.empty() ? std::string("（不使用）") : a.settings.cfg.rvc_index; };
-	field_ui::open(index).label = "清空";
-	field_ui::open(index).onClick = [&a] {
+	field_ui::reset(index).onClick = [&a] {
 		a.settings.cfg.rvc_index.clear();
 		a.settings.dirty_settings = true;
 	};
@@ -290,7 +283,6 @@ void ConversionPanel::init() {
 	speakerHead["rvcSpeakerValue"_id].textColor = mk::ColorSlot::TextDisabled;
 	auto& speaker = col["rvcSpeaker"_id];
 	speaker.name = "##speaker";
-    speaker.selected = &speaker.index;
     speaker.onChange = [&a, &speaker](int i) {
         a.settings.cfg.rvc_sid = speaker.ids.at(i);
         a.settings.dirty_settings = true;

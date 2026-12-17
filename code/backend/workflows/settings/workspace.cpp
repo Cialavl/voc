@@ -107,13 +107,16 @@ void WorkspaceSettings::poll_models(bool refresh_model_catalog) {
         pending.train_graphs = std::move(models.train_graphs);
         pending.funasr = std::move(models.funasr);
         models = std::move(pending);
+        ++models_revision;
         refresh_models();
     }
     if (auto result = model_job_.poll()) {
         scanning_models_ = false;
         next_model_scan_ = now_since_start() + 4.0;
-        if (result->first) models = std::move(*result->first);
-        else log.append_log("模型目录扫描失败", 4);
+        if (result->first) {
+            models = std::move(*result->first);
+            ++models_revision;
+        } else log.append_log("模型目录扫描失败", 4);
     }
     if (refresh_model_catalog && !scanning_models_ && now_since_start() >= next_model_scan_)
         refresh_models();

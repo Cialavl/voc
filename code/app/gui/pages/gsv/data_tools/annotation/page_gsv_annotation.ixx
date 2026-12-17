@@ -17,13 +17,13 @@ using Mk::ui::card;
 
 inline auto formUI() {
     return column("annotationForm"_id).children(
-        customWidget("title"_id, [] { return SectionTitle{}; }),
-        customWidget("input"_id, [] { return LocalPath{}; }),
-        customWidget("output"_id, [] { return LocalPath{}; }),
+        field_ui::headingUI("title"_id),
+        component("input"_id, LocalPath<>{}),
+        component("output"_id, LocalPath<true>{}),
         button("edit"_id, gsv_caption("打开校对窗口")),
         button("writeBack"_id, gsv_caption("打开校对窗口并写回原件")),
         textWrapped("status"_id),
-        field_ui::pathUI("saved"_id));
+        field_ui::resultUI("saved"_id));
 }
 
 inline auto layout() {
@@ -38,6 +38,7 @@ public:
     Mk::View<GsvAnnotationPanel> ui;
     auto layout() { return gsv_annotation_ui::layout(); }
     void connect(DialogService& dialogs);
+    void default_manifest(std::function<std::string()> source);
     void open_review(const std::string& manifest);
     void poll_editor();
     AnnotationEditor& editor() { return editor_; }

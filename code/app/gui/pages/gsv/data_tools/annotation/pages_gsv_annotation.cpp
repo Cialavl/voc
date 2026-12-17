@@ -14,11 +14,13 @@ using Mk::ui::operator""_id;
 
 using namespace Mk::wg2;
 
+void GsvAnnotationPanel::default_manifest(std::function<std::string()> source) {
+    ui.find("input"_id).defaultPath = std::move(source);
+}
+
 void GsvAnnotationPanel::connect(DialogService& dialogs) {
     auto& form = ui["annotationScroll"_id]["annotationForm"_id];
-    auto& title = form["title"_id];
-    title.title = gsv_caption("标注校对", "语音文本校对标注工具");
-    title.subtitle = gsv_caption("试听、编辑文本、拆分或合并音频后保存新清单。");
+    field_ui::heading(form["title"_id], gsv_caption("标注校对", "语音文本校对标注工具"), gsv_caption("试听、编辑文本、拆分或合并音频后保存新清单。"));
     auto& input = form["input"_id];
     input.file(dialogs, gsv_caption("输入标注清单", "标注文件路径 (含文件后缀 *.list)"), "*.list;*.jsonl");
     field_ui::reset(input).label = gsv_caption("用识别");
@@ -29,7 +31,6 @@ void GsvAnnotationPanel::connect(DialogService& dialogs) {
     form["writeBack"_id].onClick([this] { write_back_.open = true; });
     auto& saved = form["saved"_id];
     field_ui::configure(saved, gsv_caption("已保存的清单"));
-    mk::setVisible(field_ui::browse(saved), false);
     field_ui::open(saved).onClick = [this] { open_path(prefs_.log, prefs_.feedback, path_parent(saved_manifest())); };
 }
 
@@ -104,14 +105,14 @@ void GsvAnnotationPanel::refresh(const Rect& rect) {
     form.spacing = fs * 0.55f;
     auto& input = form["input"_id];
     const bool can_edit = !editor_.busy() && !input.path().empty();
-    setEnabled(input, !editor_.busy());
-    setEnabled(form["output"_id], !editor_.busy());
+    setEnabled(form.at<mk::Id("input")>(), !editor_.busy());
+    setEnabled(form.at<mk::Id("output")>(), !editor_.busy());
     setEnabled(form["edit"_id], can_edit && !form["output"_id].path().empty());
     setEnabled(form["writeBack"_id], can_edit);
     setVisible(form["saved"_id], !saved_manifest().empty());
     mk::setStyle(form["edit"_id], style_primary(pal(), fs));
     mk::setStyle(form["writeBack"_id], style_secondary(pal(), fs));
-    if (draw_annotation_dialog(write_back_, true) == AnnotationPrompt::Choice::Accept) open_editor(true);
+    if (draw_annotation_dialog(write_back_, true) == AnnotationPrompt::Response::Accept) open_editor(true);
 }
 
 } // namespace voc::ui

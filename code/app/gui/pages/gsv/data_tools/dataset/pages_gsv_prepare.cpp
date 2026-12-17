@@ -20,16 +20,19 @@ constexpr const char* kDevices[] = {"CPU", "CUDA"};
 
 } // namespace
 
+void GsvPreparePanel::default_manifest(std::function<std::string()> source) {
+    ui.find("input"_id).defaultPath = std::move(source);
+}
+
 void GsvPreparePanel::connect(DialogService& dialogs) {
     auto& app = prefs_;
     auto& form = ui["prepareScroll"_id]["prepareForm"_id];
-    form["title"_id].title = gsv_caption("V5 数据集准备", "训练集格式化工具");
-    form["title"_id].subtitle = gsv_caption("从标注清单生成音素、BERT、HuBERT、32 kHz 音频和语义 token。");
+    field_ui::heading(form["title"_id], gsv_caption("V5 数据集准备", "训练集格式化工具"), gsv_caption("从标注清单生成音素、BERT、HuBERT、32 kHz 音频和语义 token。"));
     auto& input = form["input"_id];
     input.file(dialogs, gsv_caption("输入标注清单", "标注文件路径 (含文件后缀 *.list)"), "*.list");
     field_ui::reset(input).label = gsv_caption("用最近");
     auto& root = form["audioRoot"_id];
-    root.folder(dialogs, app.log, app.feedback, gsv_caption("音频根目录（可选）"), false);
+    root.folder(dialogs, gsv_caption("音频根目录（可选）"));
     root.allow_clear(gsv_caption("清空"));
     auto& output = form["output"_id];
     output.folder(dialogs, app.log, app.feedback, gsv_caption("实验输出根目录"));
@@ -37,10 +40,10 @@ void GsvPreparePanel::connect(DialogService& dialogs) {
     auto& experiment = form["experiment"_id];
     setStretch(experiment["name"_id], 1.0f);
     auto& models = form["models"_id];
-    models.folder(dialogs, app.log, app.feedback, gsv_caption("V5 模型目录"), false);
+    models.folder(dialogs, gsv_caption("V5 模型目录"));
     models.defaultPath = [this] { return prefs_.cfg.gsv_models; };
     auto& frontend = form["frontend"_id];
-    frontend.folder(dialogs, app.log, app.feedback, gsv_caption("文本前端目录"), false);
+    frontend.folder(dialogs, gsv_caption("文本前端目录"));
     frontend.defaultPath = [this] {
         return prefs_.cfg.gsv_frontend.empty() ? prefs_.models.automatic.gsv_frontend : prefs_.cfg.gsv_frontend;
     };
@@ -61,7 +64,6 @@ void GsvPreparePanel::connect(DialogService& dialogs) {
     actions["cancel"_id].onClick([this] { cancel(); });
     auto& dataset = form["dataset"_id];
     field_ui::configure(dataset, gsv_caption("已发布的训练数据集"));
-    mk::setVisible(field_ui::browse(dataset), false);
     field_ui::open(dataset).onClick = [this] { open_path(prefs_.log, prefs_.feedback, latest_dataset()); };
 }
 
@@ -111,11 +113,11 @@ void GsvPreparePanel::refresh(const Rect& rect) {
     const auto input = form["input"_id].path();
     auto& experiment = form["experiment"_id];
     experiment["name"_id].placeholder = input.empty() ? gsv_caption("默认使用清单名称") : path_stem(input);
-    setEnabled(form["input"_id], !state.running);
-    setEnabled(form["audioRoot"_id], !state.running);
-    setEnabled(form["output"_id], !state.running);
-    setEnabled(form["models"_id], !state.running);
-    setEnabled(form["frontend"_id], !state.running);
+    setEnabled(form.at<mk::Id("input")>(), !state.running);
+    setEnabled(form.at<mk::Id("audioRoot")>(), !state.running);
+    setEnabled(form.at<mk::Id("output")>(), !state.running);
+    setEnabled(form.at<mk::Id("models")>(), !state.running);
+    setEnabled(form.at<mk::Id("frontend")>(), !state.running);
     setEnabled(form["prepareParameters"_id], !state.running);
     setEnabled(form["shards"_id], !state.running);
     setEnabled(experiment, !state.running);

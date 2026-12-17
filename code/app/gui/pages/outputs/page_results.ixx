@@ -31,7 +31,7 @@ struct OutputList : mk::ChildRegion<"resListBody"> {
     std::map<std::string, ListState> lists;
     std::vector<std::size_t> visible;
     std::optional<std::size_t> revision;
-    std::string listed_filter, subtitle;
+    std::string listed_filter;
 
 };
 

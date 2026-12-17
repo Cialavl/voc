@@ -96,15 +96,6 @@ const char* const kDeviceItems[2] = {"CPU", gsv_caption("CUDA（需 GPU 构建�
 const char* const kLanguageValues[]{"", "zh", "all_zh", "en", "auto", "yue", "all_yue", "auto_yue", "ja", "all_ja", "ko", "all_ko"};
 const char* const kLanguageItems[]{gsv_caption("跟随待合成文本"), gsv_caption("中英混读", "中英混合"), gsv_caption("指定中文", "中文"), gsv_caption("英语", "英文"), gsv_caption("自动识别", "多语种混合"),
 	gsv_caption("粤英混读", "粤英混合"), gsv_caption("指定粤语", "粤语"), gsv_caption("自动粤语", "多语种混合(粤语)"), gsv_caption("日英混读", "日英混合"), gsv_caption("指定日语", "日文"), gsv_caption("韩英混读", "韩英混合"), gsv_caption("指定韩语", "韩文")};
-constexpr int kLanguageCount = static_cast<int>(std::size(kLanguageValues));
-static_assert(std::size(kLanguageValues) == std::size(kLanguageItems));
-
-int language_index_from(std::string_view value, int first) {
-	for (int i = first; i < kLanguageCount; ++i) {
-		if (value == kLanguageValues[i]) return i - first;
-	}
-	return 0;
-}
 // CFM 变体下拉：默认项映射到 Request 的 0 / NaN（= 按模型 meta.json 默认），其余为导出期常量
 const char* const kStepsItems[5] = {gsv_caption("默认"), gsv_caption("4 步"), gsv_caption("8 步"), gsv_caption("16 步"), gsv_caption("32 步")};
 const char* const kCfgItems[4] = {gsv_caption("默认"), "0.0", "1.0", "1.3"};
@@ -122,35 +113,6 @@ bool is_supported_ref_extension(const std::string& path) {
 		   ext == ".aac" || ext == ".wma" || ext == ".ogg" || ext == ".oga" || ext == ".opus";
 }
 
-int fp16_index_from(const std::string& value) {
-	for (int i = 0; i < 3; ++i) {
-		if (value == kFp16Values[i]) return i;
-	}
-	return 0;   // 未知值按 auto（config 加载时已回退）
-}
-
-int split_index_from(const std::string& method) {
-	for (int i = 0; i < 6; ++i) {
-		if (method == kSplitItems[i]) return i;
-	}
-	return 5;
-}
-
-int steps_index_from(int steps) {
-	for (int i = 0; i < 5; ++i) {
-		if (kStepsValues[i] == steps) return i;
-	}
-	return 0;
-}
-
-int cfg_index_from(float cfg_rate) {
-	if (cfg_rate < 0.0f) return 0;
-	for (int i = 1; i < 4; ++i) {
-		if (kCfgValues[i] == cfg_rate) return i;
-	}
-	return 0;
-}
-
 std::string models_for_version(const WorkspaceSettings& settings, int version) {
     const auto& path = settings.cfg.gsv_models;
     const auto& catalog = settings.models;
@@ -164,33 +126,42 @@ std::string models_for_version(const WorkspaceSettings& settings, int version) {
 const char* const kCacheDitItems[5] = {gsv_caption("off（默认，关闭）"), gsv_caption("auto（v5dev ≥16 步选 F8）"), "f4", "f8", "f16"};
 const char* const kCacheDitValues[5] = {"off", "auto", "f4", "f8", "f16"};
 
-int cache_dit_index_from(const std::string& value) {
-	for (int i = 0; i < 5; ++i) {
-		if (value == kCacheDitValues[i]) return i;
-	}
-	return 0;
-}
-
 } // namespace
 
 void GsvPage::load_defaults() {
-    const auto& cfg = synthesis.settings.cfg;
+    auto& cfg = synthesis.settings.cfg;
     auto& col = parameters();
-    col["gsvSplitRow"_id]["gsvSplit"_id].index = split_index_from(cfg.gsv_split);
-    col["gsvSamplingRow"_id]["gsvSteps"_id].index = steps_index_from(cfg.gsv_sample_steps);
-    col["gsvSamplingRow"_id]["gsvCfg"_id].index = cfg_index_from(cfg.gsv_cfg_rate);
-    col["gsvFp16Row"_id]["gsvFp16"_id].index = fp16_index_from(cfg.gsv_use_fp16);
-    col["gsvAdvanced"_id]["gsvAdvancedCol"_id]["gsvCacheDitRow"_id]["gsvCacheDit"_id].index =
-        cache_dit_index_from(cfg.gsv_cache_dit_mode);
-    col["gsvLanguageRow"_id]["gsvLanguage"_id].index = language_index_from(cfg.gsv_lang, 1);
-    col["gsvLanguageRow"_id]["gsvRefLanguage"_id].index = language_index_from(cfg.gsv_ref_lang, 0);
+    // 每个选项的显示、配置回填和用户改选共用同一组静态映射。
+    auto options = [this]<class T, std::size_t N>(auto& box, const char* const (&labels)[N],
+        const T (&values)[N], auto& target, int first = 0, int fallback = 0, const char* notice = nullptr) {
+        box.items = labels + first;
+        box.count = static_cast<int>(N) - first;
+        setStretch(box, 1.f);
+        auto choices = std::span{values}.subspan(first);
+        auto found = std::ranges::find(choices, target);
+        box.index = found == choices.end() ? fallback : static_cast<int>(found - choices.begin());
+        box.onChange = [this, choices, &target, notice](int i) {
+            target = choices[i];
+            synthesis.settings.dirty_settings = true;
+            if (notice) synthesis.settings.feedback.toast(std::format("{}{}", notice, target));
+        };
+    };
+    options(col["gsvSplitRow"_id]["gsvSplit"_id], kSplitLabels, kSplitItems, cfg.gsv_split, 0, 5);
+    auto& sampling = col["gsvSamplingRow"_id];
+    options(sampling["gsvSteps"_id], kStepsItems, kStepsValues, cfg.gsv_sample_steps);
+    options(sampling["gsvCfg"_id], kCfgItems, kCfgValues, cfg.gsv_cfg_rate);
+    options(col["gsvFp16Row"_id]["gsvFp16"_id], kFp16Items, kFp16Values, cfg.gsv_use_fp16, 0, 0, "GSV fp16：");
+    options(col["gsvAdvanced"_id]["gsvAdvancedCol"_id]["gsvCacheDitRow"_id]["gsvCacheDit"_id],
+        kCacheDitItems, kCacheDitValues, cfg.gsv_cache_dit_mode);
+    auto& language = col["gsvLanguageRow"_id];
+    options(language["gsvLanguage"_id], kLanguageItems, kLanguageValues, cfg.gsv_lang, 1);
+    options(language["gsvRefLanguage"_id], kLanguageItems, kLanguageValues, cfg.gsv_ref_lang);
     col["gsvRefText"_id].setText(cfg.gsv_ref_text);
 }
 
 void GsvModelRow::connect(GsvSynthesis& a, DialogService& files) {
-    field_ui::title(root) = gsv_caption("模型目录（v5turbo / v5dev）");
+    field_ui::configure(root, gsv_caption("模型目录（v5turbo / v5dev）"));
     field_ui::value(root).valueFn = [&a] { return a.settings.cfg.gsv_models; };
-    mk::setVisible(field_ui::open(root), false);
     field_ui::browse(root).onClick = [this, &files] {
         files.pick_folder([this](const std::string& path) {
             if (path.empty()) return;
@@ -230,14 +201,12 @@ void GsvPage::poll(bool completed) {
 void GsvPage::init(Mk::EventBus& events) {
     ready = events.on<WorkspaceReady>([this](const auto&) { load_defaults(); });
     // 下游始终借用最近一次成功结果。手动选取的输入由 LocalPath 优先使用。
-    annotation_panel.ui["annotationScroll"_id]["annotationForm"_id]["input"_id].defaultPath =
-        [this] { return asr_panel.last_manifest(); };
-    prepare_panel.ui["prepareScroll"_id]["prepareForm"_id]["input"_id].defaultPath = [this] {
+    annotation_panel.default_manifest([this] { return asr_panel.last_manifest(); });
+    prepare_panel.default_manifest([this] {
         const auto& corrected = annotation_panel.saved_manifest();
         return path_extension(corrected) == ".list" ? corrected : asr_panel.last_manifest();
-    };
-    training_panel.ui["trainingScroll"_id]["trainingForm"_id]["dataset"_id].defaultPath =
-        [this] { return prepare_panel.latest_dataset(); };
+    });
+    training_panel.default_dataset([this] { return prepare_panel.latest_dataset(); });
     auto& a = synthesis;
     // 把可见条件绑定到容器的子项，布局时只测量和绘制当前工具。
     setVisibleFn(panels.at<Id("training")>(), [this] { return view == View::Training; });
@@ -294,9 +263,7 @@ void GsvPage::init(Mk::EventBus& events) {
 			slider.onChange = [&a](const auto&) { a.settings.dirty_settings = true; };
 		};
 
-		auto& head = col["gsvParamsTitle"_id];
-		head.title = gsv_caption("GPT-SoVITS 语音合成");
-		head.subtitle = gsv_caption("选择模型和参考音频，填写对应的参考文本。");
+		field_ui::heading(col["gsvParamsTitle"_id], gsv_caption("GPT-SoVITS 语音合成"), gsv_caption("选择模型和参考音频，填写对应的参考文本。"));
 
         col["gsvModels"_id].connect(a, dialogs);
 		auto& weight_row = col["gsvWeightRow"_id];
@@ -305,7 +272,6 @@ void GsvPage::init(Mk::EventBus& events) {
 		setup_combo(weight_type, kWeightItems, 3, 0.0f);
 		auto& weight_file = weight_row["gsvWeightFile"_id];
 		field_ui::configure(weight_file, "", true);
-		field_ui::open(weight_file).label = gsv_caption("清除");
 		setStretch(weight_file, 1.0f);
 		field_ui::value(weight_file).valueFn = [this, &a] {
 			const auto& path = gsv_weight_path(a.settings.cfg, parameters()["gsvWeightRow"_id]["gsvWeightType"_id].index);
@@ -331,7 +297,7 @@ void GsvPage::init(Mk::EventBus& events) {
 				index == 1 ? gsv_caption("选择 V5 SoVITS S2 全量权重或 LoRA") : gsv_caption("选择 GPT S1 权重"),
 				{{gpt ? gsv_caption("GPT 权重") : gsv_caption("SoVITS 权重"), gpt ? "*.ckpt" : "*.pth"}});
 		};
-		field_ui::open(weight_file).onClick = [this, &a] {
+		field_ui::reset(weight_file).onClick = [this, &a] {
 			weights().select_weight(a, parameters()["gsvWeightRow"_id]["gsvWeightType"_id].index, {});
 		};
 
@@ -339,7 +305,6 @@ void GsvPage::init(Mk::EventBus& events) {
 		auto& weight_preset = weight_pick["gsvWeightPreset"_id];
 		align_row(weight_pick);
 		weight_preset.name = "##weight";
-        weight_preset.selected = &weight_preset.index;
         weight_preset.onChange = [&weight_preset, &a](int i) {
             weight_preset.select_weight(a, weight_preset.type, weight_preset.paths.at(i));
         };
@@ -376,8 +341,9 @@ void GsvPage::init(Mk::EventBus& events) {
             auto& device_label = mode_row["gsvDeviceLabel"_id];
             const float available = std::max(0.f, width - 2.f * col.marginX.get());
             LayoutCandidate full;
-            full.setFixedWidth(version, version.requiredWidth(ComboWidth::Longest));
-            full.setFixedWidth(device, device.requiredWidth(ComboWidth::Longest));
+            const auto required = std::max(version.requiredWidth(ComboWidth::Longest), device.requiredWidth(ComboWidth::Longest));
+            full.setFixedWidth(version, required);
+            full.setFixedWidth(device, required);
             full.setSizeOverrides(version_label, {.fixedWEm = 4.6f});
             full.setSizeOverrides(device_label, {.fixedWEm = 3.9f});
             const bool compact = full.measureAtWidth(mode_row, available).w > available;
@@ -391,29 +357,13 @@ void GsvPage::init(Mk::EventBus& events) {
 		align_row(fp16_row);
 		setSizeOverrides(fp16_row["gsvFp16Label"_id], {.fixedWEm = 4.6f});
 		setup_combo_label(fp16_row["gsvFp16Label"_id], gsv_caption("半精度 fp16"));
-		setup_combo(fp16_row["gsvFp16"_id], kFp16Items, 3);
-        fp16_row["gsvFp16"_id].onChange = [&a](int i) {
-            a.settings.cfg.gsv_use_fp16 = kFp16Values[i];
-            a.settings.feedback.toast(std::string("GSV fp16：") + kFp16Values[i]);
-            a.settings.dirty_settings = true;
-        };
 
 		auto& language_row = col["gsvLanguageRow"_id];
 		align_row(language_row);
 		setSizeOverrides(language_row["gsvLanguageLabel"_id], {.fixedWEm = 4.6f});
 		setup_combo_label(language_row["gsvLanguageLabel"_id], gsv_caption("合成语言", "需要合成的文本的语种"));
-		setup_combo(language_row["gsvLanguage"_id], kLanguageItems + 1, kLanguageCount - 1);
-        language_row["gsvLanguage"_id].onChange = [&a](int i) {
-            a.settings.cfg.gsv_lang = kLanguageValues[i+1];
-            a.settings.dirty_settings = true;
-        };
 		setSizeOverrides(language_row["gsvRefLanguageLabel"_id], {.fixedWEm = 3.9f});
 		setup_combo_label(language_row["gsvRefLanguageLabel"_id], gsv_caption("参考语言", "参考音频的语种"));
-		setup_combo(language_row["gsvRefLanguage"_id], kLanguageItems, kLanguageCount);
-        language_row["gsvRefLanguage"_id].onChange = [&a](int i) {
-            a.settings.cfg.gsv_ref_lang = kLanguageValues[i];
-            a.settings.dirty_settings = true;
-        };
 
 		auto& ref = col["gsvRef"_id];
         ref.connect(a, dialogs);
@@ -475,28 +425,13 @@ void GsvPage::init(Mk::EventBus& events) {
 		align_row(split_row);
 		setSizeOverrides(split_row["gsvSplitLabel"_id], {.fixedWEm = 4.6f});
 		setup_combo_label(split_row["gsvSplitLabel"_id], gsv_caption("文本切分", "切分"));
-		setup_combo(split_row["gsvSplit"_id], kSplitLabels, static_cast<int>(std::size(kSplitLabels)));
-        split_row["gsvSplit"_id].onChange = [&a](int i) {
-            a.settings.cfg.gsv_split = kSplitItems[i];
-            a.settings.dirty_settings = true;
-        };
 
 		auto& sampling = col["gsvSamplingRow"_id];
 		align_row(sampling);
 		setSizeOverrides(sampling["gsvStepsLabel"_id], {.fixedWEm = 4.6f});
 		setSizeOverrides(sampling["gsvCfgLabel"_id], {.fixedWEm = 2.5f});
 		setup_combo_label(sampling["gsvStepsLabel"_id], gsv_caption("采样步数"));
-		setup_combo(sampling["gsvSteps"_id], kStepsItems, 5);
-        sampling["gsvSteps"_id].onChange = [&a](int i) {
-            a.settings.cfg.gsv_sample_steps = kStepsValues[i];
-            a.settings.dirty_settings = true;
-        };
 		setup_combo_label(sampling["gsvCfgLabel"_id], "CFG");
-		setup_combo(sampling["gsvCfg"_id], kCfgItems, 4);
-        sampling["gsvCfg"_id].onChange = [&a](int i) {
-            a.settings.cfg.gsv_cfg_rate = kCfgValues[i];
-            a.settings.dirty_settings = true;
-        };
 
 		auto& top_k_row = col["gsvTopKRow"_id];
 		align_row(top_k_row);
@@ -557,15 +492,7 @@ void GsvPage::init(Mk::EventBus& events) {
 			auto& cache_label = cache_row["gsvCacheDitLabel"_id];
 			cache_label.textColor = mk::ColorSlot::TextDisabled;
 			setSizeOverrides(cache_label, {.fixedWEm = 6.5f});
-			auto& cache_combo = cache_row["gsvCacheDit"_id];
-			cache_combo.name = "";
-			cache_combo.onChange = [&a](int index) {
-                a.settings.cfg.gsv_cache_dit_mode = kCacheDitValues[index];
-                a.settings.dirty_settings = true;
-            };
-			cache_combo.items = kCacheDitItems;
-			cache_combo.count = 5;
-			setStretch(cache_combo, 1.0f);
+
 		}
 		{
 			auto& params_row = adv["gsvCacheDitParamsRow"_id];
@@ -695,12 +622,11 @@ void WeightPicker::refresh(GsvSynthesis& a, int kind) {
 }
 
 void ReferenceAudioRow::connect(GsvSynthesis& a, DialogService& dialogs) {
-		field_ui::title(root) = gsv_caption("参考音频（WAV/FLAC/MP3/M4A…，3~10 秒）");
+		field_ui::configure(root, gsv_caption("参考音频（WAV/FLAC/MP3/M4A…，3~10 秒）"));
 		field_ui::value(root).valueFn = [this, &a] {
 			if (checking_reference_) return std::string(gsv_caption("正在校验参考音"));
 			return a.settings.cfg.gsv_ref_wav.empty() ? std::string(gsv_caption("（未选择）")) : a.settings.cfg.gsv_ref_wav;
 		};
-		mk::setVisible(field_ui::open(root), false);
 		field_ui::browse(root).onClick = [this, &a, &dialogs] {
 			cancel_reference_check();
 			reference_project_ = a.settings.cfg.gsv_root;
@@ -887,7 +813,7 @@ void GsvPage::draw(const Rect& available) {
 		auto& weight_row = params["gsvWeightRow"_id];
 		setSizeOverrides(weight_row["gsvWeightType"_id], {.fixedH = metrics::frameHeight(), .fixedWEm = 7.5f});
 		auto& weight_file = weight_row["gsvWeightFile"_id];
-		mk::setVisible(field_ui::open(weight_file), !gsv_weight_path(a.settings.cfg, parameters()["gsvWeightRow"_id]["gsvWeightType"_id].index).empty());
+		mk::setVisible(field_ui::reset(weight_file), !gsv_weight_path(a.settings.cfg, parameters()["gsvWeightRow"_id]["gsvWeightType"_id].index).empty());
 		setSizeOverrides(params["gsvModels"_id], {.fixedHEm = 3.15f});
 		setSizeOverrides(params["gsvRef"_id], {.fixedHEm = 3.15f});
 		auto& weight_pick = params["gsvWeightPickRow"_id];

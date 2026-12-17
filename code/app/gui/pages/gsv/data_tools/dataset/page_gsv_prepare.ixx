@@ -33,19 +33,19 @@ inline auto actionsUI() {
 
 inline auto formUI() {
     return column("prepareForm"_id).children(
-        customWidget("title"_id, [] { return SectionTitle{}; }),
-        customWidget("input"_id, [] { return LocalPath{}; }),
-        customWidget("audioRoot"_id, [] { return LocalPath{}; }),
-        customWidget("output"_id, [] { return LocalPath{}; }),
+        field_ui::headingUI("title"_id),
+        component("input"_id, LocalPath<>{}),
+        component("audioRoot"_id, LocalPath<>{}),
+        component("output"_id, LocalPath<true>{}),
         experimentUI(),
-        customWidget("models"_id, [] { return LocalPath{}; }),
-        customWidget("frontend"_id, [] { return LocalPath{}; }),
+        component("models"_id, LocalPath<>{}),
+        component("frontend"_id, LocalPath<>{}),
         parametersUI(),
         inputTextString("shards"_id),
         actionsUI(),
         progressBar("progress"_id),
         textWrapped("status"_id),
-        field_ui::pathUI("dataset"_id));
+        field_ui::resultUI("dataset"_id));
 }
 
 inline auto layout() {
@@ -59,6 +59,7 @@ struct GsvPreparePanel {
     Mk::View<GsvPreparePanel> ui;
     auto layout() { return gsv_prepare_ui::layout(); }
     void connect(DialogService& dialogs);
+    void default_manifest(std::function<std::string()> source);
     void refresh(const Rect& rect);
     const std::string& latest_dataset() const;
     void notify(const auto& signal) { job_->notify(signal); }

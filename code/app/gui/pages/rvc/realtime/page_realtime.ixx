@@ -90,19 +90,19 @@ struct DeviceSelector {
     Mk::View<DeviceSelector> ui;
     auto layout() {
         return column("deviceFields"_id).margin(0).children(
-            customWidget("rtAudioTitle"_id, [] { return SectionTitle{}; }),
+            field_ui::headingUI("rtAudioTitle"_id),
             label("rtHostapiLabel"_id, "设备类型（hostapi）"),
-            widget<mk::SearchCombo<"rtHostapi">>(),
+            searchCombo("rtHostapi"_id),
             checkBox("rtExclusive"_id),
             label("rtInputLabel"_id, "输入设备（录音）"),
-            widget<mk::SearchCombo<"rtInput">>(),
+            searchCombo("rtInput"_id),
             label("rtOutputLabel"_id, "输出设备（播放）"),
-            widget<mk::SearchCombo<"rtOutput">>(),
+            searchCombo("rtOutput"_id),
             row("rtDeviceActions"_id).children(
                 button("rtReloadDevices"_id, "重载设备列表"),
                 spacer("rtDeviceActionsGrow"_id)),
             label("rtSrLabel"_id, "采样率类型"),
-            widget<Choice<"rtSrMode">>(),
+            combo("rtSrMode"_id),
             label("rtSrInfo"_id, ""));
     }
     void connect(WorkspaceSettings& prefs);
@@ -125,12 +125,12 @@ private:
 
 inline auto paramsColUI(WorkspaceSettings& prefs) {
     return column("rtParamsCol"_id).children(
-        customWidget("rtTitle"_id, [] { return SectionTitle{}; }),
-        customWidget("rtModelTitle"_id, [] { return SectionTitle{}; }),
-        field_ui::pathUI("rtModel"_id),
-        field_ui::pathUI("rtIndex"_id),
+        field_ui::headingUI("rtTitle"_id),
+        field_ui::headingUI("rtModelTitle"_id),
+        field_ui::browseUI("rtModel"_id),
+        field_ui::browseUI("rtIndex"_id),
         component("devices"_id, DeviceSelector{}).connect(prefs),
-        customWidget("rtGeneralTitle"_id, [] { return SectionTitle{}; }),
+        field_ui::headingUI("rtGeneralTitle"_id),
         thresholdHeadUI(),
         sliderF("rtThreshold"_id),
         pitchHeadUI(),
@@ -142,8 +142,8 @@ inline auto paramsColUI(WorkspaceSettings& prefs) {
         rmsHeadUI(),
         sliderF("rtRmsMix"_id),
         label("rtF0Label"_id, "音高算法（f0）"),
-        widget<Choice<"rtF0">>(),
-        customWidget("rtPerfTitle"_id, [] { return SectionTitle{}; }),
+        combo("rtF0"_id),
+        field_ui::headingUI("rtPerfTitle"_id),
         blockHeadUI(),
         widget<mk::SliderScalar<"rtBlock", double>>(),
         crossfadeHeadUI(),
@@ -154,9 +154,9 @@ inline auto paramsColUI(WorkspaceSettings& prefs) {
             checkBox("rtIDenoise"_id),
             checkBox("rtODenoise"_id),
             spacer("rtDenoiseGrow"_id)),
-        customWidget("rtRunTitle"_id, [] { return SectionTitle{}; }),
+        field_ui::headingUI("rtRunTitle"_id),
         label("rtModeLabel"_id, "功能（官方 function）"),
-        widget<Choice<"rtMode">>(),
+        combo("rtMode"_id),
         colored("rtHintColor"_id, textWrapped("rtHint"_id)),
         spacer("rtParamsFill"_id));
 }

@@ -23,7 +23,6 @@ using namespace rvc_page;
 
 void SeparationPanel::init() {
 	auto& col = ui["rvcSepWrap"_id]["rvcSepScroll"_id]["rvcSepCol"_id];
-	col["rvcSepTitle"_id].title = "PyMSS 音源分离";
 	auto& input = col["rvcSepInput"_id];
 	field_ui::title(input) = "输入音频（可多选）";
 	field_ui::value(input).valueFn = [&input] {
@@ -31,7 +30,6 @@ void SeparationPanel::init() {
 		if (!input.files.empty()) return "已选择 " + std::to_string(input.files.size()) + " 个音频";
 		return input.override_path.value_or("（未选择）");
 	};
-	mk::setVisible(field_ui::open(input), false);
 	field_ui::browse(input).onClick = [this, &input] {
 		files.pick_files([&input](std::vector<std::string> paths) {
 			if (paths.empty()) return;
@@ -62,9 +60,9 @@ void SeparationPanel::init() {
 	std::vector<std::string> presets{"自定义 Roformer"};
 	for (const auto& item : SeparationJob::presets()) presets.emplace_back(item.id);
 	preset.name = "##separationPreset";
-	preset.selected = &preset.index;
+	preset.index = 1;
 	preset.items = std::move(presets);
-    col["rvcSepModels"_id].folder(files, settings.log, settings.feedback, "预设模型目录", false);
+    col["rvcSepModels"_id].folder(files, "预设模型目录");
     col["rvcSepWeights"_id].file(files, "模型权重", "*.ckpt");
     col["rvcSepYaml"_id].file(files, "YAML 配置（可选，同名自动读取）", "*.yaml;*.yml");
     col["rvcSepYaml"_id].allow_clear();
@@ -77,12 +75,11 @@ void SeparationPanel::init() {
     secondary.defaultPath = [&col] { return col["rvcSepPrimary"_id].path(); };
 	auto& device = col["rvcSepDeviceRow"_id]["rvcSepDevice"_id];
 	static constexpr const char* devices[] = {"CPU", "CUDA", "DirectML（使用所选适配器）"};
-	device.current = &separation_device_;
 	device.items = devices;
 	device.count = static_cast<int>(std::size(devices));
 	auto& format = col["rvcSepFormatRow"_id]["rvcSepFormat"_id];
 	static constexpr const char* formats[] = {"WAV 浮点", "FLAC 无损", "MP3", "M4A"};
-	format.current = &separation_format_;
+	format.index = 1;
 	format.items = formats;
 	format.count = 4;
 	auto& bitrate = col["rvcSepBitrate"_id];
@@ -101,13 +98,13 @@ void SeparationModels::refresh(const AppConfig& cfg) {
         uvr = cfg.gsv_uvr;
         rvc = cfg.rvc_root;
         scanning = true;
-        scan.submit([dir = uvr, package = rvc](std::stop_token) {
+        scan->submit([dir = uvr, package = rvc](std::stop_token) {
             if (!dir.empty() && is_directory(path_join(dir, "roformer"))) return path_join(dir, "roformer");
             const auto fallback = path_join(AppConfig::auto_gsv_uvr(), "roformer");
             return is_directory(fallback) ? fallback : path_join(package, "assets/pymss_weights");
         });
     }
-    if (auto result = scan.poll()) {
+    if (auto result = scan->poll()) {
         scanning = false;
         defaultPath = [path = result->first.value_or("")] { return path; };
     }
@@ -128,12 +125,12 @@ void SeparationPanel::refresh(float fs) {
 		setSizeOverrides(row, {.fixedHEm = 3.15f});
 		setEnabled(row, !busy);
 	};
-	style_path(col["rvcSepInput"_id]);
-	style_path(col["rvcSepModels"_id]);
-	style_path(col["rvcSepWeights"_id]);
-	style_path(col["rvcSepYaml"_id]);
-	style_path(col["rvcSepPrimary"_id]);
-	style_path(col["rvcSepSecondary"_id]);
+	style_path(col.at<mk::Id("rvcSepInput")>());
+	style_path(col.at<mk::Id("rvcSepModels")>());
+	style_path(col.at<mk::Id("rvcSepWeights")>());
+	style_path(col.at<mk::Id("rvcSepYaml")>());
+	style_path(col.at<mk::Id("rvcSepPrimary")>());
+	style_path(col.at<mk::Id("rvcSepSecondary")>());
 	const bool custom = preset_index == 0;
 	auto& model_info = col["rvcSepModelInfo"_id];
 	setVisible(model_info, !custom);
@@ -141,10 +138,10 @@ void SeparationPanel::refresh(float fs) {
 		const auto& preset = SeparationJob::presets()[preset_index - 1];
 		model_info.text = std::format("底层模型 · {} | {}", preset.model_type, preset.id);
 	}
-	setVisible(col["rvcSepModels"_id], !custom);
-	setVisible(col["rvcSepWeights"_id], custom);
-	setVisible(col["rvcSepYaml"_id], custom);
-	setVisible(col["rvcSepBitrate"_id], separation_format_ >= 2);
+	setVisible(col.at<mk::Id("rvcSepModels")>(), !custom);
+	setVisible(col.at<mk::Id("rvcSepWeights")>(), custom);
+	setVisible(col.at<mk::Id("rvcSepYaml")>(), custom);
+	setVisible(col["rvcSepBitrate"_id], col["rvcSepFormatRow"_id]["rvcSepFormat"_id].selection() >= 2);
 	setEnabled(input_dir, !busy);
 	setEnabled(col["rvcSepPresetRow"_id], !busy);
 	setEnabled(col["rvcSepDeviceRow"_id], !busy);
@@ -183,9 +180,9 @@ void SeparationPanel::start() {
 		SeparationDevice::DirectMl};
 	static constexpr SeparationFormat formats[] = {SeparationFormat::Wav, SeparationFormat::Flac,
 		SeparationFormat::Mp3, SeparationFormat::M4a};
-	request.device = devices[std::clamp(separation_device_, 0, 2)];
+	request.device = devices[std::clamp(col["rvcSepDeviceRow"_id]["rvcSepDevice"_id].selection(), 0, 2)];
 	request.device_index = settings.cfg.rvc_device_index;
-	request.format = formats[std::clamp(separation_format_, 0, 3)];
+	request.format = formats[std::clamp(col["rvcSepFormatRow"_id]["rvcSepFormat"_id].selection(), 0, 3)];
 	request.bitrate = separation_bitrate_;
 	job->start(std::move(request));
 }

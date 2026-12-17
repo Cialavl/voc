@@ -32,10 +32,6 @@ public:
         pick_file(std::move(cb), title, {{"文本文件", "*.txt;*.md"}, {"所有文件", "*.*"}});
     }
 
-    void pick_executable(std::function<void(const std::string&)> cb, const char* title = "选择引擎程序") {
-        pick_file(std::move(cb), title, {{"可执行文件", "*.exe"}, {"所有文件", "*.*"}});
-    }
-
     void pick_files(std::function<void(std::vector<std::string>)> cb, const char* title,
                     std::vector<Dialog::Filter> filters) {
         if (busy()) return;

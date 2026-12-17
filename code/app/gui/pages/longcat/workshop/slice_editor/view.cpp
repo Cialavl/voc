@@ -284,8 +284,8 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     auto& role_row = controls["swRoleRow"_id];
     auto& role = role_row["swRole"_id];
     auto& pre_cfg = controls["swPreCfgRow"_id];
-    auto& raw = controls["swRaw"_id];
-    auto& output = controls["swOutput"_id];
+    auto& raw = controls.at<mk::Id("swRaw")>();
+    auto& output = controls.at<mk::Id("swOutput")>();
 
     // 时间轴/列表高度
     const bool editing = draft.row >= 0;
@@ -298,7 +298,7 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     setVisible(output, settings);
     setVisible(controls.at<Id("swPreRow")>(), settings);
     setVisible(controls["swPreCfgRow"_id], settings && preprocessing().use_uvr);
-    setVisible(controls["swDenoiseWeight"_id], settings && preprocessing().use_denoise);
+    setVisible(controls.at<mk::Id("swDenoiseWeight")>(), settings && preprocessing().use_denoise);
     setVisible(role_row, !editing);
     setVisible(controls["swStatus"_id], settings);
     setSizeOverrides(preprocessing().ui["swUvr"_id], {.fixedW = fs * 12.0f});
@@ -385,7 +385,7 @@ void SliceWorkbenchPage::draw(const Rect& rect) {
     setEnabled(role_row["swForceAsr"_id], idle);
     setEnabled(controls.at<Id("swPreRow")>(), idle);
     setEnabled(pre_cfg, idle);
-    setEnabled(controls["swDenoiseWeight"_id], idle);
+    setEnabled(controls.at<mk::Id("swDenoiseWeight")>(), idle);
     auto& review = controls["swReview"_id];
     auto& filter = review["onlyIssues"_id];
     filter.name = std::format("只看待复核 ({})", project.review_rows.size());

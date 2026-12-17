@@ -56,20 +56,6 @@ const char* const kDatasetModeItems[] = {"自动识别（多说话人名目录�
 // AMP 三态（0=官方 dtype 规则自动 / 1=强制开 / 2=强制关）
 const char* const kAmpModeItems[3] = {"自动（官方 dtype 规则）", "强制开启", "强制关闭"};
 
-WidgetStyle soft_button_style(float fs, Vec4 fill, Color32 text) {
-	const Palette& p = pal();
-	WidgetStyle style;
-	style.rounding = fs * 0.45f;
-	style.borderSize = 1.0f;
-	style.padding = Vec2{fs * 1.05f, fs * 0.40f};
-	style.background = Vec4{fill.x, fill.y, fill.z, fill.w};
-	style.hovered = Vec4{fill.x, fill.y, fill.z, fill.w * 1.9f + 0.02f};
-	style.active = Vec4{fill.x, fill.y, fill.z, fill.w * 2.6f + 0.03f};
-	style.border = p.border;
-	style.text = mk::toVec4(text);
-	return style;
-}
-
 void draw_loss_curve(Canvas& canvas, const Rect& card, const std::deque<RvcTrainLossPoint>& points,
 	float RvcTrainLossPoint::* value, const char* title, const Vec4& tone, float fs) {
 	const auto& p = pal();
@@ -190,16 +176,13 @@ void TrainPage::connect(WorkspaceSettings& prefs) {
 		auto& card = ui["trainParamsCard"_id];
 		auto& col = card["trainParamsBody"_id]["trainParamsScroll"_id]["trainParamsCol"_id];
 
-		auto& head = col["trainParamsTitle"_id];
-		head.title = "RVC 训练";
-		head.subtitle = "纯 C++/LibTorch：素材 → 特征 → 微调 net_g → 导出 .pth";
+		field_ui::heading(col["trainParamsTitle"_id], "RVC 训练", "纯 C++/LibTorch：素材 → 特征 → 微调 net_g → 导出 .pth");
 
 		auto& media = col["trainMedia"_id];
 		field_ui::configure(media, "训练素材（单文件；或用下方训练目录）");
 		field_ui::value(media).valueFn = [&a] {
 			return a.settings.cfg.rvc_train_media.empty() ? std::string("（未选择）") : a.settings.cfg.rvc_train_media;
 		};
-		mk::setVisible(field_ui::open(media), false);
 		field_ui::browse(media).onClick = [this, &a] {
 			files_.pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
@@ -247,7 +230,6 @@ void TrainPage::connect(WorkspaceSettings& prefs) {
 		field_ui::value(dataset).valueFn = [&a] {
 			return a.settings.cfg.rvc_train_dataset.empty() ? std::string("（未设置）") : a.settings.cfg.rvc_train_dataset;
 		};
-		mk::setVisible(field_ui::open(dataset), false);
 		field_ui::browse(dataset).onClick = [this, &a] {
 			files_.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
@@ -263,7 +245,6 @@ void TrainPage::connect(WorkspaceSettings& prefs) {
 		field_ui::value(output).valueFn = [&a] {
 			return a.settings.cfg.rvc_train_output.empty() ? std::string("（未设置）") : a.settings.cfg.rvc_train_output;
 		};
-		mk::setVisible(field_ui::open(output), false);
 		field_ui::browse(output).onClick = [this, &a] {
 			files_.pick_folder([&a](const std::string& path) {
 				if (path.empty()) return;
@@ -276,8 +257,7 @@ void TrainPage::connect(WorkspaceSettings& prefs) {
 		auto& baseRow = col["trainBase"_id];
 		field_ui::configure(baseRow, "生成器底模 G（默认 RVC v2 40 kHz）");
 		field_ui::value(baseRow).valueFn = [&a] { return a.rvc_train_base_path(); };
-		field_ui::open(baseRow).label = "用默认";
-		field_ui::open(baseRow).onClick = [&a] { a.settings.cfg.rvc_train_base_model.clear(); a.settings.dirty_settings = true; };
+		field_ui::reset(baseRow).onClick = [&a] { a.settings.cfg.rvc_train_base_model.clear(); a.settings.dirty_settings = true; };
 		field_ui::browse(baseRow).onClick = [this, &a] {
 			files_.pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
@@ -293,8 +273,7 @@ void TrainPage::connect(WorkspaceSettings& prefs) {
 			auto path = a.rvc_train_discriminator_path();
 			return path.empty() ? std::string("随机初始化") : path;
 		};
-		field_ui::open(discriminator).label = "用默认";
-		field_ui::open(discriminator).onClick = [&a] { a.settings.cfg.rvc_train_discriminator_base.clear(); a.settings.dirty_settings = true; };
+		field_ui::reset(discriminator).onClick = [&a] { a.settings.cfg.rvc_train_discriminator_base.clear(); a.settings.dirty_settings = true; };
 		field_ui::browse(discriminator).onClick = [this, &a] {
 			files_.pick_file([&a](const std::string& path) {
 				if (path.empty()) return;
@@ -395,52 +374,19 @@ void TrainPage::connect(WorkspaceSettings& prefs) {
 		segments.format = "%d";
 		segments.onChange = [&a](const std::int32_t&) { a.settings.dirty_settings = true; };
 
-		auto& ganRow = col["trainGanRow"_id];
-		ganRow["trainGanLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-		setStretch(ganRow["trainGanGrow"_id], 1.0f);
-		ganRow["trainGanToggle"_id].onClick([&a] {
-			a.settings.cfg.rvc_train_use_gan = !a.settings.cfg.rvc_train_use_gan;
-			a.settings.dirty_settings = true;
-		});
-		auto& indexRow = col["trainIndexRow"_id];
-		indexRow["trainIndexLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-		setStretch(indexRow["trainIndexGrow"_id], 1.0f);
-		indexRow["trainIndexToggle"_id].onClick([&a] {
-			a.settings.cfg.rvc_train_build_index = !a.settings.cfg.rvc_train_build_index;
-			a.settings.dirty_settings = true;
-		});
-		auto& hfRow = col["trainHfRow"_id];
-		hfRow["trainHfLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-		setStretch(hfRow["trainHfGrow"_id], 1.0f);
-		hfRow["trainHfToggle"_id].onClick([&a] {
-			a.settings.cfg.rvc_train_hf_teacher = !a.settings.cfg.rvc_train_hf_teacher;
-			a.settings.dirty_settings = true;
-		});
-		auto& slicerRow = col["trainSlicerRow"_id];
-		slicerRow["trainSlicerLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-		setStretch(slicerRow["trainSlicerGrow"_id], 1.0f);
-		slicerRow["trainSlicerToggle"_id].onClick([&a] {
-			a.settings.cfg.rvc_train_official_slicer = !a.settings.cfg.rvc_train_official_slicer;
-			a.settings.dirty_settings = true;
-		});
+		auto bind_check = [&a](auto& box, const char* label, bool& value) {
+			box.name = label;
+			box.checked = &value;
+			box.onChange = [&a](bool) { a.settings.dirty_settings = true; };
+		};
+		bind_check(col["trainGan"_id], "判别器 GAN 微调（MPD/MSD）", a.settings.cfg.rvc_train_use_gan);
+		bind_check(col["trainIndex"_id], "训练后构建 faiss index", a.settings.cfg.rvc_train_build_index);
+		bind_check(col["trainHf"_id], "高频保持（冻结底模蒸馏）", a.settings.cfg.rvc_train_hf_teacher);
+		bind_check(col["trainSlicer"_id], "官方 Slicer2 + 每切片归一化", a.settings.cfg.rvc_train_official_slicer);
+		bind_check(col["trainResume"_id], "断点续训（中断后自动从最近 epoch 继续）", a.settings.cfg.rvc_train_resume);
+		bind_check(col["trainGradClip"_id], "梯度裁剪（官方口径：默认关，只统计 norm）", a.settings.cfg.rvc_train_grad_clip);
+		bind_check(col["trainCache"_id], "GPU 数据缓存（数据集常驻显存，提速）", a.settings.cfg.rvc_train_cache_device);
 
-		auto& resumeRow = col["trainResumeRow"_id];
-		resumeRow["trainResumeLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-		setStretch(resumeRow["trainResumeGrow"_id], 1.0f);
-		resumeRow["trainResumeToggle"_id].onClick([&a] {
-			a.settings.cfg.rvc_train_resume = !a.settings.cfg.rvc_train_resume;
-			a.settings.dirty_settings = true;
-		});
-
-		auto& gradClipRow = col["trainGradClipRow"_id];
-		gradClipRow["trainGradClipLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-		setStretch(gradClipRow["trainGradClipGrow"_id], 1.0f);
-		gradClipRow["trainGradClipToggle"_id].onClick([&a] {
-			a.settings.cfg.rvc_train_grad_clip = !a.settings.cfg.rvc_train_grad_clip;
-			a.settings.dirty_settings = true;
-		});
-
-		// P1-8 训练性能（task-27）：AMP / GPU 数据缓存 + 预算（默认关；仅 CUDA 训练可用）
 		auto& ampRow = col["trainAmpRow"_id];
 		ampRow["trainAmpLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 		setStretch(ampRow["trainAmpGrow"_id], 1.0f);
@@ -448,10 +394,7 @@ void TrainPage::connect(WorkspaceSettings& prefs) {
 		auto& ampMode = ampRow["trainAmpMode"_id];
 		ampMode.name = "";
 		ampMode.current = &a.settings.cfg.rvc_train_amp_mode;
-        ampMode.onChange = [&a](int mode) {
-            a.settings.cfg.rvc_train_use_amp = mode == 1;
-            a.settings.dirty_settings = true;
-        };
+		ampMode.onChange = [&a](int) { a.settings.dirty_settings = true; };
 		ampMode.items = kAmpModeItems;
 		ampMode.count = 3;
 
@@ -470,14 +413,6 @@ void TrainPage::connect(WorkspaceSettings& prefs) {
 		ampInit.mx = 1048576.0f;
 		ampInit.format = "%.0f";
 		ampInit.onChange = [&a](const float&) { a.settings.dirty_settings = true; };
-
-		auto& cacheRow = col["trainCacheRow"_id];
-		cacheRow["trainCacheLabel"_id].textColor = mk::ColorSlot::TextDisabled;
-		setStretch(cacheRow["trainCacheGrow"_id], 1.0f);
-		cacheRow["trainCacheToggle"_id].onClick([&a] {
-			a.settings.cfg.rvc_train_cache_device = !a.settings.cfg.rvc_train_cache_device;
-			a.settings.dirty_settings = true;
-		});
 
 		auto& budgetRow = col["trainCacheBudgetRow"_id];
 		budgetRow["trainCacheBudgetLabel"_id].textColor = mk::ColorSlot::TextDisabled;
@@ -510,14 +445,16 @@ void TrainPage::connect(WorkspaceSettings& prefs) {
 		f0_method.count = 2;
 		auto& feature_devices = col["trainFeatureDevices"_id];
 		feature_devices.placeholder = "HuBERT 与 F0：例如 0-1 或 cuda:0,dml:1；留空使用训练设备";
-		feature_devices.setText(a.settings.cfg.rvc_train_feature_devices);
 		feature_devices.onChange = [&a](const std::string& value) {
 			a.settings.cfg.rvc_train_feature_devices = value;
 			a.settings.dirty_settings = true;
 		};
 		auto& pitch_devices = col["trainPitchDevices"_id];
 		pitch_devices.placeholder = "RMVPE 单独选卡：留空沿用上面设置";
-		pitch_devices.setText(a.settings.cfg.rvc_train_pitch_devices);
+		ready_ = ui.events().on<WorkspaceReady>([&a, &feature_devices, &pitch_devices](const auto&) {
+			feature_devices.setText(a.settings.cfg.rvc_train_feature_devices);
+			pitch_devices.setText(a.settings.cfg.rvc_train_pitch_devices);
+		});
 		pitch_devices.onChange = [&a](const std::string& value) {
 			a.settings.cfg.rvc_train_pitch_devices = value;
 			a.settings.dirty_settings = true;
@@ -534,12 +471,11 @@ void TrainPage::connect(WorkspaceSettings& prefs) {
 		setStretch(col["trainFill"_id], 1.0f);
 		static const char* const stages[] = {"一键训练", "1. 预处理", "2. 提取特征", "3. 训练模型", "4. 构建索引"};
 		auto& stage = col["trainStage"_id];
-		stage.current = &stage_index;
 		stage.items = stages;
 		stage.count = static_cast<int>(std::size(stages));
 
 		auto& actions = card["trainParamsBody"_id]["trainActions"_id];
-		actions["trainRun"_id].onClick([this, &a] { a.start_rvc_train(static_cast<RvcTrainStage>(stage_index)); });
+		actions["trainRun"_id].onClick([&stage, &a] { a.start_rvc_train(static_cast<RvcTrainStage>(stage.selection())); });
 		actions["trainCancel"_id].onClick([&a] { a.cancel_rvc_train(); });
 		actions["trainOpenOut"_id].onClick([&a] { open_path(a.settings.log, a.settings.feedback, a.settings.cfg.rvc_train_output); });
 		actions["trainOpenLogs"_id].onClick([&a] { open_path(a.settings.log, a.settings.feedback, a.rvc_train.checkpoint_dir); });
@@ -702,8 +638,8 @@ void TrainPage::refresh() {
 	{
 		auto& baseInfo = params["trainBaseInfo"_id];
 		const auto base = a.rvc_train_base_path();
-		mk::setVisible(field_ui::open(params["trainBase"_id]), !a.settings.cfg.rvc_train_base_model.empty());
-		mk::setVisible(field_ui::open(params["trainDiscriminatorBase"_id]), !a.settings.cfg.rvc_train_discriminator_base.empty());
+		mk::setVisible(field_ui::reset(params["trainBase"_id]), !a.settings.cfg.rvc_train_base_model.empty());
+		mk::setVisible(field_ui::reset(params["trainDiscriminatorBase"_id]), !a.settings.cfg.rvc_train_discriminator_base.empty());
 		baseInfo.text = base.empty() ? std::string("初始模型：未设置") : ("初始模型：" + path_filename(base));
 		set_text_color(baseInfo, p.text_dim);
 	}
@@ -712,7 +648,7 @@ void TrainPage::refresh() {
 		auto& actions = paramsCard["trainParamsBody"_id]["trainActions"_id];
 		style_action_row(actions, fs);
 		auto& run = actions["trainRun"_id];
-		const auto stage = static_cast<RvcTrainStage>(stage_index);
+		const auto stage = static_cast<RvcTrainStage>(params["trainStage"_id].selection());
 		run.label = a.rvc_train.running ? "处理中…" : std::string("开始") + rvc_train_stage_name(stage);
 		setEnabled(params["trainStage"_id], !a.rvc_train.running);
 		setEnabled(params["trainSaveLatest"_id], !a.rvc_train.running);
@@ -740,61 +676,15 @@ void TrainPage::refresh() {
 	}
 
 	{
-		auto& ganRow = params["trainGanRow"_id];
-		auto& ganToggle = ganRow["trainGanToggle"_id];
-		ganToggle.label = a.settings.cfg.rvc_train_use_gan ? "已开启" : "已关闭";
-		mk::setStyle(ganToggle,
-			soft_button_style(fs, a.settings.cfg.rvc_train_use_gan ? p.accent_soft : p.hover,
-				rgba(a.settings.cfg.rvc_train_use_gan ? p.accent : p.text_muted)));
-		setEnabled(ganToggle, !a.rvc_train.running);
+		setEnabled(params["trainGan"_id], !a.rvc_train.running);
+		setEnabled(params["trainIndex"_id], !a.rvc_train.running);
+		setEnabled(params["trainHf"_id], !a.rvc_train.running);
+		setEnabled(params["trainSlicer"_id], !a.rvc_train.running);
+		setEnabled(params["trainResume"_id], !a.rvc_train.running);
+		setEnabled(params["trainGradClip"_id], !a.rvc_train.running);
+		params["trainGradClip"_id].name = std::format("梯度裁剪（阈值 {:.2f}，关闭时只统计 norm）",
+			a.settings.cfg.rvc_train_grad_clip_value);
 
-		auto& indexRow = params["trainIndexRow"_id];
-		auto& indexToggle = indexRow["trainIndexToggle"_id];
-		indexToggle.label = a.settings.cfg.rvc_train_build_index ? "已开启" : "已关闭";
-		mk::setStyle(indexToggle,
-			soft_button_style(fs, a.settings.cfg.rvc_train_build_index ? p.accent_soft : p.hover,
-				rgba(a.settings.cfg.rvc_train_build_index ? p.accent : p.text_muted)));
-		setEnabled(indexToggle, !a.rvc_train.running);
-
-		auto& hfRow = params["trainHfRow"_id];
-		auto& hfToggle = hfRow["trainHfToggle"_id];
-		hfToggle.label = a.settings.cfg.rvc_train_hf_teacher ? "已开启" : "已关闭";
-		mk::setStyle(hfToggle,
-			soft_button_style(fs, a.settings.cfg.rvc_train_hf_teacher ? p.accent_soft : p.hover,
-				rgba(a.settings.cfg.rvc_train_hf_teacher ? p.accent : p.text_muted)));
-		setEnabled(hfToggle, !a.rvc_train.running);
-
-		auto& slicerRow = params["trainSlicerRow"_id];
-		auto& slicerToggle = slicerRow["trainSlicerToggle"_id];
-		slicerToggle.label = a.settings.cfg.rvc_train_official_slicer ? "已开启" : "已关闭";
-		mk::setStyle(slicerToggle,
-			soft_button_style(fs, a.settings.cfg.rvc_train_official_slicer ? p.accent_soft : p.hover,
-				rgba(a.settings.cfg.rvc_train_official_slicer ? p.accent : p.text_muted)));
-		setEnabled(slicerToggle, !a.rvc_train.running);
-
-		// 断点续训 / 梯度裁剪：持久化开关（cfg.rvc_train_resume / rvc_train_grad_clip；默认 开/关），
-		// 训练启动时由工作流直接写入请求，页面只维护 cfg。
-		auto& resumeRow = params["trainResumeRow"_id];
-		auto& resumeToggle = resumeRow["trainResumeToggle"_id];
-		const bool resume_on = a.settings.cfg.rvc_train_resume;
-		resumeToggle.label = resume_on ? "已开启" : "已关闭";
-		mk::setStyle(resumeToggle,
-			soft_button_style(fs, resume_on ? p.accent_soft : p.hover,
-				rgba(resume_on ? p.accent : p.text_muted)));
-		setEnabled(resumeToggle, !a.rvc_train.running);
-
-		auto& gradClipRow = params["trainGradClipRow"_id];
-		auto& gradClipToggle = gradClipRow["trainGradClipToggle"_id];
-		const bool clip_on = a.settings.cfg.rvc_train_grad_clip;
-		char clip_buf[32];
-		std::snprintf(clip_buf, sizeof(clip_buf), "%.2f", static_cast<double>(a.settings.cfg.rvc_train_grad_clip_value));
-		gradClipToggle.label = clip_on ? (std::string("已开启（") + clip_buf + "）") : std::string("已关闭");
-		mk::setStyle(gradClipToggle,
-			soft_button_style(fs, clip_on ? p.accent_soft : p.hover,
-				rgba(clip_on ? p.accent : p.text_muted)));
-		setEnabled(gradClipToggle, !a.rvc_train.running);
-
-		// —— P1-8 训练性能（AMP / GPU 数据缓存）：仅 CUDA 训练可启用；CPU 或 CPU-only 构建置灰 ——
 		const bool train_cuda_ok = rvc_train_cuda_available();
 		const bool perf_available = train_cuda_ok && a.settings.cfg.rvc_train_device != 0;
 		const std::string perf_suffix = !train_cuda_ok
@@ -809,15 +699,10 @@ void TrainPage::refresh() {
 			perf_available && a.settings.cfg.rvc_train_amp_mode != 2 && !a.rvc_train.running);
 		set_text_color(params["trainAmpInitHead"_id]["trainAmpInitLabel"_id], p.text_dim);
 
-		auto& cacheRow = params["trainCacheRow"_id];
-		auto& cacheToggle = cacheRow["trainCacheToggle"_id];
 		const bool cache_on = a.settings.cfg.rvc_train_cache_device;
-		cacheRow["trainCacheLabel"_id].text = "GPU 数据缓存（数据集常驻显存，提速）" + perf_suffix;
-		cacheToggle.label = cache_on ? "已开启" : "已关闭";
-		mk::setStyle(cacheToggle,
-			soft_button_style(fs, cache_on && perf_available ? p.accent_soft : p.hover,
-				rgba(cache_on && perf_available ? p.accent : p.text_muted)));
-		setEnabled(cacheToggle, perf_available && !a.rvc_train.running);
+		auto& cache = params["trainCache"_id];
+		cache.name = "GPU 数据缓存（数据集常驻显存，提速）" + perf_suffix;
+		setEnabled(cache, perf_available && !a.rvc_train.running);
 
 		auto& budgetRow = params["trainCacheBudgetRow"_id];
 		auto& cacheMb = budgetRow["trainCacheMaxMb"_id];

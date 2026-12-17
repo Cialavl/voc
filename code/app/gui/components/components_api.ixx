@@ -113,20 +113,31 @@ struct SectionTitle {
 namespace field_ui {
 using namespace Mk::ui;
 
+inline auto headingUI(auto id) {
+    return column(id).margin(0).spacing(2.f).children(
+        label("heading"_id, ""), ellipsisLabel("description"_id));
+}
+
+void heading(auto& row, std::string title, std::string description) {
+    row["heading"_id].text = std::move(title);
+    row["description"_id].text = std::move(description);
+}
+
 inline auto pathUI(auto id, auto... actions) {
     return card(id).margin(0).child(
         row("content"_id).margin(0).children(
             label("caption"_id, ""),
             column("source"_id).margin(0).children(
                 label("title"_id, ""), ellipsisLabel("value"_id)),
-            std::move(actions)..., button("open"_id, "打开"), button("browse"_id, "浏览")));
+            std::move(actions)...));
 }
 
-template<bool Reset>
-auto inputUI() {
-    if constexpr (Reset) return pathUI("path"_id, button("reset"_id, "默认"));
-    else return pathUI("path"_id);
+inline auto pathUI(auto id) {
+    return pathUI(id, button("open"_id, "打开"), button("browse"_id, "浏览"));
 }
+
+inline auto browseUI(auto id) { return pathUI(id, button("browse"_id, "浏览")); }
+inline auto resultUI(auto id) { return pathUI(id, button("open"_id, "打开")); }
 
 inline auto infoUI(auto id) {
     return row(id).margin(0).children(ellipsisLabel("key"_id), label("value"_id, ""));
@@ -139,11 +150,15 @@ void caption(auto& row, std::string_view title, float height = 1.95f) {
     mk::setSizeOverrides(key, {.fixedHEm = height});
 }
 
-auto& value(auto& row) { return row["content"_id]["source"_id]["value"_id]; }
-auto& open(auto& row) { return row["content"_id]["open"_id]; }
-auto& browse(auto& row) { return row["content"_id]["browse"_id]; }
-auto& reset(auto& row) { return row["content"_id]["reset"_id]; }
-auto& title(auto& row) { return row["content"_id]["source"_id]["title"_id].text; }
+auto& content(auto& row) {
+    if constexpr (requires { row.ui.root(); }) return row.ui.root()["content"_id];
+    else return row["content"_id];
+}
+auto& value(auto& row) { return content(row)["source"_id]["value"_id]; }
+auto& open(auto& row) { return content(row)["open"_id]; }
+auto& browse(auto& row) { return content(row)["browse"_id]; }
+auto& reset(auto& row) { return content(row)["reset"_id]; }
+auto& title(auto& row) { return content(row)["source"_id]["title"_id].text; }
 
 void compact(auto& row, bool single_line) {
     auto& content = row["content"_id];
@@ -169,42 +184,27 @@ void configure(auto& row, std::string label, bool single_line = false) {
     mk::setSizeOverrides(caption, {.maxWEm = 13.f});
     mk::setStretch(source, 1.f);
     const auto size = mk::SizeOverrides{.fixedWEm = 4.6f, .fixedHEm = 1.8f};
-    mk::setSizeOverrides(open(row), size);
-    mk::setSizeOverrides(browse(row), size);
+    std::apply([&](auto&, auto&, auto&... buttons) {
+        (mk::setSizeOverrides(buttons, size), ...);
+    }, content.children);
     compact(row, single_line);
 }
 
 } // namespace field_ui
 
-// MKUI 普通下拉框借用 int*。在控件自己的绘制边界识别用户操作，
-// 初始化、刷新候选项和外部修改配置不会触发写回。
-template<mk::FixedString Id>
-struct Choice : mk::Combo<Id> {
-    int index = 0;
-    std::function<void(int)> onChange;
-
-    Choice() { this->current = &index; }
-
-    void draw(const Rect& r) {
-        auto* value = this->current.get();
-        if (!value) return;
-        const int previous = *value;
-        mk::Combo<Id>::draw(r);
-        if (*value != previous && onChange) onChange(*value);
+// 普通路径行由 MKUI 装配，挂载后再连接控件和本实例的局部选择。
+template<bool Open = false>
+struct LocalPath {
+    auto layout() {
+        using namespace Mk::ui;
+        if constexpr (Open)
+            return field_ui::pathUI("path"_id, button("reset"_id, "默认"),
+                button("open"_id, "打开"), button("browse"_id, "浏览"));
+        else
+            return field_ui::pathUI("path"_id, button("reset"_id, "默认"), button("browse"_id, "浏览"));
     }
-};
 
-// 仅在需要附加任务或局部选择时使用。布局、命中和事件都由原生子树处理。
-template<bool Reset = false>
-struct PathField {
-    decltype(Mk::ui::part(field_ui::inputUI<Reset>())) root{field_ui::inputUI<Reset>()};
-    mk::ChromeSlot chromeSlot{};
-    decltype(auto) operator[](auto key) & { return root[key]; }
-
-    PathField() { field_ui::configure(root, {}); }
-};
-
-struct LocalPath : PathField<true> {
+    Mk::View<LocalPath> ui;
     std::optional<std::string> override_path;
     std::function<std::string()> defaultPath;
 
@@ -213,41 +213,41 @@ struct LocalPath : PathField<true> {
         return defaultPath ? defaultPath() : std::string{};
     }
 
-    LocalPath() {
-        field_ui::value(root).valueFn = [this] { return path(); };
-        auto& reset = field_ui::reset(root);
-        mk::setSizeOverrides(reset, {.fixedWEm = 4.6f, .fixedHEm = 1.8f});
+    void init() {
+        field_ui::configure(ui.root(), {});
+        field_ui::value(*this).valueFn = [this] { return path(); };
+        auto& reset = field_ui::reset(*this);
         mk::setVisibleFn(reset, [this] { return defaultPath && override_path.has_value(); });
         reset.onClick([this] { override_path.reset(); });
     }
 
     void allow_clear(std::string label = "清空") {
-        auto& reset = field_ui::reset(root);
+        auto& reset = field_ui::reset(*this);
         reset.label = std::move(label);
         mk::setVisibleFn(reset, [this] { return override_path.has_value(); });
     }
 
-    void folder(DialogService& files, AppLog& log, AppFeedback& feedback,
-                std::string title, bool allow_open = true) {
-        field_ui::title(root) = std::move(title);
-        auto& open = field_ui::open(root);
-        mk::setVisible(open, allow_open);
-        if (allow_open) open.onClick([this, &log, &feedback] {
+    void folder(DialogService& files, AppLog& log, AppFeedback& feedback, std::string title) requires Open {
+        folder(files, std::move(title));
+        field_ui::open(*this).onClick([this, &log, &feedback] {
             const auto directory = path();
             if (!directory.empty()) open_path(log, feedback, directory);
         });
-        field_ui::browse(root).onClick([this, &files] {
+    }
+
+    void folder(DialogService& files, std::string title) {
+        field_ui::title(*this) = std::move(title);
+        field_ui::browse(*this).onClick([this, &files] {
             files.pick_folder([this](const std::string& picked) {
                 if (!picked.empty()) override_path = picked;
-            }, field_ui::title(root).c_str());
+            }, field_ui::title(*this).c_str());
         });
     }
 
     void file(DialogService& files, std::string title, std::string pattern) {
-        field_ui::title(root) = std::move(title);
-        mk::setVisible(field_ui::open(root), false);
-        field_ui::browse(root).onClick([this, &files, pattern = std::move(pattern)] {
-            const auto& label = field_ui::title(root).get();
+        field_ui::title(*this) = std::move(title);
+        field_ui::browse(*this).onClick([this, &files, pattern = std::move(pattern)] {
+            const auto& label = field_ui::title(*this).get();
             files.pick_file([this](const std::string& picked) {
                 if (!picked.empty()) override_path = picked;
             }, label.c_str(), {{label, pattern}, {"所有文件", "*.*"}});
@@ -288,10 +288,7 @@ Vec2 br(const Rect& r);
 Rect inset(const Rect& r, float dx, float dy);
 Rect inset(const Rect& r, float l, float t, float right, float bottom);
 Rect cut_top(Rect& r, float h, float gap = 0.0f);
-Rect cut_bottom(Rect& r, float h, float gap = 0.0f);
 Rect cut_left(Rect& r, float w, float gap = 0.0f);
-Rect cut_right(Rect& r, float w, float gap = 0.0f);
-void split_columns(const Rect& r, float gap, std::initializer_list<float> weights, std::vector<Rect>& out);
 
 // —— 颜色 ——
 Color32 rgba(const Vec4& c, float alpha = 1.0f);
@@ -319,7 +316,6 @@ inline float animate_progress(mk::Motion& shown, float value) {
     return shown.value;
 }
 
-Color32 mix_color(Color32 a, Color32 b, float t);
 
 // —— 文字 ——
 float text_width(std::string_view s, float size = 0.0f);

@@ -15,11 +15,11 @@ using namespace Mk::ui;
 using Mk::ui::button;
 using Mk::ui::card;
 
-struct VersionPicker : Choice<"version"> {
-    bool manual = false;
-};
+struct BaseWeight {
+    Mk::View<BaseWeight> ui;
+    auto layout() { using namespace Mk::ui; return field_ui::pathUI("path"_id, button("reset"_id, "默认"), button("browse"_id, "浏览")); }
+    void init() { field_ui::configure(ui.root(), {}); }
 
-struct BaseWeight : PathField<> {
     std::string path(const WorkspaceSettings& settings, int version) const;
     std::array<std::string, 2> overrides;
 };
@@ -29,7 +29,7 @@ inline auto modeUI() {
         label("kindLabel"_id, gsv_caption("阶段")),
         combo("kind"_id),
         label("versionLabel"_id, gsv_caption("模型版本", "训练模型的版本")),
-        widget<VersionPicker>(),
+        combo("version"_id),
         label("rankLabel"_id, gsv_caption("LoRA 秩", "LoRA秩")),
         combo("rank"_id));
 }
@@ -63,9 +63,9 @@ inline auto saveUI() {
 
 inline auto extraUI() {
     return column("trainExtra"_id).children(
-        customWidget("graphs"_id, [] { return LocalPath{}; }),
-        customWidget("frontend"_id, [] { return LocalPath{}; }),
-        field_ui::pathUI("resumeFrom"_id),
+        component("graphs"_id, LocalPath<>{}),
+        component("frontend"_id, LocalPath<>{}),
+        field_ui::pathUI("resumeFrom"_id, button("reset"_id, "清空"), button("browse"_id, "浏览")),
         row("limitRow"_id).children(label("limitLabel"_id, gsv_caption("累计批次上限（0 为不限）")), sliderInt("limit"_id)));
 }
 
@@ -79,17 +79,17 @@ inline auto actionsUI() {
 inline auto formUI() {
     return column("trainingForm"_id).children(
         modeUI(),
-        customWidget("dataset"_id, [] { return LocalPath{}; }),
-        customWidget("base"_id, [] { return BaseWeight{}; }),
-        customWidget("output"_id, [] { return LocalPath{}; }),
+        component("dataset"_id, LocalPath<>{}),
+        component("base"_id, BaseWeight{}),
+        component("output"_id, LocalPath<true>{}),
         scheduleUI(),
         deviceUI(),
         saveUI(),
         actionsUI(),
         progressBar("progress"_id),
         textWrapped("status"_id),
-        field_ui::pathUI("checkpoint"_id),
-        field_ui::pathUI("weights"_id),
+        field_ui::resultUI("checkpoint"_id),
+        field_ui::resultUI("weights"_id),
         collapsing("trainAdvanced"_id, extraUI()));
 }
 
@@ -104,6 +104,7 @@ struct GsvTrainingPanel {
     Mk::View<GsvTrainingPanel> ui;
     auto layout() { return gsv_training_ui::layout(); }
     void connect(DialogService& dialogs);
+    void default_dataset(std::function<std::string()> source);
     void refresh(const Rect& rect);
 
 private:
@@ -119,7 +120,8 @@ private:
     bool grad_checkpointing_ = false;
     bool dpo_ = false;
     bool gpu_train_available_ = false;
-    int kind_ = 0, rank_ = 1, device_ = 0, amp_ = 0;
+    bool manual_version_ = false;
+    int kind_ = 0;
 
     void start();
     void cancel();

@@ -18,32 +18,31 @@ export extern "C++" {
 
 namespace voc::ui {
 
-struct ConversionInput : PathField<> {
+struct ConversionInput {
+    Mk::View<ConversionInput> ui;
+    auto layout() { using namespace Mk::ui; return field_ui::browseUI("path"_id); }
+    void init() { field_ui::configure(ui.root(), {}); }
+
     RvcConversion::Source single, batch;
     bool batch_mode = false;
     auto& active() { return batch_mode ? batch : single; }
 };
 
-struct SeparationInput : LocalPath {
+struct SeparationInput : LocalPath<> {
     std::vector<std::string> files;
 };
 
-struct SeparationModels : LocalPath {
-    tasks::Latest<std::string> scan;
+struct SeparationModels : LocalPath<> {
+    std::unique_ptr<tasks::Latest<std::string>> scan = std::make_unique<tasks::Latest<std::string>>();
     std::string uvr, rvc;
     bool scanning = false;
     void refresh(const AppConfig& cfg);
-};
-
-struct SeparationPreset : mk::SearchCombo<"rvcSepPreset"> {
-    int index = 1;
 };
 
 struct ModelPicker : mk::SearchCombo<"rvcModelPreset"> {
     tasks::Latest<std::vector<std::string>> scan;
     std::string directory, model;
     std::vector<std::string> paths;
-    int index = 0;
     bool scanning = false;
     void reload(const AppConfig& cfg);
     void refresh(RvcConversion& conversion);
@@ -53,7 +52,7 @@ struct SpeakerPicker : mk::SearchCombo<"rvcSpeaker"> {
     tasks::Latest<std::expected<RvcModelSpeakerInfo, std::string>> read;
     std::string model, error;
     bool loading = false;
-    int count = 0, index = 0;
+    int count = 0;
     std::vector<int> ids;
     void refresh(AppConfig& cfg);
 };
@@ -212,22 +211,22 @@ inline auto modelMenuUI() {
 
 inline auto convertColUI() {
     return column("rvcConvertCol"_id).children(
-        customWidget("rvcParamsTitle"_id, [] { return SectionTitle{}; }),
+        field_ui::headingUI("rvcParamsTitle"_id),
         spacer("rvcHeadGap"_id),
         modelMenuUI(),
-        field_ui::pathUI("rvcModel"_id),
+        field_ui::browseUI("rvcModel"_id),
         convertModeUI(),
-        customWidget("rvcInput"_id, [] { return ConversionInput{}; }),
+        component("rvcInput"_id, ConversionInput{}),
         checkBox("rvcRecursive"_id),
         checkBox("rvcOverwrite"_id),
         button("rvcPickDir"_id, "选择输入目录（批量转换）"),
         batchOutputUI(),
-        field_ui::pathUI("rvcRoot"_id),
-        field_ui::pathUI("rvcIndex"_id),
+        field_ui::browseUI("rvcRoot"_id),
+        field_ui::pathUI("rvcIndex"_id, button("reset"_id, "清空"), button("browse"_id, "浏览")),
         pitchHeadUI(),
         inputInt("rvcPitch"_id),
         f0HeadUI(),
-        widget<Choice<"rvcF0">>(),
+        combo("rvcF0"_id),
         indexHeadUI(),
         sliderF("rvcIndexRate"_id),
         protectHeadUI(),
@@ -241,11 +240,11 @@ inline auto convertColUI() {
         resampleHeadUI(),
         sliderInt("rvcResample"_id),
         deviceHeadUI(),
-        widget<Choice<"rvcDevice">>(),
+        combo("rvcDevice"_id),
         halfHeadUI(),
-        widget<Choice<"rvcHalfMode">>(),
+        combo("rvcHalfMode"_id),
         formatHeadUI(),
-        widget<Choice<"rvcFormat">>(),
+        combo("rvcFormat"_id),
         bitrateHeadUI(),
         sliderInt("rvcBitrate"_id),
         advancedUI(),
@@ -315,8 +314,8 @@ inline auto toolInfoActionsUI() {
 
 inline auto mergeToolBodyUI() {
     return column("rvcMergeToolBody"_id).children(
-        customWidget("rvcToolA"_id, [] { return LocalPath{}; }),
-        customWidget("rvcToolB"_id, [] { return LocalPath{}; }),
+        component("rvcToolA"_id, LocalPath<>{}),
+        component("rvcToolB"_id, LocalPath<>{}),
         alphaHeadUI(),
         sliderF("rvcToolAlpha"_id),
         mergeSrHeadUI(),
@@ -334,7 +333,7 @@ inline auto mergeToolBodyUI() {
 
 inline auto extractToolBodyUI() {
     return column("rvcExtractToolBody"_id).children(
-        customWidget("rvcToolExtractModel"_id, [] { return LocalPath{}; }),
+        component("rvcToolExtractModel"_id, LocalPath<>{}),
         extractSrHeadUI(),
         combo("rvcToolSr"_id),
         extractF0HeadUI(),
@@ -369,7 +368,7 @@ inline auto infoToolGroupUI() {
 
 inline auto toolColUI() {
     return column("rvcToolCol"_id).children(
-        customWidget("rvcToolTitle"_id, [] { return SectionTitle{}; }),
+        label("rvcToolTitle"_id, "RVC 模型工具"),
         mergeToolGroupUI(),
         extractToolGroupUI(),
         infoToolGroupUI(),
@@ -390,18 +389,18 @@ inline auto separationActionsUI() {
 
 inline auto separationColUI() {
     return column("rvcSepCol"_id).children(
-        customWidget("rvcSepTitle"_id, [] { return SectionTitle{}; }),
-        customWidget("rvcSepInput"_id, [] { return SeparationInput{}; }),
+        label("rvcSepTitle"_id, "PyMSS 音源分离"),
+        component("rvcSepInput"_id, SeparationInput{}),
         button("rvcSepInputDir"_id, "选择输入目录"),
         row("rvcSepPresetRow"_id).children(
             label("caption"_id, ""),
-            widget<SeparationPreset>()),
+            searchCombo("rvcSepPreset"_id)),
         label("rvcSepModelInfo"_id, ""),
-        customWidget("rvcSepModels"_id, [] { return SeparationModels{}; }),
-        customWidget("rvcSepWeights"_id, [] { return LocalPath{}; }),
-        customWidget("rvcSepYaml"_id, [] { return LocalPath{}; }),
-        customWidget("rvcSepPrimary"_id, [] { return LocalPath{}; }),
-        customWidget("rvcSepSecondary"_id, [] { return LocalPath{}; }),
+        component("rvcSepModels"_id, SeparationModels{}),
+        component("rvcSepWeights"_id, LocalPath<>{}),
+        component("rvcSepYaml"_id, LocalPath<>{}),
+        component("rvcSepPrimary"_id, LocalPath<true>{}),
+        component("rvcSepSecondary"_id, LocalPath<true>{}),
         row("rvcSepDeviceRow"_id).children(
             label("caption"_id, ""),
             combo("rvcSepDevice"_id)),
@@ -493,7 +492,7 @@ struct SeparationPanel {
     WorkspaceSettings& settings;
     DialogService& files;
     std::unique_ptr<SeparationJob> job = std::make_unique<SeparationJob>();
-    int separation_device_ = 0, separation_format_ = 1, separation_bitrate_ = 320;
+    int separation_bitrate_ = 320;
     Mk::View<SeparationPanel> ui;
     auto layout() { return rvc_ui::separationUI(); }
     void init();
@@ -556,7 +555,7 @@ inline void RvcPage::notify(const auto& signal) {
     form["rvcModelMenu"_id]["rvcModelPreset"_id].scan.set_completion_signal(signal);
     ui.find("rvcTabFaq"_id).read->set_completion_signal(signal);
     ui.find("rvcTabTools"_id).hints->set_completion_signal(signal);
-    ui.find("rvcTabSep"_id).ui.find("rvcSepModels"_id).scan.set_completion_signal(signal);
+    ui.find("rvcTabSep"_id).ui.find("rvcSepModels"_id).scan->set_completion_signal(signal);
 }
 } // namespace voc::ui
 }

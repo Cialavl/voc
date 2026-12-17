@@ -16,6 +16,7 @@ class WorkspaceSettings {
 public:
     AppConfig cfg;
     ModelCatalog models;
+    std::size_t models_revision = 0;
     AppLog log{&now_since_start};
     AppFeedback feedback;
     bool dirty_settings = false;

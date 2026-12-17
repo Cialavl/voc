@@ -70,9 +70,7 @@ void FactoryPage::connect(WorkspaceSettings& prefs, VoiceCatalog& voices, Dialog
 		auto& card = root["factoryParamsCard"_id];
 		auto& col = card["factoryParams"_id];
 
-		auto& head = col["factoryHead"_id];
-		head.title = "批量音色包";
-		head.subtitle = "从原始录音自动切分并生成音色包";
+		field_ui::heading(col["factoryHead"_id], "批量音色包", "从原始录音自动切分并生成音色包");
 
 		setSizeOverrides(col["factoryRaw"_id], {.fixedHEm = 3.15f});
 		setSizeOverrides(col["factoryVoices"_id], {.fixedHEm = 3.15f});
@@ -91,7 +89,6 @@ void FactoryPage::connect(WorkspaceSettings& prefs, VoiceCatalog& voices, Dialog
 				a.settings.feedback.toast("素材目录已更新");
 			}, "选择素材目录");
 		};
-		mk::setVisible(field_ui::open(raw), false);
 
 		auto& voices = col["factoryVoices"_id];
 		field_ui::configure(voices, "输出音色库");
@@ -108,7 +105,6 @@ void FactoryPage::connect(WorkspaceSettings& prefs, VoiceCatalog& voices, Dialog
 				a.settings.feedback.toast("输出音色库已更新");
 			}, "选择输出目录");
 		};
-		mk::setVisible(field_ui::open(voices), false);
 
 		// 切片预设（与 设置 → 声音切片 共用同一套参数）
 		auto& presetRow = col["factoryPresetRow"_id];

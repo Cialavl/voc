@@ -450,8 +450,6 @@ void StudioPage::init() {
 
 	auto& scriptHead = scriptCol["scriptHead"_id];
 	flat(scriptHead);
-	auto& scriptTitle = scriptHead["scriptTitle"_id];
-	scriptTitle.title = "台词脚本";
 	setSizeOverrides(scriptHead, {.fixedHEm = 1.8f});
 	setStretch(scriptHead["scriptHeadGrow"_id], 1.0f);
 
@@ -504,7 +502,6 @@ void StudioPage::init() {
 	flat(voiceHead);
 	auto& picker = voiceHead["voicePicker"_id];
 	picker.name = "##studioVoice";
-	picker.selected = &picker.index;
     picker.onChange = [&a, &picker](int index) {
         const auto& path = picker.paths.at(index);
         if (!a.can_select_voice() || a.settings.cfg.selected_voice == path) return;
@@ -535,7 +532,6 @@ void StudioPage::init() {
 
 	auto& recentHead = recentCol["recentHead"_id];
 	flat(recentHead);
-	recentHead["recentTitle"_id].title = "最近生成";
 	setSizeOverrides(recentHead, {.fixedHEm = 1.7f});
 	setStretch(recentHead["recentHeadGrow"_id], 1.0f);
 
@@ -662,7 +658,6 @@ void StudioPage::init() {
 
 	auto& runHead = runCol["runHead"_id];
 	flat(runHead);
-	runHead["runTitle"_id].title = "运行";
 	setStretch(runHead["runHeadGrow"_id], 1.0f);
 
 	auto& stateChip = runHead["runStateChip"_id];

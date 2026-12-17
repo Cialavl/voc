@@ -40,6 +40,9 @@ struct AnnotationWindow {
     auto& wave() const { return detail()["wave"_id]; }
     auto& dialogs() { return window["dialogs"_id]; }
 
+    struct Ready {};
+    void onMessage(Ready) { window.requestFrame(); }
+
     void init() {
         // 与主窗口一致：调整窗口大小只重排控件，不缩放标注窗口的字号和元素。
         window.host().setScalePolicy(policy);
@@ -67,13 +70,14 @@ struct AnnotationWindow {
         mk::setStretch(detail()["transcript"_id], 1.f);
         mk::setSizeOverrides(gap, {.fixedWEm = 4.1f});
         detail()["wave"_id].seek = [this](float where) { if (!pending) seek(where); };
-        detail()["transcript"_id].onChange = [this] { text_changed(); };
+        detail()["transcript"_id].lines = 3;
+        detail()["transcript"_id].onChange = [this](const std::string&) { text_changed(); };
         detail()["source"_id]["copy"_id].onClick([this] {
             if (page.rows.empty()) return;
             mk::setClipboard(page.rows[page.focus].path);
             status(gsv_caption("路径已复制"));
         });
-        dialogs().onResponse = [this](AnnotationPrompt::Choice choice) { respond(choice); };
+        dialogs().onResponse = [this](AnnotationPrompt::Response choice) { respond(choice); };
         dialogs().onSave = [this] { submit(Action::Save); };
         list.multiSelect = &selection;
         list.border = false;
@@ -164,7 +168,7 @@ struct AnnotationWindow {
     void select(std::size_t index) {
         wave().reset();
         page.focus = index;
-        ++text_id;
+        detail()["transcript"_id].name = std::format("##transcript-{}", ++text_id);
         status({});
         load_clip();
     }
@@ -239,6 +243,7 @@ struct AnnotationWindow {
             status(std::move(reply.error), true);
             return;
         }
+        detail()["transcript"_id].value = nullptr;
         page = std::move(reply.page);
         if (action != Action::Save) {
             selection.clear();
@@ -280,11 +285,11 @@ struct AnnotationWindow {
             if (!wave().playback.active()) status(gsv_caption("播放已停止"));
         }
         present();
-        if (wave().playback.active() || wave().decoding || pending) window.requestFrame();
+        if (wave().playback.active()) window.requestFrame();
     }
 
     void present();
-    void respond(AnnotationPrompt::Choice choice);
+    void respond(AnnotationPrompt::Response choice);
 };
 
 void AnnotationWindow::present() {
@@ -344,7 +349,6 @@ void AnnotationWindow::present() {
     mk::setStyle(detail()["source"_id]["copy"_id], style_ghost(p, fs));
     detail()["heading"_id]["index"_id].text = row ? gsv_format("第 {} 条", page.first + page.focus + 1) : "";
     transcript.value = row ? &row->text : nullptr;
-    transcript.revision = text_id;
     audio.fraction = audio.clip ? static_cast<float>(static_cast<double>(audio.cursor) / audio.clip->audio.samples.size()) : 0.f;
     mk::setEnabled(detail()["seek"_id], audio.clip.has_value());
     transport["time"_id].text = audio.clip ? gsv_format("{:.3f} 秒 / {:.3f} 秒",
@@ -367,21 +371,21 @@ void AnnotationWindow::present() {
     set_text_color(footer["dirty"_id], p.warning);
 }
 
-void AnnotationWindow::respond(AnnotationPrompt::Choice choice) {
+void AnnotationWindow::respond(AnnotationPrompt::Response choice) {
     switch (choice) {
-    case AnnotationPrompt::Choice::Accept:
+    case AnnotationPrompt::Response::Accept:
         close_after = true;
         submit(Action::Save);
         break;
-    case AnnotationPrompt::Choice::Discard:
+    case AnnotationPrompt::Response::Discard:
         discard = true;
         window.close();
         break;
-    case AnnotationPrompt::Choice::Cancel:
+    case AnnotationPrompt::Response::Cancel:
         exit_after = false;
         if (!wave().clip) load_clip();
         break;
-    case AnnotationPrompt::Choice::None: break;
+    case AnnotationPrompt::Response::None: break;
     }
 }
 
@@ -395,6 +399,9 @@ AnnotationWindow* AnnotationEditor::live() const {
 void AnnotationEditor::bind_main(const Mk::Window<Workbench>& parent) {
     create_child_ = [&parent, ref = parent.weak()](Mk::Floating placement, std::shared_ptr<Session> job, bool in_place) {
         if (!ref) throw std::runtime_error("主窗口已关闭");
+        job->worker.set_completion_signal([parent_ready = parent.endpoint<TaskCompleted>()]() noexcept {
+            (void)parent_ready.post({screen::Gsv});
+        });
         return std::make_unique<Mk::Window<AnnotationWindow>>(parent, placement, parent.endpoint<CloseMainWindow>(),
             std::move(job), in_place, parent.host().scalePolicy().value_or(Mk::ScalePolicy{}));
     };
@@ -408,6 +415,12 @@ void AnnotationEditor::open(std::string input, std::string output, bool in_place
     auto job = std::make_shared<Session>();
     auto child = create_child_(Mk::Floating{}.size(width, height).center(), job, in_place);
     try {
+        // 页面操作会产生多次回复，整个会话结束时才通知主窗口。
+        const auto ready = [sender = child->endpoint<AnnotationWindow::Ready>()]() noexcept {
+            (void)sender.post({});
+        };
+        job->on_reply = ready;
+        (*child)->wave().decode.set_completion_signal(ready);
         job->worker.submit([owner = job.get(), input = std::move(input), output = std::move(output),
                             in_place](std::stop_token stop) {
             return review_annotations(input, output, in_place, stop, [owner, stop](auto model, auto start, auto count) {
@@ -516,7 +529,7 @@ bool AnnotationEditor::exercise() {
         break;
     case 6:
         if (!view->dialogs().prompt.alive || !view->exit_after) return false;
-        view->dialogs().prompt["annotationPrompt"_id].choice = AnnotationPrompt::Choice::Cancel;
+        view->dialogs().prompt["annotationPrompt"_id].choice = AnnotationPrompt::Response::Cancel;
         view->window.requestFrame();
         break;
     case 7:
@@ -534,7 +547,7 @@ void AnnotationEditor::save_for_check() {
     auto* view = live();
     if (!view) return;
     if (view->dialogs().prompt.alive) {
-        view->dialogs().prompt["annotationPrompt"_id].choice = AnnotationPrompt::Choice::Accept;
+        view->dialogs().prompt["annotationPrompt"_id].choice = AnnotationPrompt::Response::Accept;
         view->window.requestFrame();
     } else {
         view->window["review"_id]["bar"_id]["save"_id].onClick();

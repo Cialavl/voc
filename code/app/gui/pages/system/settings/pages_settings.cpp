@@ -114,9 +114,7 @@ void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
 		auto& card = tabs["tabGeneral"_id]["tabGeneralWrap"_id]["generalScroll"_id]["tabGeneralCol"_id]["pathsCard"_id];
 		auto& col = card["pathsCol"_id];
 
-		auto& head = col["pathsHead"_id];
-		head.title = "路径";
-		head.subtitle = "工作区、音色库与输出位置";
+		field_ui::heading(col["pathsHead"_id], "路径", "工作区、音色库与输出位置");
 
 		auto& rowRoot = col["rowRoot"_id];
 		field_ui::configure(rowRoot, "工作区", true);
@@ -171,7 +169,6 @@ void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
 
 		field_ui::value(rowCfg).valueFn = [this] { return prefs.cfg.settings_path(); };
 		field_ui::open(rowCfg).onClick = [this] { open_path(prefs.log, prefs.feedback, prefs.cfg.settings_path()); };
-		mk::setVisible(field_ui::browse(rowCfg), false);
 
 		setStretch(col["pathsFill"_id], 1.0f);
 		setStretch(col["pathsActions"_id]["actionsGrow"_id], 1.0f);
@@ -229,7 +226,9 @@ void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
 			path(col["sliceVad"_id], Recognition);
 			path(col["sliceCtc"_id], Recognition);
 			path(col["mlRowGsvUvr"_id], Enhancement);
-			path(col["denoise"_id], Enhancement);
+			auto& denoise = col["denoise"_id];
+			setVisible(denoise, business == Enhancement);
+			if (business == Enhancement) field_ui::compact(denoise, width >= metrics::fontSize() * 37.f);
 		};
 		auto& title = col["modelTitle"_id];
 		setStretch(title["heading"_id], 1.f);
@@ -348,7 +347,6 @@ void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
 		auto& denoise = col["denoise"_id];
 		field_ui::configure(denoise, "FRCRN 降噪权重（自动）");
 		field_ui::value(denoise).valueFn = [this] { return prefs.models.denoise.empty() ? std::string("未找到") : prefs.models.denoise; };
-		mk::setVisible(field_ui::browse(denoise), false);
 		field_ui::open(denoise).onClick = [this] { open_path(prefs.log, prefs.feedback, prefs.models.denoise); };
 		auto& whisper = col["sliceWhisper"_id];
 		field_ui::configure(whisper, "语音识别模型（ggml-*.bin）", true);
@@ -406,9 +404,7 @@ void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
 		auto& card = tabs["tabSlice"_id]["tabSliceWrap"_id]["sliceScroll"_id]["tabSliceCol"_id]["sliceCard"_id];
 		auto& col = card["sliceCol"_id];
 
-		auto& head = col["sliceHead"_id];
-		head.title = "声音切片";
-		head.subtitle = "把长录音切成一句一句的音色包";
+		field_ui::heading(col["sliceHead"_id], "声音切片", "把长录音切成一句一句的音色包");
 
 		col["sliceIntro"_id].text =
 			"「批量音色包」会按台词切分录音。可直接选择预设，也可在这里调整分段参数。";
@@ -565,9 +561,7 @@ void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
 		auto& card = tabs["tabLook"_id]["tabLookWrap"_id]["lookScroll"_id]["tabLookCol"_id]["lookCard"_id];
 		auto& col = card["lookCol"_id];
 
-		auto& head = col["lookHead"_id];
-		head.title = "外观";
-		head.subtitle = "主题与界面缩放";
+		field_ui::heading(col["lookHead"_id], "外观", "主题与界面缩放");
 
 		col["themeLabel"_id].textColor = mk::ColorSlot::TextDisabled;
 
@@ -607,9 +601,7 @@ void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
 		auto& card = tabs["tabAbout"_id]["tabAboutWrap"_id]["aboutScroll"_id]["tabAboutCol"_id]["aboutCard"_id];
 		auto& col = card["aboutCol"_id];
 
-		auto& head = col["aboutHead"_id];
-		head.title = "关于";
-		head.subtitle = "声匠 · 音色克隆工作台";
+		field_ui::heading(col["aboutHead"_id], "关于", "声匠 · 音色克隆工作台");
 
 		field_ui::caption(col["abVer"_id], "版本");
 		col["abVer"_id]["value"_id].text = "v1.0.0";
@@ -627,7 +619,6 @@ void SettingsPage::connect(LongCat& studio, const GsvState& gsv) {
 
 		field_ui::value(cfgRow).valueFn = [this] { return prefs.cfg.settings_path(); };
 		field_ui::open(cfgRow).onClick = [this] { open_path(prefs.log, prefs.feedback, prefs.cfg.settings_path()); };
-		mk::setVisible(field_ui::browse(cfgRow), false);
 		setStretch(col["aboutFill"_id], 1.0f);
 
 		setStretch(col["aboutBtns1"_id]["aboutGrow1"_id], 1.0f);
@@ -777,7 +768,7 @@ void SettingsPage::draw(const Rect& r) {
 		setSizeOverrides(combo, {.fixedWEm = 10.f});
 		if constexpr (std::same_as<std::remove_cvref_t<decltype(value)>, bool>) {
 			combo.index = value;
-			combo.current = &combo.index;
+			combo.current = nullptr;
 		} else combo.current = &value;
 		combo.items = items;
 		combo.count = count;
@@ -801,57 +792,65 @@ void SettingsPage::draw(const Rect& r) {
 	// 文件、总状态和加载条件共享后台扫描结果，不在绘制时读取磁盘。
 	auto& files = col["files"_id];
 	files.spacing = fs * .4f;
-	const auto& blocks = clone ? model.files : gsv ? catalog.gsv_blocks : catalog.rvc_blocks;
-	const std::pair<const char*, const std::string*> entries[] = {
-		{"Whisper", &cfg.whisper_model}, {"Silero VAD", &cfg.vad_model}, {"CTC", &cfg.ctc_model},
-		{"CTC 词表", &cfg.ctc_vocab}, {"UVR5", &cfg.gsv_uvr}, {"FRCRN", &catalog.denoise}};
-	bool missing = false;
-	const auto count = asr ? 4u : enhance ? 2u : blocks.size() + (clone ? 1 : 0);
-	auto state = [&](const std::string& path) -> std::string {
+	auto& summary = col["summary"_id];
+	auto& details = summary["details"_id];
+	const bool scanning = catalog.path_state.empty();
+	auto state = [&](const std::string& path, bool* absent = nullptr) -> std::string {
 		const auto it = catalog.path_state.find(path);
 		if (it == catalog.path_state.end()) return "检查中…";
 		const auto& file = it->second;
+		if (absent) *absent = file.kind == PathStatus::Missing || file.kind == PathStatus::Unset;
 		switch (file.kind) {
 		case PathStatus::Unset: return "未设置";
 		case PathStatus::Missing: return "缺失";
 		case PathStatus::Directory: return "目录存在";
 		case PathStatus::File: return file.bytes ? "就绪 · " + format_bytes(*file.bytes) : "存在";
 		}
-		return {};
+		std::unreachable();
 	};
-	auto show_file = [&](auto& row, std::size_t i) {
-		setVisible(row, i < count);
-		if (i >= count) return;
-		auto& status = row["value"_id];
-		if (asr || enhance) {
-			const auto& [label, path] = entries[i + (asr ? 0 : 4)];
-			field_ui::caption(row, label, 1.15f);
-			status.text = state(*path);
-			const auto it = catalog.path_state.find(*path);
-			const bool absent = it != catalog.path_state.end() &&
-				(it->second.kind == PathStatus::Missing || it->second.kind == PathStatus::Unset);
+	const auto display = std::tuple{group, prefs.models_revision, cfg.light_theme};
+	if (details.displayed != display) {
+		files.clear();
+		bool missing = false;
+		auto add = [&](std::string_view label, std::string text, const Vec4& color) {
+			using Row = decltype(Mk::ui::part(field_ui::infoUI("file"_id)));
+			auto row = std::make_unique<Row>(field_ui::infoUI("file"_id));
+			field_ui::caption(*row, label, 1.15f);
+			auto& value = (*row)["value"_id];
+			value.text = std::move(text);
+			set_text_color(value, color);
+			files.add(mk::AnyWidget::own(std::move(row)));
+		};
+		auto path = [&](const char* label, const std::string& file) {
+			bool absent = false;
+			auto text = state(file, &absent);
 			missing |= absent;
-			set_text_color(status, absent ? p.warning : p.text_muted);
-		} else if (clone && i == blocks.size()) {
-			field_ui::caption(row, "DiT 模型包", 1.15f);
-			status.text = package_text(model);
-			set_text_color(status, model.package_ok ? p.success : p.danger);
+			add(label, std::move(text), absent ? p.warning : p.text_muted);
+		};
+		if (asr) {
+			path("Whisper", cfg.whisper_model);
+			path("Silero VAD", cfg.vad_model);
+			path("CTC", cfg.ctc_model);
+			path("CTC 词表", cfg.ctc_vocab);
+		} else if (enhance) {
+			path("UVR5", cfg.gsv_uvr);
+			path("FRCRN", catalog.denoise);
 		} else {
-			const auto& item = blocks[i];
-			field_ui::caption(row, item.name, 1.15f);
-			status.text = file_status_text(item);
-			set_text_color(status, file_status_color(item, p));
-			missing |= !item.present && item.required;
+			const auto& blocks = clone ? model.files : gsv ? catalog.gsv_blocks : catalog.rvc_blocks;
+			for (const auto& item : blocks) {
+				add(item.name, file_status_text(item), file_status_color(item, p));
+				missing |= !item.present && item.required;
+			}
+			if (clone) {
+				add("DiT 模型包", package_text(model), model.package_ok ? p.success : p.danger);
+				missing = !model.ready;
+			}
+			if (gsv) missing = !catalog.gsv_ready;
 		}
-	};
-	std::size_t index = 0;
-	std::apply([&](auto&... row) { (show_file(row, index++), ...); }, files.children);
-	const bool scanning = catalog.path_state.empty();
-	if (clone) missing = !model.ready;
-	if (gsv) missing = !catalog.gsv_ready;
-	auto& summary = col["summary"_id];
-	auto& details = summary["details"_id];
-	if (!scanning) details.update(group, missing);
+		if (!scanning) details.update(group, missing);
+		details.displayed = display;
+	}
+	const bool missing = details.had_issues[group];
 	auto& status = summary["status"_id];
 	status.text = scanning ? "正在检查模型…" : missing ? "部分模型文件需要检查" :
 		clone ? "4 个必需文件及 DiT 包就绪" : gsv ? "合成模型文件齐全" :

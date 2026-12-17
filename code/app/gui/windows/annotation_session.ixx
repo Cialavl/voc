@@ -82,6 +82,7 @@ struct Session {
     bool closed = false;
     std::optional<Request> pending;
     std::optional<Reply> reply;
+    std::move_only_function<void() noexcept> on_reply;
     tasks::Latest<std::string> worker;
 
     void run(AnnotationWindowModel model, std::size_t start, std::size_t count, std::stop_token stop) {
@@ -89,6 +90,9 @@ struct Session {
         for (;;) {
             std::unique_lock lock(mutex);
             reply.emplace(std::move(next));
+            lock.unlock();
+            on_reply();
+            lock.lock();
             wake.wait(lock, stop, [&] { return closed || pending.has_value(); });
             if (closed || stop.stop_requested()) return;
             auto request = std::exchange(pending, std::nullopt);

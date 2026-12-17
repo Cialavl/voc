@@ -122,7 +122,7 @@ bool RvcTraining::start_rvc_train(RvcTrainStage stage) {
     options.dataset_mode = settings.cfg.rvc_train_dataset_mode;
     options.single_speaker_id = settings.cfg.rvc_train_speaker_id;
     // P1-8 训练性能（task-27）：默认关 = 旧行为；runner 会在非 CUDA 时自动回退并审计
-    options.use_amp = settings.cfg.rvc_train_use_amp;
+    options.use_amp = options.amp_mode == 1;
     options.cache_data_on_device = settings.cfg.rvc_train_cache_device;
     options.cache_data_max_mb = settings.cfg.rvc_train_cache_max_mb;
 
@@ -183,7 +183,7 @@ bool RvcTraining::start_rvc_train(RvcTrainStage stage) {
                   : settings.cfg.rvc_train_dataset_mode == 3 ? "多说话人清单"
                                                     : "自动识别") +
                  " · 素材=" + options.media_path);
-    if (((settings.cfg.rvc_train_amp_mode != 2) || settings.cfg.rvc_train_use_amp || settings.cfg.rvc_train_cache_device) &&
+    if ((settings.cfg.rvc_train_amp_mode != 2 || settings.cfg.rvc_train_cache_device) &&
         (settings.cfg.rvc_train_device == 0 || !rvc_train_cuda_available())) {
         settings.log.append_audit("RVC 训练性能：训练设备非 CUDA（或构建无 CUDA），AMP/GPU 缓存将回退 fp32/不缓存");
     }
