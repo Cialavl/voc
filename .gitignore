@@ -48,6 +48,7 @@ build-*.ninja
 *.cubin
 
 # Local editor settings and tooling caches
+/code/.kwon/
 /.vs/
 .vscode/
 .cache/
