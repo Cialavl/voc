@@ -174,11 +174,3 @@ private:
 std::unique_ptr<Backend> make_backend() { return std::make_unique<TvlibBackend>(); }
 
 } // namespace voc::inference::longcat::detail
-
-namespace voc::inference::longcat {
-
-double estimate_seconds(std::string_view text, double max_seconds) {
-    return tvlib::estimate_seconds(text, max_seconds);
-}
-
-} // namespace voc::inference::longcat

@@ -1,8 +1,9 @@
+module;
 #include <windows.h>
 #include <dxgi.h>
 #include <wrl/client.h>
+module voc.foundation.gpu_adapter;
 import std;
-import voc.foundation.gpu_adapter;
 
 namespace voc::gpu {
 namespace {

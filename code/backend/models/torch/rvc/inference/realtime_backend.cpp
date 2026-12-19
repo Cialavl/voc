@@ -24,6 +24,7 @@ import rvc.pipeline;
 import voc.foundation.paths;
 import voc.foundation.gpu_adapter;
 
+extern "C++" {
 namespace voc::rvc_backend {
 namespace {
 
@@ -791,3 +792,5 @@ bool run_realtime_engine_selfcheck(const RealtimeBackendConfig& config, const Ba
 }
 
 }  // namespace voc::rvc_backend
+
+} // extern "C++"

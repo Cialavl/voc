@@ -14,6 +14,7 @@ import rvc.io;
 #endif
 
 #ifdef VOCSP_WITH_UNIASR
+extern "C++" {
 namespace voc::vocsp {
 namespace {
 
@@ -379,3 +380,5 @@ std::string UniAsr::transcribe(std::span<const float>, std::stop_token) const { 
 } // namespace voc::vocsp
 
 #endif
+
+} // extern "C++"

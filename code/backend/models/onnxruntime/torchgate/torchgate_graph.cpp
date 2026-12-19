@@ -8,7 +8,9 @@ module rvc.core.api;
 import std;
 import rvc.models.dml;
 import rvc.models.dml.native_graph;
+extern "C++" {
 #include "backend/models/onnxruntime/torchgate/torchgate_graph.h"
+}
 
 extern "C++" {
 namespace rvc::models::dml {

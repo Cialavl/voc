@@ -7,6 +7,7 @@ import voc.audio.devices;
 import voc.inference.service.rvc;
 import voc.rvc.backend;
 
+extern "C++" {
 namespace voc::audio {
 namespace {
 
@@ -229,3 +230,5 @@ void RealtimeTransport::stop() {
 }
 
 } // namespace voc::audio
+
+} // extern "C++"

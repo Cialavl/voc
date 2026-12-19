@@ -4,9 +4,7 @@ import std;
 // 实时链路的诊断采集（自测 A/B 录音）。与 RealtimeSession 核心解耦：
 // 只有配置提供 capture_wet/capture_dry 时才累积样本，flush() 负责写 WAV 并报告失败。
 
-export extern "C++" {
-
-namespace voc::audio {
+export namespace voc::audio {
 
 class RealtimeCapture {
  public:
@@ -30,5 +28,3 @@ class RealtimeCapture {
 };
 
 } // namespace voc::audio
-
-}

@@ -1,3 +1,5 @@
+module;
+#include <stdint.h>
 module voc.compute.training;
 import std;
 import voc.compute.runtime;

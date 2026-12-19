@@ -1,4 +1,5 @@
 module;
+#include <stdint.h>
 
 #include <cmath>
 #include <cstdint>
@@ -6,7 +7,6 @@ module;
 
 module rvc.training.tensorboard_events;
 import std;
-import rvc.training.tensorboard_events;
 
 extern "C++" {
 namespace rvc::train {

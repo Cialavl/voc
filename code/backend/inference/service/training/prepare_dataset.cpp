@@ -5,6 +5,7 @@ import gsv.training.dataset;
 import voc.training.synthesis.gsv.dataset_gpu;
 import voc.inference.service.runtime;
 
+extern "C++" {
 namespace voc {
 namespace {
 struct DatasetGpuAbi {
@@ -59,3 +60,5 @@ gsv::train::PrepareDatasetResult prepare_gsv_dataset(const gsv::train::PrepareDa
             .reused = result.reused != 0};
 }
 }
+
+} // extern "C++"

@@ -6,6 +6,7 @@ import std;
 import rvc.io;
 import voc.foundation.paths;
 
+extern "C++" {
 namespace voc::rvc_model_tools {
 
 std::expected<SpeakerMetadata, std::string> read_speaker_metadata(const std::string& model_path) {
@@ -76,3 +77,5 @@ std::expected<ArtifactInfo, std::string> inspect_model_artifact(const std::strin
 }
 
 } // namespace voc::rvc_model_tools
+
+} // extern "C++"

@@ -1,6 +1,6 @@
+module voc.compute.gsv.synthesis_service;
 import std;
 import gsv;
-import voc.compute.gsv.synthesis_service;
 import voc.inference.service.gsv;
 import voc.inference.service.gsv.cpu_session;
 import voc.tasks.tasks;

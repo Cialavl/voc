@@ -27,6 +27,7 @@ import rvc.runtime;
 
 #include "backend/models/torch/rvc/common/src/models/detail/torch_mapping.h"
 
+extern "C++" {
 namespace voc::rvc_backend {
 namespace {
 
@@ -428,3 +429,5 @@ std::expected<void, std::string> write_host_audio_file(
 }
 
 }  // namespace voc::rvc_backend
+
+} // extern "C++"

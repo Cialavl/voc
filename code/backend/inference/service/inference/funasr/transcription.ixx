@@ -1,9 +1,7 @@
 export module voc.inference.service.funasr;
 import std;
 
-export extern "C++" {
-
-namespace voc::vocsp {
+export namespace voc::vocsp {
 
 bool funasr_assets_available(const std::string& models, const std::string& variant);
 class FunAsrSession {
@@ -20,5 +18,3 @@ private:
 };
 
 } // namespace voc::vocsp
-
-}

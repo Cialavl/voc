@@ -18,7 +18,8 @@ target_sources(voc_longcat_service_core PUBLIC FILE_SET CXX_MODULES BASE_DIRS . 
 target_link_libraries(voc_longcat_service_core PUBLIC voc_longcat_profile_api PRIVATE voc_tasks)
 
 add_library(voc_longcat_tvlib_backend STATIC
-    longcat_tvlib_backend.cpp)
+    longcat_tvlib_backend.cpp
+    longcat_estimate.cpp)
 voc_configure_msvc(voc_longcat_tvlib_backend)
 target_link_libraries(voc_longcat_tvlib_backend PRIVATE
     voc_longcat_service_core

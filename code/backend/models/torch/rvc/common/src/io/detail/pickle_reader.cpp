@@ -1,5 +1,6 @@
 module;
 #include <cstring>
+#include <stdint.h>
 
 module rvc.io.detail.pickle_reader;
 import std;

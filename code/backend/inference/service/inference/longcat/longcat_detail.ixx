@@ -26,6 +26,7 @@ public:
 };
 
 // 真实实现由 voc_longcat_tvlib_backend 提供；轻量 CLI 测试链接 fake 提供方。
-std::unique_ptr<Backend> make_backend();
+// 链接期提供方（真实/测试 fake）位于全局模块的 .cpp，按 C++ linkage 导出声明。
+extern "C++" { std::unique_ptr<Backend> make_backend(); }
 
 } // namespace voc::inference::longcat::detail

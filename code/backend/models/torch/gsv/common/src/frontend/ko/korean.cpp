@@ -1,4 +1,5 @@
 module;
+#include <stdint.h>
 
 #include <mecab.h>
 #include <windows.h>

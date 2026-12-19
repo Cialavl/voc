@@ -1,5 +1,5 @@
+module voc.inference.longcat;
 import std;
-import voc.inference.longcat;
 import voc.inference.longcat.assets;
 import voc.inference.longcat.detail;
 import voc.tasks.job;

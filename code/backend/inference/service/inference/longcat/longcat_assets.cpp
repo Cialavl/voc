@@ -1,6 +1,6 @@
+module voc.inference.longcat.assets;
 import std;
 import voc.longcat.profile;
-import voc.inference.longcat.assets;
 
 // 资产身份与音色包文件检查的实现单元（模块接口见 longcat_assets.ixx）。
 // 只用标准库：服务核心与轻量检查目标都链接本单元，不引入 Torch / foundation。

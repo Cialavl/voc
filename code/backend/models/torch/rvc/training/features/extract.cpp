@@ -15,7 +15,6 @@ import rvc.models.rmvpe;
 import voc.foundation.gpu_adapter;
 #include "backend/models/torch/rvc/training/features/extract.h"
 
-extern "C++" {
 namespace rvc::train {
 using torch::Tensor;
 namespace {
@@ -105,6 +104,5 @@ std::vector<float> extract_dataset_f0(rvc::models::Rmvpe* rmvpe, rvc::models::dm
         values.resize(frame_count, 0.0F);
     }
     return values;
-}
 }
 }

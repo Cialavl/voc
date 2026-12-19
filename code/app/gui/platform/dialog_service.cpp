@@ -2,6 +2,7 @@ module voc.gui.platform;
 import std;
 import mkui;
 
+extern "C++" {
 namespace voc::ui {
 void DialogService::watch(Mk::WindowCore& window, std::function<void(std::string)> failed) {
     window.watchFileDialog(dialog_, [this, failed = std::move(failed)](Dialog::Result result) {
@@ -11,3 +12,5 @@ void DialogService::watch(Mk::WindowCore& window, std::function<void(std::string
     });
 }
 } // namespace voc::ui
+
+} // extern "C++"
